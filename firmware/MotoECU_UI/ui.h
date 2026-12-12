@@ -1,0 +1,1203 @@
+// Giao diện cảm ứng ECU MONITOR (480x320, nằm ngang) – dành cho LovyanGFX.
+//
+//  * Không dùng gì của Arduino (millis, Preferences, ...) → build thử được trên PC (xem tools/ui_preview).
+//  * Vẽ vào bất kỳ lgfx::LovyanGFX* nào (sprite trong PSRAM hoặc thẳng ra panel).
+//  * Chữ tiếng Việt, icon, số lớn, hình xe nằm trong assets.h (sinh bởi tools/ui_preview/gen_ui_assets.py).
+#pragma once
+#include <LovyanGFX.hpp>
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "assets.h"
+#include "ecu_data.h"
+
+namespace ui {
+
+static_assert(M_COUNT == assets::METRIC_COUNT_ASSETS, "enum Metric lệch với gen_ui_assets.py");
+
+constexpr int SCR_W = 480;
+constexpr int SCR_H = 320;
+constexpr int NSLOT = 7;  // 2 trái + 2 phải + 3 dưới
+
+// ------------------------------------------------------------------------------------------------
+// Màu (RGB888)
+// ------------------------------------------------------------------------------------------------
+namespace col {
+constexpr uint32_t BG = 0x0B0F14, CARD = 0x121A23, CARD_PRESS = 0x1B2836, BORDER = 0x1F2B38;
+constexpr uint32_t TEXT = 0xE8EEF4, MUTED = 0x8696A7, DIM = 0x4A5868;
+constexpr uint32_t ACCENT = 0x22D3EE, GOOD = 0x34D399, WARN = 0xF59E0B, BAD = 0xEF4444;
+constexpr uint32_t TRACK = 0x1B2633, RED_ZONE = 0x5B1F27, HONDA = 0xE4002B;
+constexpr uint32_t TINT_BAD = 0x3A1519, TINT_WARN = 0x3A2A0E, TINT_GOOD = 0x0F2E22, TINT_NEUTRAL = 0x1B2633;
+constexpr uint32_t ON_ACCENT = 0x06222A;
+}  // namespace col
+
+// ------------------------------------------------------------------------------------------------
+// Cấu hình người dùng (lưu bằng Preferences trong file .ino)
+// ------------------------------------------------------------------------------------------------
+struct Alarm {
+  float warnHi, alarmHi, warnLo, alarmLo;  // NAN = tắt
+};
+
+struct Config {
+  uint8_t ver;
+  uint8_t brightness;      // 10..100 (%)
+  uint8_t demo;            // 1 = dữ liệu mô phỏng
+  uint8_t fahrenheit;      // 0 = °C, 1 = °F
+  uint8_t mph;             // 0 = km/h, 1 = mph
+  uint8_t slot[NSLOT];     // thông số hiển thị ở từng ô
+  uint16_t rpmMax;         // 8000 / 9000 / 10000 / 12000
+  uint16_t rpmRed;         // vạch đỏ
+  uint16_t clockMin;       // phút trong ngày tại lúc cài
+  float tpsV0, tpsV1;      // điện áp TPS lúc đóng / mở hết
+  Alarm alarm[M_COUNT];
+
+  static constexpr uint8_t VERSION = 3;
+  void defaults();
+};
+
+struct MInfo {
+  float mn, mx, step;
+  uint8_t dec;
+};
+// mn/mx: dải thanh tiến trình, biểu đồ và giới hạn khi chỉnh cảnh báo (đơn vị chuẩn)
+static const MInfo INFO[M_COUNT] = {
+    {0, 12000, 100, 0},   // RPM
+    {0, 150, 5, 0},       // ECT
+    {-10, 100, 5, 0},     // IAT
+    {0, 100, 5, 0},       // TPS
+    {0, 110, 5, 0},       // MAP
+    {0, 1.0f, 0.05f, 2},  // O2
+    {8, 16, 0.1f, 1},     // BATT
+    {0, 120, 5, 0},       // SPEED
+    {0, 10, 0.1f, 2},     // INJ
+    {-10, 50, 1, 1},      // IGN
+    {0, 10, 1, 0},        // DTC
+};
+
+inline void Config::defaults() {
+  ver = VERSION;
+  brightness = 80;
+  demo = 1;
+  fahrenheit = 0;
+  mph = 0;
+  const uint8_t s[NSLOT] = {M_ECT, M_TPS, M_IAT, M_O2, M_BATT, M_DTC, M_SPEED};
+  for (int i = 0; i < NSLOT; i++) slot[i] = s[i];
+  rpmMax = 10000;
+  rpmRed = 8500;
+  clockMin = 8 * 60;
+  tpsV0 = 0.5f;  // giả định điển hình 0.5..4.5 V – cần hiệu chuẩn lại trên xe
+  tpsV1 = 4.5f;
+  for (int i = 0; i < M_COUNT; i++) alarm[i] = {NAN, NAN, NAN, NAN};
+  // Ngưỡng mặc định mang tính tham khảo, chỉnh được trong tab "Cảnh báo".
+  alarm[M_ECT] = {105, 115, NAN, NAN};
+  alarm[M_IAT] = {60, 80, NAN, NAN};
+  alarm[M_BATT] = {15.0f, 15.5f, 12.0f, 11.5f};
+  alarm[M_DTC] = {0.5f, NAN, NAN, NAN};
+}
+
+inline uint8_t levelOf(const Config& c, Metric m, float v) {
+  if (m == M_RPM) return v >= c.rpmRed ? 2 : (v >= c.rpmRed - 300 ? 1 : 0);
+  const Alarm& a = c.alarm[m];
+  if (!isnan(a.alarmHi) && v >= a.alarmHi) return 2;
+  if (!isnan(a.alarmLo) && v <= a.alarmLo) return 2;
+  if (!isnan(a.warnHi) && v >= a.warnHi) return 1;
+  if (!isnan(a.warnLo) && v <= a.warnLo) return 1;
+  return 0;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Hình chữ nhật + vẽ mặt nạ alpha
+// ------------------------------------------------------------------------------------------------
+struct Rect {
+  int16_t x, y, w, h;
+  bool contains(int px, int py) const { return px >= x && px < x + w && py >= y && py < y + h; }
+};
+
+namespace draw {
+
+inline uint16_t to565(uint32_t c) {
+  return (uint16_t)(((c >> 8) & 0xF800) | ((c >> 5) & 0x07E0) | ((c >> 3) & 0x001F));
+}
+
+inline uint16_t blend565(uint32_t fg, uint32_t bg, uint8_t a) {
+  if (a == 0) return to565(bg);
+  if (a == 255) return to565(fg);
+  uint32_t r = (((fg >> 16) & 255) * a + ((bg >> 16) & 255) * (255 - a)) / 255;
+  uint32_t g = (((fg >> 8) & 255) * a + ((bg >> 8) & 255) * (255 - a)) / 255;
+  uint32_t b = ((fg & 255) * a + (bg & 255) * (255 - a)) / 255;
+  return (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+}
+
+// Vẽ mặt nạ alpha (nhãn/icon/số) lên nền phẳng màu bg.
+inline void mask(lgfx::LovyanGFX* g, const assets::Mask& m, int x, int y, uint32_t fg, uint32_t bg) {
+  static uint16_t buf[4096];
+  if (m.w == 0 || m.h == 0) return;
+  int rows = 4096 / m.w;
+  if (rows < 1) rows = 1;
+  for (int r0 = 0; r0 < m.h; r0 += rows) {
+    int n = (m.h - r0 < rows) ? (m.h - r0) : rows;
+    const uint8_t* src = m.a + (size_t)r0 * m.w;
+    for (int i = 0; i < n * m.w; i++) buf[i] = blend565(fg, bg, src[i]);
+    g->pushImage(x, y + r0, m.w, n, reinterpret_cast<const lgfx::rgb565_t*>(buf));  // rgb565 "thường" (không đảo byte)
+  }
+}
+
+inline const assets::Mask& label(uint8_t id) { return assets::LABELS[id]; }
+inline const assets::Mask& icon(uint8_t id) { return assets::ICONS[id]; }
+
+inline void labelAt(lgfx::LovyanGFX* g, uint8_t id, int x, int y, uint32_t fg, uint32_t bg) {
+  mask(g, label(id), x, y, fg, bg);
+}
+inline void labelC(lgfx::LovyanGFX* g, uint8_t id, int cx, int y, uint32_t fg, uint32_t bg) {
+  mask(g, label(id), cx - label(id).w / 2, y, fg, bg);
+}
+// căn giữa cả theo chiều dọc trong hình chữ nhật
+inline void labelIn(lgfx::LovyanGFX* g, uint8_t id, const Rect& r, uint32_t fg, uint32_t bg) {
+  const assets::Mask& m = label(id);
+  mask(g, m, r.x + (r.w - m.w) / 2, r.y + (r.h - m.h) / 2, fg, bg);
+}
+inline void iconAt(lgfx::LovyanGFX* g, uint8_t id, int x, int y, uint32_t fg, uint32_t bg) {
+  mask(g, icon(id), x, y, fg, bg);
+}
+
+inline int numIdx(char c) {
+  const char* p = strchr(assets::NUM_CHARS, c);
+  return (p && c) ? (int)(p - assets::NUM_CHARS) : -1;
+}
+inline int numWidth(const assets::NumFont& f, const char* s) {
+  int w = 0;
+  for (; *s; s++) {
+    int i = numIdx(*s);
+    if (i >= 0) w += f.adv[i];
+  }
+  return w;
+}
+inline void num(lgfx::LovyanGFX* g, const assets::NumFont& f, const char* s, int x, int y, uint32_t fg,
+                uint32_t bg) {
+  for (; *s; s++) {
+    int i = numIdx(*s);
+    if (i < 0) continue;
+    const assets::Mask& m = f.g[i];
+    mask(g, m, x + (f.adv[i] - m.w) / 2, y, fg, bg);
+    x += f.adv[i];
+  }
+}
+inline void numC(lgfx::LovyanGFX* g, const assets::NumFont& f, const char* s, int cx, int y, uint32_t fg,
+                 uint32_t bg) {
+  num(g, f, s, cx - numWidth(f, s) / 2, y, fg, bg);
+}
+inline void numR(lgfx::LovyanGFX* g, const assets::NumFont& f, const char* s, int rx, int y, uint32_t fg,
+                 uint32_t bg) {
+  num(g, f, s, rx - numWidth(f, s), y, fg, bg);
+}
+
+}  // namespace draw
+
+// ------------------------------------------------------------------------------------------------
+// Ứng dụng
+// ------------------------------------------------------------------------------------------------
+class App {
+ public:
+  enum Page : uint8_t { P_DASH, P_SET, P_DETAIL };
+  enum Tab : uint8_t { T_GENERAL, T_SLOTS, T_ALARM, T_GAUGE, T_SENSOR, T_COUNT };
+
+  Config cfg;
+
+  // ---- vòng đời ----
+  void begin(lgfx::LovyanGFX* target, uint32_t now) {
+    g_ = target;
+    clockBase_ = now;
+    nowMs_ = now;
+    for (int m = 0; m < M_COUNT; m++)
+      for (int i = 0; i < HIST; i++) hist_[m][i] = NAN;
+    gotoPage(P_DASH);
+  }
+  void setTarget(lgfx::LovyanGFX* t) { g_ = t; }
+  void sanitize() {  // gọi sau khi nạp cấu hình từ flash
+    if (cfg.ver != Config::VERSION) cfg.defaults();
+    if (cfg.brightness < 10 || cfg.brightness > 100) cfg.brightness = 80;
+    bool okMax = false;
+    for (uint16_t v : RPM_MAX_LIST) okMax |= (cfg.rpmMax == v);
+    if (!okMax) cfg.rpmMax = 10000;
+    if (cfg.rpmRed < 3000 || cfg.rpmRed > cfg.rpmMax) cfg.rpmRed = cfg.rpmMax - 1500;
+    for (int i = 0; i < NSLOT; i++)
+      if (cfg.slot[i] >= M_COUNT || cfg.slot[i] == M_RPM) cfg.slot[i] = M_ECT;
+    if (cfg.clockMin >= 1440) cfg.clockMin = 8 * 60;
+  }
+
+  // ---- dữ liệu vào ----
+  void feed(const Data& d) {
+    data_ = d;
+    if (!isnan(d.tpsRaw) && fabsf(cfg.tpsV1 - cfg.tpsV0) > 0.05f) {
+      float p = (d.tpsRaw - cfg.tpsV0) / (cfg.tpsV1 - cfg.tpsV0) * 100.0f;
+      data_.v[M_TPS] = p < 0 ? 0 : (p > 100 ? 100 : p);
+      data_.valid[M_TPS] = true;
+    }
+  }
+
+  // ---- cờ cho file .ino ----
+  bool takeBrightnessChanged() { bool r = brightDirty_; brightDirty_ = false; return r; }
+  bool takeCalibrateRequest() { bool r = wantCalib_; wantCalib_ = false; return r; }
+  bool takeDemoChanged() { bool r = demoDirty_; demoDirty_ = false; return r; }
+  // true nếu cấu hình đã đổi và yên ổn >1 s → nên lưu
+  bool takeSaveRequest(uint32_t now) {
+    if (cfgDirty_ && now - cfgChangeMs_ > 1000) { cfgDirty_ = false; return true; }
+    return false;
+  }
+  void forceFull() { needFull_ = true; }
+  Page page() const { return page_; }
+
+  // ---- nhịp thời gian (mỗi vòng loop) ----
+  void tick(uint32_t now) {
+    nowMs_ = now;
+    if (now - lastSample_ >= 1000) {
+      lastSample_ += 1000;
+      if (now - lastSample_ > 2000) lastSample_ = now;
+      for (int m = 0; m < M_COUNT; m++) {
+        hist_[m][histHead_] = data_.valid[m] ? data_.v[m] : NAN;
+      }
+      histHead_ = (histHead_ + 1) % HIST;
+      if (histN_ < HIST) histN_++;
+      sampleSeq_++;
+    }
+    if (msgUntil_ && now > msgUntil_) { msgUntil_ = 0; if (page_ == P_SET) needFull_ = true; }
+  }
+
+  // ---- cảm ứng: gọi mỗi vòng loop ----
+  void touch(bool down, int x, int y, uint32_t now) {
+    nowMs_ = now;
+    if (down && !prevDown_) {  // vừa chạm
+      pressPage_ = page_;
+      Hit* h = findHit(x, y);
+      phv_ = (h != nullptr);
+      if (h) ph_ = *h;
+      pressSlot_ = -1;
+      if (page_ == P_DASH) {
+        if (phv_) pressSlot_ = (ph_.act == A_SETTINGS) ? -2 : ph_.arg;
+      } else if (page_ == P_SET && phv_) {
+        act(ph_, x, now);
+        if (isRepeat(ph_.act)) repeatAt_ = now + 420;
+      }
+    } else if (down && prevDown_) {  // đang giữ
+      if (page_ == P_DASH) {
+        if (phv_ && !ph_.r.contains(x, y)) { phv_ = false; pressSlot_ = -1; }
+      } else if (page_ == P_SET && phv_) {
+        if (ph_.act == A_BRIGHT) act(ph_, x, now);
+        else if (isRepeat(ph_.act) && now >= repeatAt_) { act(ph_, x, now); repeatAt_ = now + 110; }
+      }
+    } else if (!down && prevDown_) {  // vừa nhả
+      if (pressPage_ == page_) {
+        if (page_ == P_DASH && phv_ && ph_.r.contains(x, y)) act(ph_, x, now);
+        else if (page_ == P_DETAIL) gotoPage(P_DASH);
+      }
+      phv_ = false;
+      pressSlot_ = -1;
+    }
+    prevDown_ = down;
+  }
+
+  // ---- vẽ những gì đã thay đổi; sau đó đọc dirty() để đẩy ra panel ----
+  void render() {
+    if (!g_) return;
+    nd_ = 0;
+    if (needFull_) {
+      needFull_ = false;
+      switch (page_) {
+        case P_DASH: drawDashboardAll(); break;
+        case P_SET: drawSettings(); break;
+        case P_DETAIL: drawDetail(); break;
+      }
+      addDirty({0, 0, SCR_W, SCR_H});
+      lastDetailSeq_ = sampleSeq_;
+      lastRenderMs_ = nowMs_;
+      return;
+    }
+    if (page_ == P_DASH) {
+      renderDashboardParts();
+    } else if (nowMs_ - lastRenderMs_ >= 120) {
+      // Trang chi tiết / cảm biến cần cập nhật số liệu sống
+      bool live = false;
+      if (page_ == P_DETAIL) live = (sampleSeq_ != lastDetailSeq_) || detailTxtChanged();
+      if (page_ == P_SET && tab_ == T_SENSOR) live = sensorTxtChanged();
+      if (live) {
+        if (page_ == P_DETAIL) drawDetail(); else drawSettings();
+        addDirty({0, 0, SCR_W, SCR_H});
+        lastDetailSeq_ = sampleSeq_;
+        lastRenderMs_ = nowMs_;
+      }
+    }
+  }
+
+  int dirtyCount() const { return nd_; }
+  Rect dirty(int i) const { return dirty_[i]; }
+
+ private:
+  // ---- hằng ----
+  static constexpr int HIST = 60;
+  static constexpr uint16_t RPM_MAX_LIST[4] = {8000, 9000, 10000, 12000};
+  enum Act : uint8_t {
+    A_NONE, A_SETTINGS, A_BACK, A_DETAIL, A_TAB, A_BRIGHT, A_DEMO, A_TEMPU, A_SPEEDU, A_HOUR, A_MIN,
+    A_CALIB, A_SLOT, A_AL_SEL, A_AL_ADJ, A_AL_TOGGLE, A_AL_RESET, A_RPMMAX, A_REDLINE, A_TPS0, A_TPS1
+  };
+  struct Hit {
+    Rect r;
+    uint8_t act;
+    int16_t arg;
+  };
+  static bool isRepeat(uint8_t a) { return a == A_HOUR || a == A_MIN || a == A_AL_ADJ || a == A_REDLINE; }
+
+  // ---- trạng thái ----
+  lgfx::LovyanGFX* g_ = nullptr;
+  Data data_;
+  Page page_ = P_DASH;
+  Tab tab_ = T_GENERAL;
+  uint8_t detailMetric_ = M_RPM;
+  uint8_t alMetric_ = M_ECT;
+  bool needFull_ = true;
+  uint32_t nowMs_ = 0, clockBase_ = 0, lastRenderMs_ = 0, lastSample_ = 0, cfgChangeMs_ = 0;
+  uint32_t repeatAt_ = 0, msgUntil_ = 0;
+  bool cfgDirty_ = false, brightDirty_ = false, wantCalib_ = false, demoDirty_ = false;
+  bool prevDown_ = false;
+  Page pressPage_ = P_DASH;
+  Hit ph_ = {{0, 0, 0, 0}, 0, 0};
+  bool phv_ = false;
+  int pressSlot_ = -1;
+  uint8_t msgWhich_ = 0;
+
+  Hit hits_[64];
+  int nh_ = 0;
+  Rect dirty_[16];
+  int nd_ = 0;
+
+  float hist_[M_COUNT][HIST];
+  int histHead_ = 0, histN_ = 0;
+  uint32_t sampleSeq_ = 0, lastDetailSeq_ = 0;
+
+  // bộ nhớ đệm "lần vẽ trước" để chỉ vẽ lại khi có đổi
+  char lastCard_[NSLOT][20];
+  uint8_t cardInit_ = 0;
+  char lastGauge_[24] = "";
+  char lastHeader_[40] = "";
+  char lastDetail_[40] = "";
+  char lastSensor_[40] = "";
+
+  // ---- tiện ích chung ----
+  void markCfg() { cfgDirty_ = true; cfgChangeMs_ = nowMs_; }
+  void addDirty(Rect r) {
+    if (nd_ < 16) dirty_[nd_++] = r;
+    else dirty_[15] = {0, 0, SCR_W, SCR_H};
+  }
+  void addHit(Rect r, Act a, int arg = 0) {
+    if (nh_ < 64) hits_[nh_++] = {r, (uint8_t)a, (int16_t)arg};
+  }
+  Hit* findHit(int x, int y) {
+    for (int i = nh_ - 1; i >= 0; i--)
+      if (hits_[i].r.contains(x, y)) return &hits_[i];
+    return nullptr;
+  }
+  void gotoPage(Page p) {
+    page_ = p;
+    needFull_ = true;
+    nh_ = 0;
+    cardInit_ = 0;
+    lastGauge_[0] = 0;
+    lastHeader_[0] = 0;
+    lastDetail_[0] = 0;
+    lastSensor_[0] = 0;
+    if (p == P_DASH) buildDashHits();
+  }
+
+  // ---- đổi đơn vị khi hiển thị ----
+  float toDisp(Metric m, float v) const {
+    if ((m == M_ECT || m == M_IAT) && cfg.fahrenheit) return v * 1.8f + 32.0f;
+    if (m == M_SPEED && cfg.mph) return v * 0.621371f;
+    return v;
+  }
+  uint8_t unitLabel(Metric m) const {
+    if ((m == M_ECT || m == M_IAT) && cfg.fahrenheit) return assets::L_UNIT_F;
+    if (m == M_SPEED && cfg.mph) return assets::L_UNIT_MPH;
+    return assets::METRIC_UNIT[m];
+  }
+  void fmt(Metric m, float v, bool ok, char* out, size_t n) const {
+    if (!ok || isnan(v)) { snprintf(out, n, "--"); return; }
+    float d = toDisp(m, v);
+    int dec = INFO[m].dec;
+    if (m == M_RPM) d = floorf(d / 10.0f + 0.5f) * 10.0f;  // làm tròn 10 rpm cho đỡ nhấp nháy
+    snprintf(out, n, "%.*f", dec, d);
+    if (strcmp(out, "-0") == 0) snprintf(out, n, "0");
+    if (strcmp(out, "-0.0") == 0) snprintf(out, n, "0.0");
+  }
+  uint32_t levelColor(uint8_t lv) const { return lv >= 2 ? col::BAD : (lv == 1 ? col::WARN : col::ACCENT); }
+  uint32_t valueColor(Metric m, uint8_t lv, bool ok) const {
+    if (!ok) return col::DIM;
+    if (m == M_DTC && lv == 0) return col::GOOD;
+    return lv >= 2 ? col::BAD : (lv == 1 ? col::WARN : col::TEXT);
+  }
+  int clockMinutes() const { return (int)((cfg.clockMin + (nowMs_ - clockBase_) / 60000UL) % 1440UL); }
+
+  // ==================================================================================================
+  //  DASHBOARD
+  // ==================================================================================================
+  static Rect slotRect(int i) {
+    static const Rect R[NSLOT] = {{6, 40, 118, 100},  {6, 144, 118, 100},  {356, 40, 118, 100},
+                                  {356, 144, 118, 100}, {6, 250, 152, 64}, {162, 250, 156, 64},
+                                  {322, 250, 152, 64}};
+    return R[i];
+  }
+  static Rect gaugeRect() { return {128, 40, 224, 204}; }
+  static Rect gearRect() { return {436, 3, 38, 29}; }
+  static Rect headerRect() { return {0, 0, SCR_W, 36}; }
+
+  void buildDashHits() {
+    nh_ = 0;
+    addHit(gearRect(), A_SETTINGS);
+    for (int i = 0; i < NSLOT; i++) addHit(slotRect(i), A_DETAIL, i);
+    addHit(gaugeRect(), A_DETAIL, NSLOT);  // NSLOT = đồng hồ vòng tua
+  }
+
+  void drawDashboardAll() {
+    g_->fillScreen(col::BG);
+    cardInit_ = 0;
+    lastGauge_[0] = 0;
+    lastHeader_[0] = 0;
+    drawHeaderDash();
+    for (int i = 0; i < NSLOT; i++) drawCard(i);
+    drawGauge();
+  }
+
+  void renderDashboardParts() {
+    // header
+    char key[40];
+    int cm = clockMinutes();
+    uint8_t chip = chipState();
+    snprintf(key, sizeof key, "%d:%d:%d", cm, chip, pressSlot_ == -2);
+    if (strcmp(key, lastHeader_) != 0) {
+      strcpy(lastHeader_, key);
+      drawHeaderDash();
+      addDirty(headerRect());
+    }
+    // thẻ
+    for (int i = 0; i < NSLOT; i++) {
+      Metric m = (Metric)cfg.slot[i];
+      char t[12];
+      fmt(m, data_.v[m], data_.valid[m], t, sizeof t);
+      char k[20];
+      snprintf(k, sizeof k, "%s|%d|%d|%d|%d|%d", t, levelOf(cfg, m, data_.v[m]), data_.valid[m],
+               pressSlot_ == i, m, cfg.fahrenheit * 2 + cfg.mph);
+      if (!(cardInit_ & (1u << i)) || strcmp(k, lastCard_[i]) != 0) {
+        strncpy(lastCard_[i], k, sizeof lastCard_[i]);
+        lastCard_[i][sizeof lastCard_[i] - 1] = 0;
+        cardInit_ |= (1u << i);
+        drawCard(i);
+        addDirty(slotRect(i));
+      }
+    }
+    // đồng hồ
+    char gk[24];
+    float rpm = data_.v[M_RPM];
+    snprintf(gk, sizeof gk, "%d|%d|%d|%d", (int)(rpm / 25.0f), data_.valid[M_RPM], pressSlot_ == NSLOT,
+             cfg.rpmMax * 10 + cfg.rpmRed);
+    if (strcmp(gk, lastGauge_) != 0) {
+      strcpy(lastGauge_, gk);
+      drawGauge();
+      addDirty(gaugeRect());
+    }
+  }
+
+  // 0 = chưa có ECU, 1 = ECU kết nối, 2 = DEMO, 3 = cảnh báo, 4 = báo động
+  uint8_t chipState() const {
+    uint8_t worst = 0;
+    for (int m = 0; m < M_COUNT; m++) {
+      if (!data_.valid[m]) continue;
+      uint8_t lv = levelOf(cfg, (Metric)m, data_.v[m]);
+      if (lv > worst) worst = lv;
+    }
+    if (worst == 2) return 4;
+    if (worst == 1) return 3;
+    if (cfg.demo) return 2;
+    return data_.connected ? 1 : 0;
+  }
+
+  void drawChip(uint8_t st, int x, int y) {
+    using namespace draw;
+    struct C { uint8_t lbl; uint32_t fg, bg; bool dot; };
+    static const C T[5] = {{assets::L_ST_LOST, col::MUTED, col::TINT_NEUTRAL, true},
+                           {assets::L_ST_OK, col::GOOD, col::TINT_GOOD, true},
+                           {assets::L_ST_DEMO, col::WARN, col::TINT_WARN, false},
+                           {assets::L_ST_WARN, col::WARN, col::TINT_WARN, false},
+                           {assets::L_ST_ALARM, col::BAD, col::TINT_BAD, false}};
+    const C& c = T[st];
+    const assets::Mask& m = label(c.lbl);
+    int w = m.w + 16 + (c.dot ? 10 : 0);
+    g_->fillRoundRect(x, y, w, 20, 10, c.bg);
+    int tx = x + 8;
+    if (c.dot) { g_->fillCircle(x + 11, y + 10, 3, c.fg); tx += 10; }
+    mask(g_, m, tx, y + (20 - m.h) / 2, c.fg, c.bg);
+  }
+
+  void drawBackBtn() {
+    using namespace draw;
+    Rect r = {6, 3, 78, 29};
+    g_->fillRoundRect(r.x, r.y, r.w, r.h, 8, col::CARD);
+    g_->drawRoundRect(r.x, r.y, r.w, r.h, 8, col::BORDER);
+    iconAt(g_, assets::I_BACK, r.x + 6, r.y + 1, col::TEXT, col::CARD);
+    labelAt(g_, assets::L_SET_BACK, r.x + 34, r.y + 7, col::TEXT, col::CARD);
+  }
+
+  void drawHeaderDash() {
+    using namespace draw;
+    g_->fillRect(0, 0, SCR_W, 36, col::BG);
+    labelAt(g_, assets::L_BRAND, 10, 8, col::HONDA, col::BG);
+    drawChip(chipState(), 82, 8);
+    labelC(g_, assets::L_TITLE, 258, 8, col::TEXT, col::BG);
+    char t[8];
+    int cm = clockMinutes();
+    snprintf(t, sizeof t, "%02d:%02d", cm / 60, cm % 60);
+    numR(g_, assets::NUM_S, t, 426, 10, col::TEXT, col::BG);
+    Rect gr = gearRect();
+    uint32_t bg = (pressSlot_ == -2) ? col::CARD_PRESS : col::CARD;
+    g_->fillRoundRect(gr.x, gr.y, gr.w, gr.h, 8, bg);
+    g_->drawRoundRect(gr.x, gr.y, gr.w, gr.h, 8, col::BORDER);
+    iconAt(g_, assets::I_GEAR, gr.x + (gr.w - 26) / 2, gr.y + 1, col::TEXT, bg);
+    g_->drawFastHLine(0, 35, SCR_W, col::BORDER);
+  }
+
+  void drawCard(int i) {
+    using namespace draw;
+    Metric m = (Metric)cfg.slot[i];
+    Rect r = slotRect(i);
+    bool ok = data_.valid[m];
+    uint8_t lv = ok ? levelOf(cfg, m, data_.v[m]) : 0;
+    bool pressed = (pressSlot_ == i);
+    uint32_t bg = pressed ? col::CARD_PRESS : col::CARD;
+    uint32_t border = lv >= 2 ? col::BAD : (lv == 1 ? col::WARN : col::BORDER);
+    g_->fillRect(r.x - 1, r.y - 1, r.w + 2, r.h + 2, col::BG);
+    g_->fillRoundRect(r.x, r.y, r.w, r.h, 10, bg);
+    g_->drawRoundRect(r.x, r.y, r.w, r.h, 10, border);
+
+    char t[12];
+    fmt(m, data_.v[m], ok, t, sizeof t);
+    uint32_t vc = valueColor(m, lv, ok);
+    const assets::Mask& unit = label(unitLabel(m));
+    bool big = (i < 4);
+
+    if (big) {
+      iconAt(g_, assets::METRIC_ICON[m], r.x + 6, r.y + 8, col::ACCENT, bg);
+      labelAt(g_, assets::METRIC_CARD2[m], r.x + 36, r.y + 9, col::MUTED, bg);
+      const assets::NumFont* f = &assets::NUM_M;
+      int avail = r.w - 16 - unit.w - 4;
+      if (numWidth(*f, t) > avail) f = &assets::NUM_S;
+      int ty = r.y + 46 + (assets::NUM_M.h - f->h);
+      int tw = numWidth(*f, t);
+      num(g_, *f, t, r.x + 10, ty, vc, bg);
+      mask(g_, unit, r.x + 10 + tw + 4, r.y + 46 + assets::NUM_M.h - unit.h, col::MUTED, bg);
+      // thanh tiến trình
+      int bx = r.x + 10, by = r.y + 86, bw = r.w - 20;
+      g_->fillRoundRect(bx, by, bw, 5, 2, col::TRACK);
+      if (ok) {
+        float lo = INFO[m].mn, hi = INFO[m].mx;
+        float f01 = (data_.v[m] - lo) / (hi - lo);
+        f01 = f01 < 0 ? 0 : (f01 > 1 ? 1 : f01);
+        int fw = (int)(bw * f01);
+        if (fw >= 4) g_->fillRoundRect(bx, by, fw, 5, 2, levelColor(lv));
+      }
+    } else {
+      labelAt(g_, assets::METRIC_CARD1[m], r.x + 10, r.y + 8, col::MUTED, bg);
+      iconAt(g_, assets::METRIC_ICON[m], r.x + r.w - 32, r.y + 6, col::ACCENT, bg);
+      const assets::NumFont* f = &assets::NUM_M;
+      int avail = r.w - 20 - unit.w - 4;
+      if (numWidth(*f, t) > avail) f = &assets::NUM_S;
+      int ty = r.y + 28 + (assets::NUM_M.h - f->h);
+      int tw = numWidth(*f, t);
+      num(g_, *f, t, r.x + 10, ty, vc, bg);
+      mask(g_, unit, r.x + 10 + tw + 4, r.y + 28 + assets::NUM_M.h - unit.h, col::MUTED, bg);
+    }
+  }
+
+  static void polar(int cx, int cy, float r, float deg, int& x, int& y) {
+    float a = deg * 0.017453292f;
+    x = cx + (int)lroundf(r * cosf(a));
+    y = cy + (int)lroundf(r * sinf(a));
+  }
+
+  // Cung tròn dày vẽ bằng các tứ giác nhỏ (fillArc của LovyanGFX để lại một vệt 1 dòng ở đỉnh vòng).
+  void arcSafe(int cx, int cy, int ro, int ri, float a0, float a1, uint32_t color) {
+    const float STEP = 3.0f;
+    for (float a = a0; a < a1 - 0.01f; a += STEP) {
+      float b = a + STEP + 0.6f;  // chồng nhẹ để không hở
+      if (b > a1) b = a1;
+      int xo0, yo0, xo1, yo1, xi0, yi0, xi1, yi1;
+      polar(cx, cy, (float)ro, a, xo0, yo0);
+      polar(cx, cy, (float)ro, b, xo1, yo1);
+      polar(cx, cy, (float)ri, a, xi0, yi0);
+      polar(cx, cy, (float)ri, b, xi1, yi1);
+      g_->fillTriangle(xo0, yo0, xo1, yo1, xi0, yi0, color);
+      g_->fillTriangle(xo1, yo1, xi1, yi1, xi0, yi0, color);
+    }
+  }
+
+  void drawGauge() {
+    using namespace draw;
+    const Rect gr = gaugeRect();
+    const int cx = 240, cy = 134, RO = 94, RI = 83;
+    const float A0 = 135.0f, SWEEP = 270.0f;
+    bool ok = data_.valid[M_RPM];
+    float rpm = ok ? data_.v[M_RPM] : 0;
+    float mx = (float)cfg.rpmMax;
+    bool pressed = (pressSlot_ == NSLOT);
+    (void)pressed;
+
+    g_->fillRect(gr.x, gr.y, gr.w, gr.h, col::BG);
+    // xe Vision (vẽ trước; số và vòng cung vẽ chồng lên)
+    g_->pushImage(cx - assets::VISION_W / 2, gr.y + gr.h - assets::VISION_H + 2, assets::VISION_W,
+                  assets::VISION_H, reinterpret_cast<const lgfx::rgb565_t*>(assets::vision_pixels));
+    // nền vòng + vùng đỏ
+    arcSafe(cx, cy, RO, RI, A0, A0 + SWEEP, col::TRACK);
+    float fr = (float)cfg.rpmRed / mx;
+    if (fr < 1.0f) arcSafe(cx, cy, RO, RI, A0 + SWEEP * fr, A0 + SWEEP, col::RED_ZONE);
+    // phần đã đạt
+    float f = rpm / mx;
+    f = f < 0 ? 0 : (f > 1 ? 1 : f);
+    uint32_t ac = (ok && rpm >= cfg.rpmRed) ? col::BAD : col::ACCENT;
+    if (ok && f > 0.004f) {
+      float e = A0 + SWEEP * f;
+      arcSafe(cx, cy, RO, RI, A0, e, ac);
+      int ex, ey;
+      polar(cx, cy, (RO + RI) / 2.0f, e, ex, ey);
+      g_->fillCircle(ex, ey, 5, col::TEXT);  // nằm gọn trong vùng đồng hồ (y >= 40)
+      g_->fillCircle(ex, ey, 2, ac);
+    }
+    // vạch chia + số
+    int kmax = cfg.rpmMax / 1000;
+    for (int k = 0; k <= kmax; k++) {
+      float d = A0 + SWEEP * (float)k / kmax;
+      int x0, y0, x1, y1;
+      polar(cx, cy, RI - 2, d, x0, y0);
+      polar(cx, cy, RI - 8, d, x1, y1);
+      g_->drawLine(x0, y0, x1, y1, col::MUTED);
+      if (k > 0 && k < kmax && (k % 2) == 0) {
+        char s[4];
+        snprintf(s, sizeof s, "%d", k);
+        int lx, ly;
+        polar(cx, cy, 65, d, lx, ly);
+        const assets::NumFont& nf = assets::NUM_S;
+        numC(g_, nf, s, lx, ly - nf.h / 2, (k * 1000 >= cfg.rpmRed) ? col::BAD : col::MUTED, col::BG);
+      }
+    }
+    // số vòng tua lớn
+    char t[8];
+    fmt(M_RPM, rpm, ok, t, sizeof t);
+    const assets::NumFont& nf = assets::NUM_G;
+    numC(g_, nf, t, cx, cy - 1, ok ? (rpm >= cfg.rpmRed ? col::BAD : col::TEXT) : col::DIM, col::BG);
+    labelC(g_, assets::L_UNIT_RPM, cx, cy + 37, col::MUTED, col::BG);
+  }
+
+  // ==================================================================================================
+  //  TRANG CHI TIẾT
+  // ==================================================================================================
+  bool detailTxtChanged() {
+    Metric m = (Metric)detailMetric_;
+    char t[12], k[40];
+    fmt(m, data_.v[m], data_.valid[m], t, sizeof t);
+    snprintf(k, sizeof k, "%s|%d", t, levelOf(cfg, m, data_.v[m]));
+    if (strcmp(k, lastDetail_) == 0) return false;
+    strcpy(lastDetail_, k);
+    return true;
+  }
+
+  void drawDetail() {
+    using namespace draw;
+    Metric m = (Metric)detailMetric_;
+    bool ok = data_.valid[m];
+    uint8_t lv = ok ? levelOf(cfg, m, data_.v[m]) : 0;
+    g_->fillScreen(col::BG);
+    drawBackBtn();
+    labelC(g_, assets::METRIC_TITLE[m], 250, 9, col::TEXT, col::BG);
+    g_->drawFastHLine(0, 35, SCR_W, col::BORDER);
+
+    // giá trị lớn
+    char t[12];
+    fmt(m, data_.v[m], ok, t, sizeof t);
+    iconAt(g_, assets::METRIC_ICON[m], 16, 52, col::ACCENT, col::BG);
+    int tw = numWidth(assets::NUM_L, t);
+    num(g_, assets::NUM_L, t, 50, 46, valueColor(m, lv, ok), col::BG);
+    const assets::Mask& unit = label(unitLabel(m));
+    mask(g_, unit, 50 + tw + 6, 46 + assets::NUM_L.h - unit.h - 2, col::MUTED, col::BG);
+
+    // thống kê min/max trong cửa sổ
+    float lo = NAN, hi = NAN;
+    for (int i = 0; i < histN_; i++) {
+      float v = hist_[m][i];
+      if (isnan(v)) continue;
+      if (isnan(lo) || v < lo) lo = v;
+      if (isnan(hi) || v > hi) hi = v;
+    }
+    char s[12];
+    labelAt(g_, assets::L_DET_MAX, 360, 44, col::MUTED, col::BG);
+    fmt(m, hi, !isnan(hi), s, sizeof s);
+    num(g_, assets::NUM_S, s, 360, 61, col::TEXT, col::BG);
+    labelAt(g_, assets::L_DET_MIN, 360, 90, col::MUTED, col::BG);
+    fmt(m, lo, !isnan(lo), s, sizeof s);
+    num(g_, assets::NUM_S, s, 360, 107, col::TEXT, col::BG);
+
+    // biểu đồ
+    const Rect cr = {16, 150, 448, 140};
+    g_->fillRoundRect(cr.x, cr.y, cr.w, cr.h, 10, col::CARD);
+    g_->drawRoundRect(cr.x, cr.y, cr.w, cr.h, 10, col::BORDER);
+    labelAt(g_, assets::L_DET_WINDOW, cr.x + 12, cr.y + 8, col::MUTED, col::CARD);
+    for (int i = 1; i < 4; i++) g_->drawFastHLine(cr.x + 8, cr.y + cr.h * i / 4, cr.w - 16, col::TRACK);
+
+    if (isnan(lo)) {
+      labelC(g_, assets::L_DET_NODATA, cr.x + cr.w / 2, cr.y + cr.h / 2 - 8, col::DIM, col::CARD);
+    } else {
+      float span = INFO[m].mx - INFO[m].mn;
+      float minSpan = span / 12.0f;
+      float a = lo, b = hi;
+      if (b - a < minSpan) { float c = (a + b) / 2; a = c - minSpan / 2; b = c + minSpan / 2; }
+      float pad = (b - a) * 0.12f;
+      a -= pad; b += pad;
+      const int px0 = cr.x + 12, px1 = cr.x + cr.w - 12, py0 = cr.y + 28, py1 = cr.y + cr.h - 10;
+      auto Y = [&](float v) { return py1 - (int)((v - a) / (b - a) * (py1 - py0)); };
+      // đường ngưỡng
+      const Alarm& al = cfg.alarm[m];
+      if (m != M_RPM) {
+        float th[2] = {al.warnHi, al.alarmHi};
+        uint32_t tc[2] = {col::WARN, col::BAD};
+        for (int k = 0; k < 2; k++)
+          if (!isnan(th[k]) && th[k] > a && th[k] < b)
+            for (int x = px0; x < px1; x += 8) g_->drawFastHLine(x, Y(th[k]), 4, tc[k]);
+      } else if (cfg.rpmRed > a && cfg.rpmRed < b) {
+        for (int x = px0; x < px1; x += 8) g_->drawFastHLine(x, Y((float)cfg.rpmRed), 4, col::BAD);
+      }
+      int prevx = -1, prevy = 0;
+      for (int i = 0; i < histN_; i++) {
+        int idx = (histHead_ - histN_ + i + HIST * 2) % HIST;
+        float v = hist_[m][idx];
+        int x = px0 + (int)((long)(px1 - px0) * (HIST - histN_ + i) / (HIST - 1));
+        if (isnan(v)) { prevx = -1; continue; }
+        int y = Y(v);
+        if (prevx >= 0) { g_->drawLine(prevx, prevy, x, y, col::ACCENT); g_->drawLine(prevx, prevy + 1, x, y + 1, col::ACCENT); }
+        prevx = x; prevy = y;
+      }
+      if (prevx >= 0) g_->fillCircle(prevx, prevy, 3, col::TEXT);
+      // nhãn trục: cao/thấp
+      char ta[12], tb[12];
+      fmt(m, b, true, tb, sizeof tb);
+      fmt(m, a, true, ta, sizeof ta);
+      numR(g_, assets::NUM_S, tb, cr.x + cr.w - 12, cr.y + 7, col::DIM, col::CARD);
+      numR(g_, assets::NUM_S, ta, cr.x + cr.w - 12, cr.y + cr.h - 24, col::DIM, col::CARD);
+    }
+    labelC(g_, assets::L_DET_HINT, 240, 298, col::DIM, col::BG);
+    nh_ = 0;
+    addHit({0, 0, SCR_W, SCR_H}, A_BACK);
+  }
+
+  // ==================================================================================================
+  //  CÀI ĐẶT
+  // ==================================================================================================
+  bool sensorTxtChanged() {
+    char k[40];
+    snprintf(k, sizeof k, "%d|%.2f", data_.connected || cfg.demo, isnan(data_.tpsRaw) ? -1.0f : data_.tpsRaw);
+    if (strcmp(k, lastSensor_) == 0) return false;
+    strcpy(lastSensor_, k);
+    return true;
+  }
+
+  void drawSettings() {
+    using namespace draw;
+    nh_ = 0;
+    g_->fillScreen(col::BG);
+    drawBackBtn();
+    addHit({6, 3, 78, 29}, A_BACK);
+    labelC(g_, assets::L_SET_TITLE, 240, 8, col::TEXT, col::BG);
+    char t[8];
+    int cm = clockMinutes();
+    snprintf(t, sizeof t, "%02d:%02d", cm / 60, cm % 60);
+    numR(g_, assets::NUM_S, t, 470, 10, col::MUTED, col::BG);
+    g_->drawFastHLine(0, 35, SCR_W, col::BORDER);
+
+    // thanh tab
+    static const uint8_t TL[T_COUNT] = {assets::L_TAB_GENERAL, assets::L_TAB_SLOTS, assets::L_TAB_ALARM,
+                                       assets::L_TAB_GAUGE, assets::L_TAB_SENSOR};
+    for (int i = 0; i < T_COUNT; i++) {
+      Rect r = {(int16_t)(7 + i * 94), 41, 90, 30};
+      bool on = (tab_ == i);
+      g_->fillRoundRect(r.x, r.y, r.w, r.h, 8, on ? col::CARD : col::BG);
+      labelIn(g_, TL[i], r, on ? col::TEXT : col::MUTED, on ? col::CARD : col::BG);
+      if (on) g_->fillRoundRect(r.x + 18, r.y + r.h - 3, r.w - 36, 3, 1, col::ACCENT);
+      addHit(r, A_TAB, i);
+    }
+    g_->drawFastHLine(0, 73, SCR_W, col::BORDER);
+
+    switch (tab_) {
+      case T_GENERAL: drawTabGeneral(); break;
+      case T_SLOTS: drawTabSlots(); break;
+      case T_ALARM: drawTabAlarm(); break;
+      case T_GAUGE: drawTabGauge(); break;
+      case T_SENSOR: drawTabSensor(); break;
+      default: break;
+    }
+  }
+
+  // --- các điều khiển dùng chung ---
+  void btnSquare(Rect r, bool plus, Act a, int arg) {
+    using namespace draw;
+    g_->fillRoundRect(r.x, r.y, r.w, r.h, 8, col::TRACK);
+    g_->drawRoundRect(r.x, r.y, r.w, r.h, 8, col::BORDER);
+    int cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+    g_->fillRect(cx - 6, cy - 1, 13, 3, col::TEXT);
+    if (plus) g_->fillRect(cx - 1, cy - 6, 3, 13, col::TEXT);
+    addHit({(int16_t)(r.x - 3), (int16_t)(r.y - 3), (int16_t)(r.w + 6), (int16_t)(r.h + 6)}, a, arg);
+  }
+  void segmented(Rect r, uint8_t la, uint8_t lb, int sel, Act a) {
+    using namespace draw;
+    g_->fillRoundRect(r.x, r.y, r.w, r.h, 8, col::TRACK);
+    Rect ra = {r.x, r.y, (int16_t)(r.w / 2), r.h}, rb = {(int16_t)(r.x + r.w / 2), r.y, (int16_t)(r.w / 2), r.h};
+    Rect rs = sel ? rb : ra;
+    g_->fillRoundRect(rs.x + 2, rs.y + 2, rs.w - 4, rs.h - 4, 6, col::ACCENT);
+    labelIn(g_, la, ra, sel ? col::MUTED : col::ON_ACCENT, sel ? col::TRACK : col::ACCENT);
+    labelIn(g_, lb, rb, sel ? col::ON_ACCENT : col::MUTED, sel ? col::ACCENT : col::TRACK);
+    addHit(ra, a, 0);
+    addHit(rb, a, 1);
+  }
+  void rowLine(int y) { g_->drawFastHLine(14, y, SCR_W - 28, col::TRACK); }
+  void labelRow(uint8_t id, int y, int h = 34) {
+    draw::labelAt(g_, id, 14, y + (h - draw::label(id).h) / 2, col::TEXT, col::BG);
+  }
+  // ô giá trị nhỏ giữa hai nút −/+
+  void valueBox(Rect r, const char* txt, bool dim) {
+    using namespace draw;
+    g_->fillRoundRect(r.x, r.y, r.w, r.h, 8, col::CARD);
+    numC(g_, assets::NUM_S, txt, r.x + r.w / 2, r.y + (r.h - assets::NUM_S.h) / 2, dim ? col::DIM : col::TEXT,
+         col::CARD);
+  }
+
+  void drawTabGeneral() {
+    using namespace draw;
+    int y = 80;
+    const int RH = 39;
+    // 1) độ sáng
+    labelRow(assets::L_SET_BRIGHT, y);
+    {
+      int x0 = 214, x1 = 396, ty = y + 14;
+      g_->fillRoundRect(x0, ty, x1 - x0, 6, 3, col::TRACK);
+      int kx = x0 + (cfg.brightness - 10) * (x1 - x0) / 90;
+      g_->fillRoundRect(x0, ty, kx - x0, 6, 3, col::ACCENT);
+      g_->fillCircle(kx, ty + 3, 10, col::TEXT);
+      g_->fillCircle(kx, ty + 3, 4, col::ACCENT);
+      char s[8];
+      snprintf(s, sizeof s, "%d", cfg.brightness);
+      numR(g_, assets::NUM_S, s, 450, y + 9, col::TEXT, col::BG);
+      labelAt(g_, assets::L_UNIT_PCT, 452, y + 10, col::MUTED, col::BG);
+      sliderX0_ = x0; sliderX1_ = x1;
+      addHit({(int16_t)(x0 - 14), (int16_t)y, (int16_t)(x1 - x0 + 28), 34}, A_BRIGHT);
+    }
+    rowLine(y + 36); y += RH;
+    // 2) DEMO
+    labelRow(assets::L_SET_DEMO, y);
+    {
+      Rect r = {404, (int16_t)(y + 4), 56, 26};
+      g_->fillRoundRect(r.x, r.y, r.w, r.h, 13, cfg.demo ? col::ACCENT : col::TRACK);
+      g_->fillCircle(cfg.demo ? r.x + r.w - 13 : r.x + 13, r.y + 13, 9, cfg.demo ? col::ON_ACCENT : col::MUTED);
+      addHit({(int16_t)(r.x - 8), (int16_t)y, (int16_t)(r.w + 16), 34}, A_DEMO);
+    }
+    rowLine(y + 36); y += RH;
+    // 3) đơn vị nhiệt độ
+    labelRow(assets::L_SET_TEMP, y);
+    segmented({344, (int16_t)(y + 2), 116, 30}, assets::L_UNIT_C, assets::L_UNIT_F, cfg.fahrenheit, A_TEMPU);
+    rowLine(y + 36); y += RH;
+    // 4) đơn vị tốc độ
+    labelRow(assets::L_SET_SPEEDU, y);
+    segmented({344, (int16_t)(y + 2), 116, 30}, assets::L_UNIT_KMH, assets::L_UNIT_MPH, cfg.mph, A_SPEEDU);
+    rowLine(y + 36); y += RH;
+    // 5) đồng hồ
+    labelRow(assets::L_SET_CLOCK, y);
+    {
+      int cm = clockMinutes();
+      char hh[4], mm[4];
+      snprintf(hh, sizeof hh, "%02d", cm / 60);
+      snprintf(mm, sizeof mm, "%02d", cm % 60);
+      int x = 216;
+      btnSquare({(int16_t)x, (int16_t)(y + 3), 30, 28}, false, A_HOUR, -1);
+      valueBox({(int16_t)(x + 34), (int16_t)(y + 3), 44, 28}, hh, false);
+      btnSquare({(int16_t)(x + 82), (int16_t)(y + 3), 30, 28}, true, A_HOUR, 1);
+      numC(g_, assets::NUM_S, ":", x + 124, y + 9, col::MUTED, col::BG);
+      x = 352;
+      btnSquare({(int16_t)x, (int16_t)(y + 3), 30, 28}, false, A_MIN, -1);
+      valueBox({(int16_t)(x + 34), (int16_t)(y + 3), 44, 28}, mm, false);
+      btnSquare({(int16_t)(x + 82), (int16_t)(y + 3), 30, 28}, true, A_MIN, 1);
+    }
+    rowLine(y + 36); y += RH;
+    // 6) hiệu chuẩn cảm ứng
+    {
+      Rect r = {14, (int16_t)(y + 1), 452, 34};
+      g_->fillRoundRect(r.x, r.y, r.w, r.h, 9, col::CARD);
+      g_->drawRoundRect(r.x, r.y, r.w, r.h, 9, col::BORDER);
+      labelIn(g_, assets::L_SET_CALIB, r, col::ACCENT, col::CARD);
+      addHit(r, A_CALIB);
+    }
+  }
+
+  void drawTabSlots() {
+    using namespace draw;
+    labelC(g_, assets::L_SLOT_HINT, 240, 82, col::MUTED, col::BG);
+    // bản đồ thu nhỏ của màn hình chính
+    const Rect miniSlot[NSLOT] = {{14, 106, 148, 62},  {14, 172, 148, 62},  {318, 106, 148, 62},
+                                  {318, 172, 148, 62}, {14, 240, 148, 66}, {166, 240, 148, 66},
+                                  {318, 240, 148, 66}};
+    for (int i = 0; i < NSLOT; i++) {
+      Rect r = miniSlot[i];
+      Metric m = (Metric)cfg.slot[i];
+      g_->fillRoundRect(r.x, r.y, r.w, r.h, 10, col::CARD);
+      g_->drawRoundRect(r.x, r.y, r.w, r.h, 10, col::BORDER);
+      iconAt(g_, assets::METRIC_ICON[m], r.x + 8, r.y + (r.h - 26) / 2, col::ACCENT, col::CARD);
+      const assets::Mask& lb = label(assets::METRIC_CARD1[m]);
+      mask(g_, lb, r.x + 38, r.y + (r.h - lb.h) / 2, col::TEXT, col::CARD);
+      addHit(r, A_SLOT, i);
+    }
+    // ô đồng hồ ở giữa
+    Rect c = {166, 106, 148, 128};
+    g_->fillRoundRect(c.x, c.y, c.w, c.h, 10, col::BG);
+    g_->drawRoundRect(c.x, c.y, c.w, c.h, 10, col::TRACK);
+    iconAt(g_, assets::I_SPEED, c.x + (c.w - 26) / 2, c.y + 40, col::DIM, col::BG);
+    labelC(g_, assets::L_SLOT_GAUGE, c.x + c.w / 2, c.y + 74, col::DIM, col::BG);
+  }
+
+  void drawTabAlarm() {
+    using namespace draw;
+    Metric m = (Metric)alMetric_;
+    // chọn thông số
+    {
+      Rect lb = {14, 80, 40, 30}, rb = {426, 80, 40, 30};
+      g_->fillRoundRect(lb.x, lb.y, lb.w, lb.h, 8, col::TRACK);
+      g_->fillRoundRect(rb.x, rb.y, rb.w, rb.h, 8, col::TRACK);
+      g_->fillTriangle(lb.x + 24, lb.y + 8, lb.x + 24, lb.y + 22, lb.x + 14, lb.y + 15, col::TEXT);
+      g_->fillTriangle(rb.x + 16, rb.y + 8, rb.x + 16, rb.y + 22, rb.x + 26, rb.y + 15, col::TEXT);
+      addHit(lb, A_AL_SEL, -1);
+      addHit(rb, A_AL_SEL, 1);
+      iconAt(g_, assets::METRIC_ICON[m], 62, 82, col::ACCENT, col::BG);
+      labelAt(g_, assets::METRIC_TITLE[m], 96, 88, col::TEXT, col::BG);
+    }
+    if (m == M_RPM) {
+      labelC(g_, assets::L_AL_NONE, 240, 170, col::MUTED, col::BG);
+      labelC(g_, assets::L_GA_RED, 240, 196, col::DIM, col::BG);
+      return;
+    }
+    static const uint8_t LB[4] = {assets::L_AL_WARN_HI, assets::L_AL_ALARM_HI, assets::L_AL_WARN_LO,
+                                  assets::L_AL_ALARM_LO};
+    static const uint32_t LC[4] = {col::WARN, col::BAD, col::WARN, col::BAD};
+    Alarm& a = cfg.alarm[m];
+    float* F[4] = {&a.warnHi, &a.alarmHi, &a.warnLo, &a.alarmLo};
+    int y = 122;
+    for (int i = 0; i < 4; i++) {
+      g_->fillCircle(22, y + 17, 5, LC[i]);
+      labelAt(g_, LB[i], 36, y + (34 - label(LB[i]).h) / 2, col::TEXT, col::BG);
+      char s[12];
+      bool off = isnan(*F[i]);
+      if (off) snprintf(s, sizeof s, "--");
+      else snprintf(s, sizeof s, "%.*f", INFO[m].dec, toDisp(m, *F[i]));
+      btnSquare({282, (int16_t)(y + 3), 34, 28}, false, A_AL_ADJ, i * 2);
+      Rect vb = {322, (int16_t)(y + 3), 88, 28};
+      valueBox(vb, s, off);
+      addHit(vb, A_AL_TOGGLE, i);
+      btnSquare({416, (int16_t)(y + 3), 34, 28}, true, A_AL_ADJ, i * 2 + 1);
+      y += 39;
+    }
+    // nút mặc định + đơn vị
+    Rect rr = {14, 280, 140, 28};
+    g_->fillRoundRect(rr.x, rr.y, rr.w, rr.h, 8, col::CARD);
+    g_->drawRoundRect(rr.x, rr.y, rr.w, rr.h, 8, col::BORDER);
+    labelIn(g_, assets::L_AL_RESET, rr, col::ACCENT, col::CARD);
+    addHit(rr, A_AL_RESET);
+    labelAt(g_, unitLabel(m), 170, 287, col::MUTED, col::BG);
+  }
+
+  void drawTabGauge() {
+    using namespace draw;
+    // vòng tua tối đa
+    int y = 90;
+    labelRow(assets::L_GA_MAX, y);
+    char s[8];
+    snprintf(s, sizeof s, "%u", cfg.rpmMax);
+    btnSquare({282, (int16_t)(y + 3), 34, 28}, false, A_RPMMAX, -1);
+    valueBox({322, (int16_t)(y + 3), 88, 28}, s, false);
+    btnSquare({416, (int16_t)(y + 3), 34, 28}, true, A_RPMMAX, 1);
+    rowLine(y + 40);
+    y += 52;
+    labelRow(assets::L_GA_RED, y);
+    snprintf(s, sizeof s, "%u", cfg.rpmRed);
+    btnSquare({282, (int16_t)(y + 3), 34, 28}, false, A_REDLINE, -1);
+    valueBox({322, (int16_t)(y + 3), 88, 28}, s, false);
+    btnSquare({416, (int16_t)(y + 3), 34, 28}, true, A_REDLINE, 1);
+    rowLine(y + 40);
+    labelAt(g_, assets::L_GA_NOTE, 14, 270, col::DIM, col::BG);
+    // xem trước thanh vòng tua
+    int bx = 14, bw = 452, by = 222;
+    g_->fillRoundRect(bx, by, bw, 10, 5, col::TRACK);
+    int rx = bx + (int)((long)bw * cfg.rpmRed / cfg.rpmMax);
+    g_->fillRoundRect(bx, by, rx - bx, 10, 5, col::ACCENT);
+    g_->fillRoundRect(rx, by, bx + bw - rx, 10, 5, col::BAD);
+  }
+
+  void drawTabSensor() {
+    using namespace draw;
+    labelAt(g_, assets::L_SN_TPS, 14, 84, col::TEXT, col::BG);
+    labelAt(g_, assets::L_SN_TPS_NOTE, 14, 106, col::DIM, col::BG);
+    bool live = !isnan(data_.tpsRaw);
+    char s[12];
+    // đang đọc
+    labelAt(g_, assets::L_SN_NOW, 14, 136, col::MUTED, col::BG);
+    if (live) {
+      snprintf(s, sizeof s, "%.2f", data_.tpsRaw);
+      num(g_, assets::NUM_M, s, 100, 126, col::TEXT, col::BG);
+      labelAt(g_, assets::L_UNIT_V, 100 + numWidth(assets::NUM_M, s) + 6, 126 + 29 - 14, col::MUTED, col::BG);
+    } else {
+      labelAt(g_, assets::L_SN_NEEDLIVE, 100, 136, col::WARN, col::BG);
+    }
+    struct B { uint8_t lbl; float v; Act a; };
+    B b[2] = {{assets::L_SN_CLOSED, cfg.tpsV0, A_TPS0}, {assets::L_SN_OPEN, cfg.tpsV1, A_TPS1}};
+    for (int i = 0; i < 2; i++) {
+      Rect r = {14, (int16_t)(178 + i * 52), 300, 42};
+      g_->fillRoundRect(r.x, r.y, r.w, r.h, 9, col::CARD);
+      g_->drawRoundRect(r.x, r.y, r.w, r.h, 9, live ? col::ACCENT : col::BORDER);
+      labelAt(g_, b[i].lbl, r.x + 14, r.y + (r.h - label(b[i].lbl).h) / 2, live ? col::TEXT : col::DIM, col::CARD);
+      snprintf(s, sizeof s, "%.2f", b[i].v);
+      numR(g_, assets::NUM_S, s, 410, r.y + 13, col::TEXT, col::BG);
+      labelAt(g_, assets::L_UNIT_V, 414, r.y + 14, col::MUTED, col::BG);
+      if (live) addHit(r, b[i].a);
+      if (msgUntil_ && msgWhich_ == i + 1)
+        labelAt(g_, assets::L_SN_SAVED, 430 - 30 + 30, r.y + 14, col::GOOD, col::BG);
+    }
+  }
+
+  // ==================================================================================================
+  //  XỬ LÝ HÀNH ĐỘNG
+  // ==================================================================================================
+  int sliderX0_ = 214, sliderX1_ = 396;
+
+  uint8_t nextFreeMetric(int slot) const {
+    for (int step = 1; step <= M_COUNT; step++) {
+      int cand = (cfg.slot[slot] + step) % M_COUNT;
+      if (cand == M_RPM) continue;
+      bool used = false;
+      for (int j = 0; j < NSLOT; j++)
+        if (j != slot && cfg.slot[j] == cand) used = true;
+      if (!used) return (uint8_t)cand;
+    }
+    return cfg.slot[slot];
+  }
+
+  void act(const Hit& h, int x, uint32_t now) {
+    (void)now;
+    switch ((Act)h.act) {
+      case A_SETTINGS: gotoPage(P_SET); tab_ = T_GENERAL; needFull_ = true; break;
+      case A_BACK: gotoPage(P_DASH); break;
+      case A_DETAIL:
+        detailMetric_ = (h.arg >= NSLOT) ? (uint8_t)M_RPM : cfg.slot[h.arg];
+        gotoPage(P_DETAIL);
+        break;
+      case A_TAB: tab_ = (Tab)h.arg; needFull_ = true; break;
+      case A_BRIGHT: {
+        int v = 10 + (x - sliderX0_) * 90 / (sliderX1_ - sliderX0_);
+        v = v < 10 ? 10 : (v > 100 ? 100 : v);
+        if (v != cfg.brightness) { cfg.brightness = (uint8_t)v; brightDirty_ = true; markCfg(); needFull_ = true; }
+        break;
+      }
+      case A_DEMO: cfg.demo = !cfg.demo; demoDirty_ = true; markCfg(); needFull_ = true; break;
+      case A_TEMPU: cfg.fahrenheit = (uint8_t)h.arg; markCfg(); needFull_ = true; break;
+      case A_SPEEDU: cfg.mph = (uint8_t)h.arg; markCfg(); needFull_ = true; break;
+      case A_HOUR: {
+        int cm = clockMinutes();
+        int hr = ((cm / 60) + h.arg + 24) % 24;
+        cfg.clockMin = (uint16_t)(hr * 60 + cm % 60);
+        clockBase_ = nowMs_;
+        markCfg(); needFull_ = true;
+        break;
+      }
+      case A_MIN: {
+        int cm = clockMinutes();
+        int mi = ((cm % 60) + h.arg + 60) % 60;
+        cfg.clockMin = (uint16_t)((cm / 60) * 60 + mi);
+        clockBase_ = nowMs_;
+        markCfg(); needFull_ = true;
+        break;
+      }
+      case A_CALIB: wantCalib_ = true; break;
+      case A_SLOT: cfg.slot[h.arg] = nextFreeMetric(h.arg); markCfg(); needFull_ = true; break;
+      case A_AL_SEL: {
+        int m = alMetric_;
+        m = (m + h.arg + M_COUNT) % M_COUNT;
+        alMetric_ = (uint8_t)m;
+        needFull_ = true;
+        break;
+      }
+      case A_AL_ADJ: {
+        int field = h.arg / 2, dir = (h.arg & 1) ? 1 : -1;
+        Alarm& a = cfg.alarm[alMetric_];
+        float* F[4] = {&a.warnHi, &a.alarmHi, &a.warnLo, &a.alarmLo};
+        const MInfo& in = INFO[alMetric_];
+        float v = *F[field];
+        if (isnan(v)) v = (field < 2) ? in.mx - (in.mx - in.mn) * 0.2f : in.mn + (in.mx - in.mn) * 0.2f;
+        else v += dir * in.step;
+        v = roundf(v / in.step * 1.0f) * in.step;  // giữ tròn bước
+        v = v < in.mn ? in.mn : (v > in.mx ? in.mx : v);
+        *F[field] = v;
+        markCfg(); needFull_ = true;
+        break;
+      }
+      case A_AL_TOGGLE: {
+        Alarm& a = cfg.alarm[alMetric_];
+        float* F[4] = {&a.warnHi, &a.alarmHi, &a.warnLo, &a.alarmLo};
+        if (isnan(*F[h.arg])) {
+          const MInfo& in = INFO[alMetric_];
+          *F[h.arg] = (h.arg < 2) ? in.mx - (in.mx - in.mn) * 0.2f : in.mn + (in.mx - in.mn) * 0.2f;
+        } else {
+          *F[h.arg] = NAN;
+        }
+        markCfg(); needFull_ = true;
+        break;
+      }
+      case A_AL_RESET: {
+        Config d;
+        d.defaults();
+        cfg.alarm[alMetric_] = d.alarm[alMetric_];
+        markCfg(); needFull_ = true;
+        break;
+      }
+      case A_RPMMAX: {
+        int idx = 0;
+        for (int i = 0; i < 4; i++) if (RPM_MAX_LIST[i] == cfg.rpmMax) idx = i;
+        idx += h.arg;
+        idx = idx < 0 ? 0 : (idx > 3 ? 3 : idx);
+        cfg.rpmMax = RPM_MAX_LIST[idx];
+        if (cfg.rpmRed > cfg.rpmMax - 500) cfg.rpmRed = cfg.rpmMax - 500;
+        markCfg(); needFull_ = true;
+        break;
+      }
+      case A_REDLINE: {
+        int v = (int)cfg.rpmRed + h.arg * 100;
+        int hi = (int)cfg.rpmMax - 500;
+        v = v < 3000 ? 3000 : (v > hi ? hi : v);
+        cfg.rpmRed = (uint16_t)v;
+        markCfg(); needFull_ = true;
+        break;
+      }
+      case A_TPS0:
+      case A_TPS1:
+        if (!isnan(data_.tpsRaw)) {
+          if (h.act == A_TPS0) cfg.tpsV0 = data_.tpsRaw; else cfg.tpsV1 = data_.tpsRaw;
+          msgWhich_ = (h.act == A_TPS0) ? 1 : 2;
+          msgUntil_ = nowMs_ + 1500;
+          markCfg(); needFull_ = true;
+        }
+        break;
+      default: break;
+    }
+  }
+};
+
+constexpr uint16_t App::RPM_MAX_LIST[4];
+
+}  // namespace ui
