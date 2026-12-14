@@ -17,11 +17,12 @@ enum Metric : uint8_t {
 struct Data {
   float v[M_COUNT];       // giá trị đã đổi sang đơn vị chuẩn ở trên
   bool  valid[M_COUNT];   // false → hiển thị "--"
+  bool  candidate[M_COUNT]; // true → ánh xạ byte chưa được xác nhận trên xe này (UI sẽ gắn nhãn ở bản sau)
   float tpsRaw;           // điện áp thô của TPS (V) để hiệu chuẩn; NAN nếu không có
   bool  connected;        // đã nói chuyện được với ECU
   Data() { clear(); }
   void clear() {
-    for (int i = 0; i < M_COUNT; i++) { v[i] = 0; valid[i] = false; }
+    for (int i = 0; i < M_COUNT; i++) { v[i] = 0; valid[i] = false; candidate[i] = false; }
     tpsRaw = NAN;
     connected = false;
   }

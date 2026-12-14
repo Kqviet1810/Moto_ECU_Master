@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sinh firmware/MotoECU_UI/assets.h: nhãn tiếng Việt, icon, phông số, hình xe Vision.
+"""Sinh firmware/MotoECU/src/ui/assets.h: nhãn tiếng Việt, icon, phông số, hình xe Vision.
 
 Vì sao phải sinh sẵn: phông dựng sẵn của LovyanGFX/TFT_eSPI không có chữ tiếng Việt có dấu.
 Nhãn được vẽ bằng phông Barlow (SIL OFL, thư mục fonts/, có đủ dấu tiếng Việt) rồi lưu thành mặt nạ
@@ -22,7 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import vision_art  # noqa: E402
 
-DEFAULT_OUT = os.path.join(HERE, "..", "..", "firmware", "MotoECU_UI", "assets.h")
+DEFAULT_OUT = os.path.join(HERE, "..", "..", "firmware", "MotoECU", "src", "ui", "assets.h")
 FONT_DIR = os.path.join(HERE, "fonts")
 
 BG = (0x0C, 0x0D, 0x0F)          # phải trùng col::BG trong ui.h

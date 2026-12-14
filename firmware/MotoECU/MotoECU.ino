@@ -1,8 +1,18 @@
 /*
-  MotoECU_UI – giao diện cảm ứng ECU MONITOR cho ESP32-S3 + TFT 3.5" ST7796 + XPT2046.
+  MotoECU - firmware chính: đọc ECU xe máy Honda qua K-line, hiển thị ECU MONITOR trên TFT 3.5" cảm ứng.
 
-  CHỈ là giao diện (+ dữ liệu mô phỏng DEMO). CHƯA đọc ECU thật: khi tắt DEMO các ô hiển thị "--" và
-  trạng thái "Chưa có ECU". Không đụng tới firmware chính trong firmware/MotoECU/.
+  Kiến trúc (một chiều, xem docs/04_kien_truc_firmware.md):
+      src/ui/        giao diện (LovyanGFX) - chỉ biết ui::Data
+      src/core/      EcuManager (kết nối/poll/nối lại), SafetyPolicy (chỉ đọc), SignalRegistry, ui_adapter
+      src/discovery/ bộ dò thông minh (đánh thức → nhận diện → kiểm kê bảng → đoán bố cục)
+      src/decode/    giải mã + chấm điểm bố cục theo luật vật lý
+      src/profiles/  dữ liệu họ ECU (profile + bố cục byte→tín hiệu)
+      src/protocol/  khung Honda K-line (codec + phiên)
+      src/transport/ ITransport: KLineTransport (M2, phần cứng thật) / SimEcuTransport (mô phỏng, đang dùng)
+      src/config/    chân + cờ biên dịch
+
+  TRẠNG THÁI: M0+M1. Nguồn dữ liệu khi tắt DEMO là ECU MÔ PHỎNG trong chip (SimEcuTransport), chưa phải xe thật:
+  driver K-line thật (UART1 + L9637D) làm ở M2. Toàn bộ lệnh phát ra đều đi qua SafetyPolicy (chỉ đọc, KHÓA ghi/xóa DTC).
 
   Arduino IDE (xem README.md cùng thư mục):
     Board        : ESP32S3 Dev Module
@@ -11,7 +21,7 @@
     PSRAM        : QSPI PSRAM          (module N4R2 có 2 MB PSRAM Quad)
     Thư viện     : LovyanGFX (Library Manager)
 
-  Chân theo sơ đồ 12/12 (docs/…): TFT CS=10 DC=16 RST=18 SCK=12 MOSI=11 MISO=13 · touch CS=14 IRQ=8 ·
+  Chân theo sơ đồ 12/12 (src/config/board_pins.h): TFT CS=10 DC=16 RST=18 SCK=12 MOSI=11 MISO=13 · touch CS=14 IRQ=8 ·
   đèn nền=15 (mức CAO = sáng, qua Q7 AO3402).
 */
 #include <Arduino.h>
@@ -20,7 +30,10 @@
 #define LGFX_USE_V1
 #include <LovyanGFX.hpp>
 
-#include "ui.h"
+#include "src/ui/ui.h"
+#include "src/core/ecu_manager.h"
+#include "src/core/ui_adapter.h"
+#include "src/transport/sim_ecu_transport.h"
 
 // ------------------------------------------------------------------------------------------------
 // Cấu hình phần cứng cho LovyanGFX
@@ -106,6 +119,12 @@ static ui::App app;
 static ui::Data data;
 static Preferences prefs;
 static uint16_t calData[8];
+
+// Đường dữ liệu ECU: transport (hiện là ECU mô phỏng) → EcuManager → SignalRegistry → ui::Data
+static moto::SimEcuTransport g_sim;
+static moto::EcuManager g_ecu(g_sim);
+static bool g_ecuStarted = false;
+static uint32_t g_lastPoll = 0;
 
 // ------------------------------------------------------------------------------------------------
 // Lưu / nạp
@@ -213,7 +232,19 @@ void loop() {
   if (app.cfg.demo) {
     ui::demoFill(data, now / 1000.0f);
   } else {
-    data.clear();  // TODO: nối bộ đọc ECU (K-line) ở đây và điền data.v[...] / data.valid[...]
+    if (!g_ecuStarted) {              // kết nối một lần khi bật chế độ không-DEMO
+      g_ecuStarted = true;
+      moto::ProbeConfig pc;
+      bool ok = g_ecu.connect(pc);
+      const moto::ProbeReport& r = g_ecu.report();
+      Serial.printf("[ECU] connect=%d result=%s verdict=%s layout=%s\n", ok, moto::probeResultName(r.result),
+                    moto::verdictName(r.score.verdict), r.score.best ? r.score.best->id : "-");
+    }
+    if (now - g_lastPoll >= 150) {    // 6-7 lần/giây; K-line 10400 baud không cần nhanh hơn
+      g_lastPoll = now;
+      g_ecu.poll();
+    }
+    moto::fillUiData(g_ecu.signals(), data);
   }
   app.feed(data);
   app.tick(now);

@@ -1,8 +1,8 @@
-// PowerMonitor.h - đọc điện áp pin / nguồn xe + trạng thái sạc (BQ24074) để hiển thị lên TFT.
-// Header-only, dùng với Pins.h. CHƯA biên dịch/thử trên phần cứng thật - cần hiệu chỉnh ADC thực tế.
+// power_monitor.h - đọc điện áp pin / nguồn xe + trạng thái sạc (TP4056); dùng config/board_pins.h (sơ đồ 12/12). Chưa thử trên phần cứng thật.
+// Sơ đồ 12/12 không có chân PGOOD: "có nguồn vào" suy ra từ điện áp xe (G2) hoặc TP4056 đang CHRG/STDBY (G38/G39).
 #pragma once
 #include <Arduino.h>
-#include "Pins.h"
+#include "../config/board_pins.h"
 
 enum PowerSource { SRC_BATTERY, SRC_CHARGING, SRC_FULL };
 
@@ -25,8 +25,8 @@ class PowerMonitor {
     analogReadResolution(12);
     analogSetPinAttenuation(PIN_VBAT_SENSE, ADC_11db);
     analogSetPinAttenuation(PIN_VCAR_SENSE, ADC_11db);
-    pinMode(PIN_CHG_N, INPUT);     // đã có pull-up 100k ngoài
-    pinMode(PIN_PGOOD_N, INPUT);
+    pinMode(PIN_CHRG_N, INPUT);    // đã có pull-up 100k ngoài
+    pinMode(PIN_STDBY_N, INPUT);
   }
 
   PowerStatus read() {
@@ -34,9 +34,11 @@ class PowerMonitor {
     s.vbat = readMilliVolts(PIN_VBAT_SENSE) * VBAT_DIV_RATIO / 1000.0f;
     s.vcar = readMilliVolts(PIN_VCAR_SENSE) * VCAR_DIV_RATIO / 1000.0f;
     s.carPresent   = s.vcar > 9.0f;
-    s.inputPresent = (digitalRead(PIN_PGOOD_N) == LOW);
-    s.charging     = s.inputPresent && (digitalRead(PIN_CHG_N) == LOW);
-    s.full         = s.inputPresent && !s.charging;
+    bool chrg      = (digitalRead(PIN_CHRG_N) == LOW);
+    bool stdby     = (digitalRead(PIN_STDBY_N) == LOW);
+    s.inputPresent = s.carPresent || chrg || stdby;
+    s.charging     = chrg;
+    s.full         = stdby;
     s.percent      = percentFromVoltage(s.vbat, s.charging);
     bool onBat     = !s.inputPresent;
     s.lowBattery   = onBat && s.vbat <= 3.40f;

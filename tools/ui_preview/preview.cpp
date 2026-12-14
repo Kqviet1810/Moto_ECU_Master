@@ -5,7 +5,7 @@
 #include <string>
 #define LGFX_USE_V1
 #include <LovyanGFX.hpp>
-#include "../../firmware/MotoECU_UI/ui.h"
+#include "../../firmware/MotoECU/src/ui/ui.h"
 
 static lgfx::LGFX_Sprite* spr;
 
