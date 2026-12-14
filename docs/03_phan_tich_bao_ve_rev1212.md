@@ -56,7 +56,7 @@ CN1 (WF-ZH1.5-4P): 3,3 V / RX / TX / GND (UART debug).
        ├─ R34 510Ω (R2512) → K_LINE (L9637D VS)
        └─ Q8 AO4407A (P-MOS) → U20 0,05Ω → F2 PTC → 12V_ECU
 5V-R ─ OVP (R4 27k/R6 22,1k, TL431, Q2 MMBT3906K, Q1 AO3407A, zener 9,1V) → 5V-S
-5V-S ─ D4 SS34 → TP4056A (VCC), U6 BAT54C → G-P
+5V-S ─ D4 SS34 → VSYS (cũng là chân VCC của TP4056A), U6 BAT54C → G-P
 VBUS_F (USB-C, F1 PTC, D5 USBLC6-2SC6) ─ D6 SS34 → VSYS
 BAT ─ Q5 AO3407A ─ VSYS ─ SY8089 (3,3 V buck, EN_BUCK qua Q4 + SW1/U7)
 ```
@@ -169,7 +169,7 @@ Gate BSS138 chịu ±20 V; mạch gate: G39–G42 (ESP32-S3) sau reset ở trạ
 | ESD D+/D− | USBLC6-2SC6 | ✅ |
 | PTC F1 | `SMD0805-110-24V` (❓ chưa tra hãng) | ⚠️ cần xác minh |
 | TP4056 | TEMP nối GND (tắt NTC); R13 2,7 kΩ ⇒ 407–444 mA | ⚠️ Cell LiPo **phải có mạch bảo vệ PCM** (board không có IC bảo vệ pin; TP4056 không phải bảo vệ xả) |
-| Nạp pin chỉ từ 5V-S? | TP4056 VCC lấy từ 5V-S qua D4; USB chỉ cấp VSYS qua D6 | ❓ **Xác nhận ý đồ**: có thể pin **chỉ sạc khi có 12 V xe**, không sạc qua USB |
+| Nguồn vào VSYS | 5V-S →D4→ VSYS và VBUS_F →D6→ VSYS (hai diode OR); chân VCC của TP4056 nối vào nút VSYS (đã xem lại crop sơ đồ ngày 14/12) | ✅ 12 V xe và USB đều cấp được VSYS **mà không cần pin**; TP4056 sạc pin từ VSYS cho cả hai nguồn |
 | Hao ắc quy | XL1509 EN nối GND ⇒ luôn bật, Iq 2–10 mA; SW1 chỉ cắt SY8089 | ⚠️ |
 
 **Ước tính dòng (chỉ ước tính, chưa đo):**
@@ -248,7 +248,6 @@ Gate BSS138 chịu ±20 V; mạch gate: G39–G42 (ESP32-S3) sau reset ở trạ
 | P3 | TVS nhỏ trên ECU_RX/TX/RST/BOOT | ESD chân phụ |
 | P3 | Xác minh F1 `SMD0805-110-24V` | Chưa có datasheet |
 | P3 | Cell LiPo phải có PCM; cân nhắc IC bảo vệ pin trên board | TP4056 không bảo vệ xả |
-| P3 | Làm rõ: pin có sạc qua USB hay chỉ qua 12 V | D4/D6 |
 
 ---
 
