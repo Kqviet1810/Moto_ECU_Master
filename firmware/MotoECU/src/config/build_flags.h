@@ -10,6 +10,9 @@
 // 1 = bật CAN/TWAI (chưa có giao thức nào dùng). Dành cho dòng xe sau này.
 #define FEATURE_CAN              0
 
+// 1 = bật lệnh Serial 'b' → 'y' chạy tự kiểm bàn K-line (kline_bench.h). Chỉ phát byte trung tính + xung 70/120 ms; vẫn phải để K KHÔNG nối xe.
+#define FEATURE_KLINE_BENCH      1
+
 // ---- Thời gian K-line (ms), theo báo cáo/tham chiếu; chỉnh được trong profile ----------------
 #define KLINE_BAUD               10400
 #define KLINE_IDLE_BEFORE_MS     300   // K ở mức cao tối thiểu trước khi phát xung

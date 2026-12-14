@@ -3,7 +3,7 @@
 #   make test       chạy unit test C++ và bộ giả lập ECU độc lập (Python)
 SRC := ../../firmware/MotoECU/src
 CORE := $(wildcard $(SRC)/core/*.cpp) $(wildcard $(SRC)/protocol/honda/*.cpp) $(wildcard $(SRC)/profiles/*.cpp) \
-        $(wildcard $(SRC)/decode/*.cpp) $(wildcard $(SRC)/discovery/*.cpp)
+        $(wildcard $(SRC)/decode/*.cpp) $(wildcard $(SRC)/discovery/*.cpp) $(wildcard $(SRC)/transport/*.cpp) $(wildcard $(SRC)/services/*.cpp)
 CXX ?= g++
 CXXFLAGS := -std=c++11 -Wall -Wextra -Werror -O1 -I$(SRC)
 

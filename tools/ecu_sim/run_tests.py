@@ -293,6 +293,130 @@ def group_calib():
     stats["calib_unknown"] = {"n": n, "confident_wrong": wrong, "ambiguous": amb, "rate_wrong_pct": round(100.0 * wrong / n, 2)}
     record("CONFIDENT sai ≤ 0.5%% trên %d ECU bố cục lạ (đo được %d)" % (n, wrong), wrong <= 3, "")
 
+# ================================================================================ nhóm 10: tiến độ / snapshot / hủy / log / phân tích
+import tempfile
+import replay_log as RL
+
+def parse_dut_log(path):
+    tx, rx, pulses = [], [], []
+    for ln in open(path, encoding="utf-8"):
+        p = ln.split()
+        if not p or p[0].startswith("#"):
+            continue
+        if p[1] == "TX":
+            tx.append(bytes(int(x, 16) for x in p[2:]))
+        elif p[1] == "RX":
+            rx.extend(int(x, 16) for x in p[2:])
+        elif p[1] == "PULSE":
+            pulses.append((int(p[2]), int(p[3])))
+    return tx, rx, pulses
+
+def group_link():
+    print("[10] Tiến độ / snapshot / hủy / nhật ký thô / phát lại / phân tích byte")
+    # --- snapshot khớp báo cáo ---
+    def ex_snap(w, r):
+        s = r["snap"]
+        n_data = sum(1 for v in r["tables"].values() if v[0] == "DATA")
+        return (need(s["state"] == 2 and s["stage"] == 6 and s["result"] == 0, "snap state/stage/result sai: %s" % s) +
+                need(s["attempt"] == len(r["attempts"]), "attempt=%s vs %d" % (s["attempt"], len(r["attempts"]))) +
+                need(s["attempt_max"] == 18, "attempt_max=%s" % s["attempt_max"]) +
+                need(s["n_list"] == min(n_data, 24), "n_list=%s n_data=%s" % (s["n_list"], n_data)) +
+                need(s["verdict"] == {"NONE": 0, "AMBIGUOUS": 1, "CONFIDENT": 2}[r["verdict"]], "verdict snap=%s" % s["verdict"]) +
+                need(s["ecm_valid"], "ecm_valid") + need(r["snaps"] >= 8, "ít thông báo tiến độ: %d" % r["snaps"]) +
+                need(s["tbl_done"] == s["tbl_total"] > 0, "tbl %s/%s" % (s["tbl_done"], s["tbl_total"])))
+    scenario("snapshot khớp báo cáo (bình thường)", E.Personality(extra_tables={0x20: bytes([1, 2, 3])}), ["--poll", "3"], expect=ex_snap)
+    scenario("snapshot khớp báo cáo (quét 256 bảng)", E.Personality(extra_tables={0x20: bytes([1, 2, 3])}), ["--poll", "3", "--sweep"], expect=ex_snap)
+    # --- số lần thông báo tiến độ tăng theo số lần thử ---
+    w, r = scenario("tiến độ: nhiều lần thử → nhiều thông báo", E.Personality(low_range=(55, 65), high_range=(125, 135)), ["--poll", "1"],
+                    expect=lambda w, r: need(r["result"] == "OK" and r["snap"]["attempt"] >= 3 and r["snaps"] >= 12, "attempt=%s snaps=%s" % (r["snap"]["attempt"], r["snaps"])))
+    # --- hủy ---
+    for n in (1, 2, 3, 5, 8, 13, 21, 34):
+        scenario("hủy sau %d thông báo" % n, E.Personality(dead=True), ["--cancel-after", str(n)],
+                 expect=lambda w, r, n=n: need(r["result"] == "ABORTED" and r["state"] == 4 and not w.violations and r["elapsed_ms"] < 120000,
+                                              "result=%s state=%s" % (r["result"], r["state"])))
+    for n in (6, 10, 14, 20, 30):
+        scenario("hủy giữa lượt kiểm kê/quét sau %d" % n, E.Personality(extra_tables={0x20: bytes([1, 2, 3])}), ["--sweep", "--cancel-after", str(n)],
+                 expect=lambda w, r: need(r["result"] in ("ABORTED", "OK") and not w.violations, "result=%s" % r["result"]))
+    # --- bố cục NONE: không hiện số nào ---
+    for sd in (3, 5, 9):
+        scenario("bố cục lạ (seed %d): kết nối nhưng KHÔNG hiện số" % sd, E.Personality(layout="unknown", layout_seed=sd), ["--poll", "3"],
+                 expect=lambda w, r: need(r["result"] == "OK" and r["connected"] and r["verdict"] == "NONE" and not r["layout_usable"] and r["signals"] == {},
+                                          "verdict=%s usable=%s signals=%s" % (r["verdict"], r["layout_usable"], list(r["signals"]))))
+    # --- DTC làm mới ---
+    scenario("làm mới DTC sau kết nối", E.Personality(dtc_current=[(12, 1)], dtc_stored=[(21, 2), (3, 1)]), ["--poll", "2", "--dtc-refresh"],
+             expect=lambda w, r: need([tuple(x) for x in r["dtc_cur"]] == [(12, 1)] and [tuple(x) for x in r["dtc_stored"]] == [(21, 2), (3, 1)],
+                                      "cur=%s sto=%s" % (r["dtc_cur"], r["dtc_stored"])))
+    # --- nhật ký thô khớp với dây ---
+    tmp = tempfile.mkdtemp()
+    for tag, pers, args in (("AB", E.Personality(), ["--poll", "10"]),
+                            ("sweep", E.Personality(extra_tables={0x20: bytes([1, 2, 3])}, dtc_current=[(1, 1)]), ["--poll", "5", "--sweep"]),
+                            ("echo tắt + nhiễu", E.Personality(echo=False, noise_prob=0.01, seed=5), ["--poll", "10"])):
+        path = os.path.join(tmp, "log_%s.txt" % tag.replace(" ", "_"))
+        def ex_log(w, r, path=path):
+            tx, rx, pulses = parse_dut_log(path)
+            wire_tx = [fr for (_, fr) in w.tx_frames]
+            return (need(tx == wire_tx, "TX trong log (%d) ≠ TX trên dây (%d)" % (len(tx), len(wire_tx))) +
+                    need(rx == w.rx_delivered, "RX trong log (%d byte) ≠ byte đã giao (%d)" % (len(rx), len(w.rx_delivered))) +
+                    need(pulses == [(lo, hi) for (_, _, lo, hi) in w.pulses], "PULSE log=%s dây=%s" % (pulses, [(lo, hi) for (_, _, lo, hi) in w.pulses])))
+        scenario("nhật ký thô khớp dây (%s)" % tag, pers, args + ["--log", path], expect=ex_log)
+    # --- vòng đệm bị đè: phần đuôi vẫn đúng và dòng nào cũng nguyên vẹn ---
+    path = os.path.join(tmp, "log_ring.txt")
+    def ex_ring(w, r):
+        tx, rx, _ = parse_dut_log(path)
+        wire_tx = [fr for (_, fr) in w.tx_frames]
+        bad = need(r["log_dropped"] > 0, "vòng đệm không bị đè (dropped=0)")
+        bad += need(len(tx) > 0 and tx == wire_tx[-len(tx):], "đuôi TX không khớp dây")
+        for ln in open(path, encoding="utf-8"):
+            p = ln.split()
+            if p and not p[0].startswith("#") and p[1] in ("TX", "RX"):
+                bad += need(all(len(x) == 2 for x in p[2:]), "dòng log bị cụt: %s" % ln.strip())
+        return bad
+    scenario("vòng đệm log nhỏ (512 B) bị đè vẫn nguyên vẹn", E.Personality(), ["--poll", "20", "--log", path, "--log-cap", "512"], expect=ex_ring)
+    # --- phát lại log vào máy đọc: cùng kết luận ---
+    for tag, lay, eng in (("AB2023", "ab2023_t17", True), ("Wave", "wave_t17", True), ("H11", "h11_t11", False), ("K2C", "k2c_t17", True)):
+        p0 = E.Personality(layout=lay, engine_on=eng, wake_a=False, wake_b=True, echo=True, extra_tables={0x20: bytes([1, 2, 3])})
+        path = os.path.join(tmp, "orig_%s.txt" % tag)
+        try:
+            w0, r0 = run(p0, ["--poll", "10", "--log", path])
+            p1, info = RL.build_personality(RL.parse_log(open(path, encoding="utf-8").read()))
+            w1, r1 = run(p1, ["--poll", "5"])
+        except Exception as e:
+            record("phát lại log %s" % tag, False, str(e)); continue
+        bad = police(w1, r1, "") + need(info["wake_b"] and not info["wake_a"], "suy ra wake sai: %s" % info)
+        bad += need(r1["result"] == "OK" and r1["verdict"] == r0["verdict"] and r1["layout"] == r0["layout"] and r1["ecm"] == r0["ecm"],
+                    "phát lại: %s/%s/%s ≠ gốc %s/%s/%s" % (r1["result"], r1["verdict"], r1["layout"], r0["result"], r0["verdict"], r0["layout"]))
+        bad += need({k: v for k, v in r1["tables"].items() if v[0] == "DATA"} == {k: v for k, v in r0["tables"].items() if v[0] == "DATA"},
+                    "tập bảng DATA khác nhau")
+        bad += need(info["pulse"] == (70, 120) or tuple(info["pulse"]) == (70, 120), "xung suy ra %s" % (info["pulse"],))
+        record("phát lại log → cùng kết luận (%s)" % tag, not bad, "; ".join(bad))
+    # --- phân tích byte (pha 5) ---
+    def ex_cal(w, r):
+        c = r["cal"]
+        if len(c) < 8:
+            return ["báo cáo ngắn: %d" % len(c)]
+        cls = [x[3] for x in c]
+        # 0 CONSTANT 1 FOLLOWS 2 ANTI 3 VARIES
+        return (need(cls[2] == 0, "d2 (hằng) phải CONSTANT, được %d" % cls[2]) +
+                need(cls[3] == 1, "d3 (theo RPM) phải FOLLOWS, được %d corr=%d" % (cls[3], c[3][2])) +
+                need(cls[4] == 2, "d4 (ngược RPM) phải ANTI, được %d corr=%d" % (cls[4], c[4][2])) +
+                need(cls[5] == 3 and abs(c[5][2]) < 90, "d5 (nhiễu) phải VARIES, được %d corr=%d" % (cls[5], c[5][2])) +
+                need(cls[7] == 0, "d7 (hằng) phải CONSTANT") +
+                need(r["snap"]["cal_state"] == 2 and r["snap"]["cal_frames"] >= 50, "cal_state=%s frames=%s" % (r["snap"]["cal_state"], r["snap"]["cal_frames"])) +
+                need(r["verdict"] == "NONE" and not r["layout_usable"], "bố cục lạ phải NONE để chứng minh phân tích dùng RPM thô"))
+    for sd in (1, 2, 3):
+        scenario("pha 5: byte theo/ngược/nhiễu/hằng (seed %d)" % sd, E.Personality(layout="corr_test", layout_seed=sd, seed=sd, engine_on=True),
+                 ["--poll", "0", "--calibrate", "150"], expect=ex_cal)
+    def ex_cal_ab(w, r):
+        c = r["cal"]
+        cls = [x[3] for x in c]
+        return (need(len(c) >= 16, "ngắn") + need(cls[0] == 1, "d0 (RPM cao) phải FOLLOWS") + need(cls[4] == 0 and cls[5] == 0, "d4,d5 (FF FF) phải CONSTANT") +
+                need(cls[2] == 1, "d2 (TPS_V) phải FOLLOWS, corr=%d" % c[2][2]) + need(cls[15] == 1, "d15 (tốc độ) phải FOLLOWS, corr=%d" % c[15][2]))
+    scenario("pha 5 trên AB2023: RPM/TPS/tốc độ theo ga, FF FF hằng", E.Personality(layout="ab2023_t17", engine_on=True, seed=2),
+             ["--poll", "0", "--calibrate", "180"], expect=ex_cal_ab)
+    scenario("pha 5 khi xe tắt máy: mọi byte hằng/không kết luận bừa", E.Personality(layout="ab2023_t17", engine_on=False),
+             ["--poll", "0", "--calibrate", "60"],
+             expect=lambda w, r: need(all(x[3] in (0, 3) for x in r["cal"]) and r["cal"][0][3] == 0, "kết luận bừa khi không có biến thiên: %s" % [x[3] for x in r["cal"]]))
+
 # ================================================================================ fuzz
 def fuzz(n, seed):
     print("[9] Fuzz %d tính cách ngẫu nhiên (seed=%d)" % (n, seed))
@@ -353,7 +477,7 @@ def main():
     DUT = a.dut; VERBOSE = a.v
     t0 = time.time()
     groups = [("wake", group_wake), ("ecm", group_ecm), ("layout", group_layout), ("inventory", group_inventory),
-              ("dtc", group_dtc), ("attack", group_attack), ("real", group_real), ("noise", group_noise)]
+              ("dtc", group_dtc), ("attack", group_attack), ("real", group_real), ("noise", group_noise), ("link", group_link)]
     for name, g in groups:
         if a.only and a.only != name: continue
         g()

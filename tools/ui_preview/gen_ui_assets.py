@@ -117,6 +117,100 @@ LABELS = [
     ("DET_MAX",    ["Cao nhất"], 12, "m"),
     ("DET_MIN",    ["Thấp nhất"], 12, "m"),
     ("DET_NODATA", ["Chưa có dữ liệu"], 14, "m"),
+    # ---- trang Kết nối ECU ----
+    ("LK_TITLE",   ["Kết nối ECU"], 17, "s"),
+    ("LK_T_OVER",  ["Tổng quan"], 13, "s"),
+    ("LK_T_TABLES", ["Bảng"], 13, "s"),
+    ("LK_T_LAYOUT", ["Bố cục"], 13, "s"),
+    ("LK_T_DTC",   ["Mã lỗi"], 13, "s"),
+    ("LK_T_ANALYZE", ["Phân tích"], 13, "s"),
+    ("LS_IDLE",    ["Chưa kết nối"], 15, "s"),
+    ("LS_PROBING", ["Đang dò ECU…"], 15, "s"),
+    ("LS_CONN",    ["Đã kết nối"], 15, "s"),
+    ("LS_LOST",    ["Mất kết nối – đang nối lại"], 15, "s"),
+    ("LS_FAILED",  ["Không dò được ECU"], 15, "s"),
+    ("LS_DEMO",    ["DEMO đang bật – dữ liệu mô phỏng, không phải ECU"], 13, "m"),
+    ("SRC_TITLE",  ["Nguồn dữ liệu ECU (dùng ở lần kết nối sau)"], 12, "m"),
+    ("SRC_SIM",    ["Mô phỏng"], 13, "s"),
+    ("SRC_REAL",   ["K-line thật"], 13, "s"),
+    ("LS_SIM",     ["ECU MÔ PHỎNG – không phải xe thật"], 12, "s"),
+    ("FR_STUCK",   ["Đường K bị kéo thấp – kiểm tra dây / chân"], 12, "m"),
+    ("FR_BUSY",    ["Đường K đang có tín hiệu – không phát để khỏi phá bus"], 12, "m"),
+    ("FR_NORESP",  ["ECU không trả lời ở mọi tổ hợp đã thử"], 12, "m"),
+    ("FR_ABORT",   ["Đã hủy theo yêu cầu"], 12, "m"),
+    ("FR_BLOCK",   ["Một lệnh bị chính sách an toàn chặn"], 12, "m"),
+    ("BT_CONNECT", ["Kết nối"], 13, "s"),
+    ("BT_RECONNECT", ["Kết nối lại"], 13, "s"),
+    ("BT_CANCEL",  ["Hủy"], 13, "s"),
+    ("BT_REREAD",  ["Đọc lại"], 13, "s"),
+    ("BT_START",   ["Bắt đầu chụp"], 13, "s"),
+    ("BT_STOP",    ["Dừng"], 13, "s"),
+    ("BT_LOGSAVE", ["Lưu log"], 13, "s"),
+    ("BT_LOGDUMP", ["Xuất Serial"], 13, "s"),
+    ("SG_PRE",     ["Kiểm tra đường K"], 13, "m"),
+    ("SG_WAKE",    ["Đánh thức ECU"], 13, "m"),
+    ("SG_ID",      ["Nhận diện ECU"], 13, "m"),
+    ("SG_TBL",     ["Kiểm kê bảng dữ liệu"], 13, "m"),
+    ("SG_LAYOUT",  ["Đoán bố cục byte"], 13, "m"),
+    ("KV_WAKE",    ["Đánh thức"], 12, "m"),
+    ("KV_ECHO",    ["Echo"], 12, "m"),
+    ("KV_ECM",     ["ECM ID"], 12, "m"),
+    ("KV_PROFILE", ["Hồ sơ"], 12, "m"),
+    ("KV_LAYOUT",  ["Bố cục"], 12, "m"),
+    ("KV_FRAMES",  ["Khung nhận"], 12, "m"),
+    ("KV_RECON",   ["Nối lại"], 12, "m"),
+    ("KV_TIME",    ["Thời gian"], 12, "m"),
+    ("KV_ATTEMPT", ["Lần thử"], 12, "m"),
+    ("KV_TABLE",   ["Bảng chính"], 12, "m"),
+    ("KV_SCORED",  ["Khung chấm"], 12, "m"),
+    ("V_YES",      ["có"], 12, "m"),
+    ("V_NO",       ["không"], 12, "m"),
+    ("V_UNK",      ["chưa rõ"], 12, "m"),
+    ("YR_HINT",    ["Đời xe (dùng ở lần dò sau)"], 12, "m"),
+    ("V_NODB",     ["chưa có trong cơ sở dữ liệu"], 12, "m"),
+    ("VD_CONF",    ["Ứng viên – chưa xác nhận trên xe"], 14, "s"),
+    ("VD_AMB",     ["Chưa chắc chắn – nhiều bố cục gần điểm nhau"], 14, "s"),
+    ("VD_NONE",    ["Không nhận dạng được bố cục"], 14, "s"),
+    ("VD_VERIF",   ["Đã đối chiếu với log xe thật"], 14, "s"),
+    ("VD_NOTE_VERIF", ["Chỉ đúng cho dòng xe đã có log đối chiếu; xe khác vẫn là ứng viên."], 12, "m"),
+    ("VD_MIXED",   ["Một phần là ứng viên (chấm vàng)"], 14, "s"),
+    ("VD_NOTE_MIXED", ["Các giá trị có chấm vàng chưa được đối chiếu với xe thật."], 12, "m"),
+    ("VD_WAIT",    ["Chưa có kết quả bố cục"], 14, "s"),
+    ("VD_NOTE_CONF", ["Giá trị hợp lý về vật lý, nhưng CHƯA được đối chiếu với xe thật."], 12, "m"),
+    ("VD_NOTE_AMB", ["Số liệu hiển thị là bố cục điểm cao nhất – hãy kiểm tra bằng cách vặn ga."], 12, "m"),
+    ("VD_NOTE_NONE", ["Không hiển thị số liệu. Dùng tab Phân tích để xem byte thô."], 12, "m"),
+    ("LY_RANK",    ["Xếp hạng bố cục"], 12, "m"),
+    ("LY_VIOL",    ["vi phạm"], 11, "m"),
+    ("TB_DATA",    ["Có dữ liệu"], 12, "m"),
+    ("TB_EMPTY",   ["Rỗng"], 12, "m"),
+    ("TB_SILENT",  ["Im lặng"], 12, "m"),
+    ("TB_BAD",     ["Lỗi khung"], 12, "m"),
+    ("TB_LIST",    ["Bảng đọc được (mã : số byte)"], 12, "m"),
+    ("TB_NONE",    ["Chưa kiểm kê bảng nào"], 13, "m"),
+    ("TB_TECH",    ["Chế độ kỹ thuật: quét 0x00–0xFF"], 13, "m"),
+    ("TB_TECHNOTE", ["Áp dụng ở lần kết nối kế tiếp. Chỉ phát lệnh đọc bảng (0x71)."], 11, "m"),
+    ("DT_CUR",     ["Đang có"], 13, "s"),
+    ("DT_STO",     ["Đã lưu"], 13, "s"),
+    ("DT_NONE",    ["Không có mã lỗi"], 13, "m"),
+    ("DT_NOTREAD", ["Chưa đọc"], 13, "m"),
+    ("DT_NOTE",    ["Chỉ đọc. Xóa mã lỗi bị khóa trong firmware."], 12, "m"),
+    ("AN_HOWTO1",  ["Nổ máy, rồi vặn ga lên xuống chậm khoảng 20–30 giây."], 12, "m"),
+    ("AN_HOWTO2",  ["Bấm Dừng để xem byte nào bám theo vòng tua."], 12, "m"),
+    ("AN_NEEDCONN", ["Cần kết nối ECU trước"], 13, "m"),
+    ("AN_CAPTURING", ["Đang chụp…"], 13, "s"),
+    ("AN_DONE",    ["Đã chụp xong"], 13, "s"),
+    ("AN_IDLE",    ["Chưa chụp"], 13, "m"),
+    ("CL_FOLLOW",  ["theo vòng tua"], 11, "m"),
+    ("CL_ANTI",    ["ngược vòng tua"], 11, "m"),
+    ("CL_CONST",   ["hằng số"], 11, "m"),
+    ("CL_VARY",    ["biến thiên"], 11, "m"),
+    ("AN_FRAMES",  ["khung"], 11, "m"),
+    ("LG_SAVED",   ["Đã lưu log"], 12, "s"),
+    ("LG_FAIL",    ["Lưu log thất bại"], 12, "s"),
+    ("LG_SENT",    ["Đã xuất log ra Serial"], 12, "s"),
+    ("ST_CAND",    ["ECU · ứng viên"], 12, "m"),
+    ("ST_PROBE",   ["Đang dò ECU"], 12, "m"),
+    ("CAND_TAG",   ["Ứng viên – chưa xác nhận trên xe này"], 11, "m"),
 ]
 # nhãn theo thông số được thêm vào LABELS ở hàm build_metric_labels()
 
@@ -133,6 +227,10 @@ def build_metric_labels():
 # phông số: (id, cỡ chữ px) – Barlow Semi Condensed SemiBold, chữ số đứng, ô cố định (tabular)
 NUM_SIZES = [("S", 20), ("M", 38), ("G", 52), ("L", 72)]
 NUM_CHARS = "0123456789.-:"
+
+# phông ASCII (0x20..0x7E) cho mã hex, id, số: ô cố định theo từng ký tự, cao chung
+ASC_SIZES = [("S", 12, "m"), ("M", 14, "s")]
+ASC_FIRST, ASC_LAST = 0x20, 0x7E
 
 ICONS = ["thermo", "wind", "throttle", "o2", "battery", "speed", "warn", "gear", "back", "bars", "drop", "bolt"]
 
@@ -259,6 +357,32 @@ def make_numbers(fonts):
     return sets
 
 
+def make_ascii(fonts):
+    sets = {}
+    for key, px, kind in ASC_SIZES:
+        font = ImageFont.truetype(fonts[kind], px)
+        asc, desc = font.getmetrics()
+        H = asc + desc + 2
+        glyphs = {}
+        top, bot = 10 ** 9, -1
+        for c in range(ASC_FIRST, ASC_LAST + 1):
+            ch = chr(c)
+            adv = max(2, int(round(font.getlength(ch))))
+            cell = Image.new("L", (adv + 4, H), 0)
+            ImageDraw.Draw(cell).text((1, 1), ch, font=font, fill=255)
+            glyphs[c] = (cell, adv)
+            bb = cell.getbbox()
+            if bb and ch not in " ":
+                top, bot = min(top, bb[1]), max(bot, bb[3])
+        # chiều cao chung: từ đỉnh cao nhất tới đáy thấp nhất của mọi ký tự (kể cả đuôi g, y, p, q)
+        out = {}
+        for c, (cell, adv) in glyphs.items():
+            out[c] = cell.crop((1, top, 1 + adv, bot))
+        hexw = max(out[ord(c)].width for c in "0123456789ABCDEF")
+        sets[key] = dict(h=bot - top, glyphs=out, hexw=hexw)
+    return sets
+
+
 # ---------------------------------------------------------------- xe Vision ----------
 def make_vision(png_path=None):
     """Trả ảnh RGB đã trộn sẵn với màu nền UI (firmware chỉ việc đẩy ra màn hình)."""
@@ -362,6 +486,20 @@ def main():
         out.append("static const NumFont NUM_%s = {%d,%d,num_%s_masks,num_%s_adv};\n\n"
                    % (key, ns["h"], ns["digit_w"], key.lower(), key.lower()))
     out.append('static const char NUM_CHARS[] = "%s";\n\n' % NUM_CHARS)
+
+    # phông ASCII
+    asc = make_ascii(fonts)
+    out.append("struct AscFont { uint8_t h; uint8_t hexw; const Mask* g; };  // ký tự 0x20..0x7E, rộng = g[c-0x20].w\n")
+    for key, _px, _k in ASC_SIZES:
+        a = asc[key]
+        masks = []
+        for c in range(ASC_FIRST, ASC_LAST + 1):
+            im = a["glyphs"][c]
+            out.append(c_array("asc_%s_%d" % (key.lower(), c), list(im.tobytes())))
+            masks.append("  {%d,%d,asc_%s_%d}" % (im.width, im.height, key.lower(), c))
+            previews["asc_%s_%d" % (key, c)] = im
+        out.append("static const Mask asc_%s_masks[] = {\n%s\n};\n" % (key.lower(), ",\n".join(masks)))
+        out.append("static const AscFont ASC_%s = {%d,%d,asc_%s_masks};\n\n" % (key, a["h"], a["hexw"], key.lower()))
 
     # xe Vision
     vimg = make_vision(args.vision_png)

@@ -4,6 +4,13 @@
 #include <math.h>
 #include "../../firmware/MotoECU/src/core/ecu_manager.h"
 #include "../../firmware/MotoECU/src/discovery/byte_analyzer.h"
+#include "../../firmware/MotoECU/src/transport/frame_log.h"
+#include "../../firmware/MotoECU/src/transport/sim_ecu_transport.h"
+#include "../../firmware/MotoECU/src/core/ui_adapter.h"
+#include "../../firmware/MotoECU/src/services/ecu_service.h"
+#include "../../firmware/MotoECU/src/transport/switch_transport.h"
+#include <string>
+#include <type_traits>
 
 using namespace moto;
 
@@ -196,6 +203,306 @@ static void t_analyzer() {
   CHECK(br.st[0].minV == 0 && br.st[0].maxV == 110);
 }
 
+// Transport kịch bản: trả các byte đã nạp, mỗi byte cách nhau gapMs; hết thì timeout.
+struct ScriptTransport : ITransport {
+  uint8_t rx[256]; int n, i; uint32_t t, gap; int writes;
+  ScriptTransport() : n(0), i(0), t(0), gap(1), writes(0) {}
+  uint32_t nowMs() { return t; }
+  void delayMs(uint32_t ms) { t += ms; }
+  int lineLevel() { return 1; }
+  void idleHigh(uint32_t ms) { t += ms; }
+  void wakePulse(uint32_t lo, uint32_t hi) { t += lo + hi; }
+  bool configure(uint32_t) { return true; }
+  size_t write(const uint8_t*, size_t k) { writes++; t += 2; return k; }
+  int readByte(uint32_t to) { if (i < n) { t += gap; return rx[i++]; } t += to; return -1; }
+  void flushRx() {}
+};
+struct LineCollector { char lines[64][256]; int n; LineCollector() : n(0) {} };
+static void collect(void* u, const char* ln) { LineCollector* c = (LineCollector*)u; if (c->n < 64) { strncpy(c->lines[c->n], ln, 255); c->lines[c->n][255] = 0; c->n++; } }
+
+static void t_framelog() {
+  uint8_t buf[256]; FrameLog lg(buf, sizeof buf);
+  CHECK(lg.records() == 0);
+  uint8_t a[] = {0x72, 5, 0x71, 0x17, 1};
+  lg.add(FrameLog::K_TX, 1000, a, 5);
+  uint8_t p[] = {70, 0, 120, 0};
+  lg.add(FrameLog::K_PULSE, 1100, p, 4);
+  lg.add(FrameLog::K_MARK, 1200, 0, 0);
+  LineCollector c; lg.exportText(collect, &c);
+  CHECK(c.n == 4 && !strcmp(c.lines[0], "# MotoECU rawlog v1"));
+  CHECK(!strcmp(c.lines[1], "1000 TX 72 05 71 17 01"));
+  CHECK(!strcmp(c.lines[2], "1100 PULSE 70 120"));
+  CHECK(!strcmp(c.lines[3], "1200 MARK"));
+  // đè bản ghi cũ: thêm nhiều, bản ghi mới nhất vẫn còn, dòng nào cũng nguyên vẹn, đếm dropped
+  for (int k = 0; k < 100; k++) lg.add(FrameLog::K_RX, 2000 + k, a, 5);
+  CHECK(lg.dropped() > 0 && lg.bytesUsed() <= sizeof buf);
+  LineCollector d; lg.exportText(collect, &d);
+  CHECK(d.n >= 3 && !strcmp(d.lines[d.n - 1], "2099 RX 72 05 71 17 01"));
+  bool whole = true; for (int k = 1; k < d.n; k++) if (d.lines[k][0] != '#') whole = whole && (strlen(d.lines[k]) >= 7);
+  CHECK(whole);
+  // payload quá dài bị cắt, bộ đệm quá nhỏ không làm hỏng
+  uint8_t big[200]; memset(big, 0xAB, sizeof big);
+  FrameLog l2(buf, sizeof buf); l2.add(FrameLog::K_TX, 5, big, 200);
+  LineCollector e; l2.exportText(collect, &e);
+  CHECK(e.n == 2 && strlen(e.lines[1]) == strlen("5 TX") + 3 * FrameLog::kMaxPayload);
+  uint8_t tiny[8]; FrameLog l3(tiny, sizeof tiny); l3.add(FrameLog::K_TX, 1, a, 5); CHECK(l3.records() == 0);
+  FrameLog l4(0, 0); l4.add(FrameLog::K_TX, 1, a, 5); CHECK(l4.records() == 0);
+  l4.exportText(0, 0);
+  lg.clear(); CHECK(lg.records() == 0 && lg.bytesUsed() == 0 && lg.dropped() == 0);
+
+  // LoggingTransport: gom byte RX theo khoảng lặng, TX/PULSE xả RX trước
+  ScriptTransport st; const uint8_t bytes[] = {1, 2, 3, 4}; memcpy(st.rx, bytes, 4); st.n = 4;
+  uint8_t lb[512]; FrameLog l5(lb, sizeof lb); LoggingTransport lt(st, &l5);
+  lt.wakePulse(70, 120);
+  CHECK(lt.readByte(10) == 1 && lt.readByte(10) == 2);
+  st.t += 20;                                      // khoảng lặng > 6 ms → khung RX mới
+  CHECK(lt.readByte(10) == 3);
+  uint8_t tx[] = {0x72, 5, 0, 0xF0, 0x99}; lt.write(tx, 5);
+  CHECK(lt.readByte(10) == 4);
+  CHECK(lt.readByte(10) == -1);                    // timeout xả RX đệm
+  LineCollector f; l5.exportText(collect, &f);
+  CHECK(f.n == 6);   // tiêu đề + PULSE + RX(1 2) + RX(3) + TX + RX(4)
+  CHECK(strstr(f.lines[1], "PULSE 70 120") && strstr(f.lines[2], "RX 01 02") && strstr(f.lines[3], "RX 03") && strstr(f.lines[4], "TX 72 05 00 F0 99") && strstr(f.lines[5], "RX 04"));
+  // không có log → trong suốt
+  LoggingTransport pass(st, 0); st.i = 0; CHECK(pass.readByte(5) == 1 && pass.write(tx, 5) == 5);
+}
+
+static void t_accumulator() {
+  ByteAccumulator a; ByteReport r;
+  CHECK(!a.report(r));                                  // chưa có khung
+  uint8_t f[3] = {1, 2, 3}; a.add(f, 3, 1.0f); CHECK(!a.report(r));   // 1 khung chưa đủ
+  a.reset();
+  for (int i = 0; i < 20; i++) {
+    uint8_t d[4] = {(uint8_t)(i * 5), 0x77, (uint8_t)(200 - i * 5), (uint8_t)((i * 37) % 11)};
+    a.add(d, 4, (float)(i * 100));
+  }
+  CHECK(a.count() == 20 && a.report(r) && r.n == 4);
+  CHECK(r.st[0].cls == BC_FOLLOWS && r.st[0].corr > 0.999f);
+  CHECK(r.st[1].cls == BC_CONSTANT && r.st[1].distinct == 1);
+  CHECK(r.st[2].cls == BC_ANTI && r.st[2].corr < -0.999f);
+  CHECK(r.st[3].cls == BC_VARIES);
+  CHECK(r.st[0].minV == 0 && r.st[0].maxV == 95 && r.st[0].distinct == 20);
+  // control NAN: vẫn có min/max/hằng nhưng không có tương quan
+  a.reset(); for (int i = 0; i < 10; i++) { uint8_t d[2] = {(uint8_t)i, 9}; a.add(d, 2, NAN); }
+  CHECK(a.report(r) && r.st[0].cls == BC_VARIES && r.st[0].corr == 0 && r.st[1].cls == BC_CONSTANT);
+  // control hằng (mẫu số 0) → không chia 0
+  a.reset(); for (int i = 0; i < 10; i++) { uint8_t d[1] = {(uint8_t)i}; a.add(d, 1, 5.0f); }
+  CHECK(a.report(r) && r.st[0].corr == 0 && r.st[0].cls == BC_VARIES);
+  // khung dài hơn kAccBytes bị cắt; khung ngắn nhất quyết định n
+  a.reset(); uint8_t big[100]; memset(big, 1, 100); a.add(big, 100, 1); big[0] = 2; a.add(big, 100, 2);
+  CHECK(a.report(r) && r.n == kAccBytes);
+  a.reset(); uint8_t s1[5] = {1, 2, 3, 4, 5}, s2[3] = {1, 2, 3}; a.add(s1, 5, 1); a.add(s2, 3, 2); CHECK(a.report(r) && r.n == 3);
+  CHECK(r.n <= kAccBytes);
+  a.add(0, 5, 1); a.add(s1, 0, 1);   // đầu vào rỗng không làm hỏng
+}
+
+static void t_manager() {
+  // 1) Không có ECU: ES_FAILED + NO_RESPONSE, không treo, không lệnh cấm
+  { ScriptTransport st; EcuManager m(st);
+    ProbeConfig pc; CHECK(!m.connect(pc));
+    CHECK(m.state() == ES_FAILED && m.report().result == PR_NO_RESPONSE);
+    EcuSnapshot s; m.snapshot(s);
+    CHECK(s.state == ES_FAILED && s.result == PR_NO_RESPONSE && !s.connected && s.attempt > 0 && s.attempt <= 18 && s.nList == 0);
+    CHECK(m.poll() == ST_NOT_CONNECTED);
+    CHECK(m.policy().blockedCount() == 0);
+    m.disconnect(); EcuSnapshot s2; m.snapshot(s2); CHECK(s2.state == ES_IDLE && s2.seq > s.seq && s2.attempt == 0);
+  }
+  // 2) ECU mô phỏng của firmware: kết nối, snapshot, DTC, phân tích byte
+  { SimEcuTransport sim; EcuManager m(sim);
+    struct L { int n; } l = {0};
+    m.setListener([](void* u) { ((L*)u)->n++; }, &l);
+    ProbeConfig pc; CHECK(m.connect(pc) && m.state() == ES_CONNECTED);
+    CHECK(l.n >= 5);
+    EcuSnapshot s; m.snapshot(s);
+    CHECK(s.state == ES_CONNECTED && s.connected && s.stage == PS_DONE && s.verdict == VERDICT_CONFIDENT && s.layoutUsable);
+    CHECK(!strcmp(s.layoutId, "ab2023_t17") && s.nRank == kSnapRank && s.rank[0].score >= s.rank[1].score);
+    CHECK(s.ecmValid && s.ecmId[0] == 0x01 && s.nList >= 2 && s.listId[0] == 0x00);
+    CHECK(s.attempt == 1 && s.attemptMax == 18 && s.tblDone == s.tblTotal);
+    CHECK(!m.startCalibration() == false);                 // đang kết nối → được phép
+    for (int i = 0; i < 40; i++) { m.poll(); sim.delayMs(100); }
+    CHECK(m.calibrating() && m.calibrationFrames() >= 35);
+    m.stopCalibration(); CHECK(!m.calibrating());
+    EcuSnapshot s3; m.snapshot(s3);
+    CHECK(s3.calState == 2 && s3.calN >= 16 && s3.calFrames >= 35 && s3.framesRx >= 35);
+    CHECK(m.refreshDtc() == ST_OK);
+    // cập nhật registry → giao diện
+    ui::Data d; fillUiData(m.signals(), d);
+    CHECK(d.connected && d.valid[ui::M_RPM] && d.valid[ui::M_ECT] && d.valid[ui::M_BATT]);
+    CHECK(d.candidate[ui::M_TPS]);                        // TPS% là CONF_CANDIDATE
+    CHECK(!d.candidate[ui::M_BATT] || d.candidate[ui::M_BATT] == false);
+    // hủy trước khi chạy: không ảnh hưởng lượt sau (cờ hủy được xóa khi connect)
+    m.requestCancel(); CHECK(m.connect(pc) && m.state() == ES_CONNECTED);
+  }
+  // 3) Hủy giữa chừng bằng listener
+  { ScriptTransport st; EcuManager m(st);
+    struct C { EcuManager* m; int n; } c = {&m, 0};
+    m.setListener([](void* u) { C* x = (C*)u; if (++x->n == 3) x->m->requestCancel(); }, &c);
+    ProbeConfig pc; CHECK(!m.connect(pc) && m.report().result == PR_ABORTED && m.state() == ES_FAILED);
+  }
+  // 4) Verdict NONE → không có tín hiệu hợp lệ nào lên giao diện
+  { SignalRegistry r; r.connected = true; r.layoutUsable = false; ui::Data d; fillUiData(r, d);
+    bool any = false; for (int i = 0; i < ui::M_COUNT; i++) if (i != ui::M_DTC && d.valid[i]) any = true;
+    CHECK(!any && d.connected); }
+}
+
+
+// ---------------------------------------------------------------- LinkInfo + EcuService ----------
+struct LogCap {
+  bool openOk, endOk, toFile, ended; int begins, lines; std::string all; char first[64], second[64];
+  LogCap() : openOk(true), endOk(true), toFile(false), ended(false), begins(0), lines(0) { first[0] = second[0] = 0; }
+};
+static bool lcBegin(void* u, bool f) { LogCap* c = (LogCap*)u; c->begins++; c->toFile = f; c->ended = false; c->lines = 0; c->all.clear(); return c->openOk; }
+static void lcLine(void* u, const char* t) {
+  LogCap* c = (LogCap*)u;
+  if (c->lines == 0) { strncpy(c->first, t, 63); c->first[63] = 0; }
+  if (c->lines == 1) { strncpy(c->second, t, 63); c->second[63] = 0; }
+  c->lines++; c->all += t; c->all += "\n";
+}
+static bool lcEnd(void* u) { LogCap* c = (LogCap*)u; c->ended = true; return c->endOk; }
+
+struct LockCount { int lk, ul; };
+static void lockCb(void* u) { ((LockCount*)u)->lk++; }
+static void unlockCb(void* u) { ((LockCount*)u)->ul++; }
+
+static void t_linkinfo() {
+  static_assert(std::is_trivially_copyable<EcuSnapshot>::value, "EcuSnapshot phải sao chép được bằng memcpy");
+  static_assert(std::is_trivially_copyable<ui::LinkInfo>::value, "LinkInfo phải sao chép được bằng memcpy");
+  CHECK(sizeof(ui::LinkInfo) < 1400);
+  // chép ASCII: dừng ở byte >0x7E hoặc '(', cắt khoảng trắng, không tràn bộ đệm
+  { char b[20]; asciiCopy(b, sizeof b, "K2CA-V11-V01 (b\xc3\xa1o c\xc3\xa1o K2C)"); CHECK(!strcmp(b, "K2CA-V11-V01")); }
+  { char b[4]; asciiCopy(b, sizeof b, "ABCDEFG"); CHECK(!strcmp(b, "ABC")); }
+  { char b[8]; asciiCopy(b, sizeof b, 0); CHECK(b[0] == 0); }
+  { char b[8]; asciiCopy(b, sizeof b, "\xc4\x90" "x"); CHECK(b[0] == 0); }
+  // ánh xạ trạng thái/kết quả
+  for (int st = 0; st < 5; st++)
+    for (int pr = 0; pr <= PR_BLOCKED; pr++) {
+      EcuSnapshot s; s.state = (uint8_t)st; s.result = (uint8_t)pr; s.stage = PS_WAKE;
+      ui::LinkInfo L; fillLinkInfo(s, L);
+      CHECK(L.present && L.state == st && L.stage == ui::LG_WAKE);
+      static const uint8_t exp[6] = {ui::LF_NONE, ui::LF_STUCK, ui::LF_BUSY, ui::LF_NORESP, ui::LF_ABORT, ui::LF_BLOCK};
+      CHECK(L.fail == (st == ES_LOST && pr == PR_OK ? (uint8_t)ui::LF_NORESP : exp[pr]));
+    }
+  // hướng dẫn: ProbeStage và LinkStage cùng thứ tự
+  CHECK((int)PS_PREFLIGHT == (int)ui::LG_PRE && (int)PS_WAKE == (int)ui::LG_WAKE && (int)PS_IDENTIFY == (int)ui::LG_IDENTIFY &&
+        (int)PS_TABLES == (int)ui::LG_TABLES && (int)PS_LAYOUT == (int)ui::LG_LAYOUT && (int)PS_DONE == (int)ui::LG_DONE);
+  // từ ECU mô phỏng
+  SimEcuTransport sim; EcuManager m(sim); ProbeConfig pc; CHECK(m.connect(pc));
+  EcuSnapshot s; m.snapshot(s); ui::LinkInfo L; fillLinkInfo(s, L);
+  CHECK(L.state == ui::LS_CONNECTED && L.stage == ui::LG_DONE && L.fail == ui::LF_NONE && L.verdict == ui::LV_CONFIDENT);
+  CHECK(!strcmp(L.layoutId, "ab2023_t17") && L.nRank == ui::kLinkRank && !strcmp(L.rank[0].id, "ab2023_t17"));
+  CHECK(L.ecmValid && L.wakeVariant != 0xFF && L.echo == 1 && L.nList >= 2 && L.primaryTable == 0x17);
+  CHECK(L.nConfirmed >= 3 && L.nCandidate >= 1);       // Air Blade 2023: hầu hết đã đối chiếu, TPS% vẫn là ứng viên
+  for (int i = 0; i < ui::kLinkRank; i++) for (size_t k = 0; k < sizeof L.rank[i].id; k++) CHECK((unsigned char)L.rank[i].id[k] < 0x80);
+  for (size_t k = 0; k < sizeof L.ecmLabel; k++) CHECK((unsigned char)L.ecmLabel[k] < 0x80);
+  // chấm điểm bố cục NONE: không có layoutId, không có tín hiệu
+  { EcuSnapshot z; z.state = ES_CONNECTED; z.verdict = VERDICT_NONE; ui::LinkInfo Z; fillLinkInfo(z, Z); CHECK(Z.verdict == ui::LV_NONE && !Z.layoutId[0] && Z.nConfirmed == 0); }
+}
+
+static void t_service() {
+  // 1) ECU mô phỏng đi trọn vòng đời qua dịch vụ
+  {
+    SimEcuTransport sim; static uint8_t buf[8192];
+    EcuService svc(sim, buf, sizeof buf, "sim", true);
+    LockCount lc = {0, 0}; svc.setLock(lockCb, unlockCb, &lc);
+    LogCap cap; LogIo io; io.begin = lcBegin; io.line = lcLine; io.end = lcEnd; io.user = &cap; svc.setLogIo(io);
+    struct P { int n; } paces = {0}; svc.setPace([](void* u) { ((P*)u)->n++; }, &paces);
+    ui::Data d; ui::LinkInfo L;
+    CHECK(svc.latest(d, L) == 0 && !L.present && L.simulated && !d.connected);
+    CHECK(svc.step() == 20);                                     // chưa có lệnh: nhàn rỗi
+    CHECK(svc.latest(d, L) == 1 && L.present && L.state == ui::LS_IDLE && L.simulated);
+    ProbeConfig pc; svc.postConnect(pc);
+    uint32_t sleep = svc.step();
+    CHECK(sleep == 150);
+    uint32_t seq = svc.latest(d, L);
+    CHECK(seq > 5 && paces.n >= 5);                              // tiến độ được xuất bản nhiều lần trong lượt dò
+    CHECK(L.state == ui::LS_CONNECTED && L.simulated && !strcmp(L.layoutId, "ab2023_t17") && d.connected && d.valid[ui::M_RPM]);
+    for (int i = 0; i < 10; i++) { svc.step(); sim.delayMs(100); }
+    svc.latest(d, L); CHECK(L.framesRx >= 10);
+    svc.postRefreshDtc(); svc.step(); svc.latest(d, L); CHECK(L.dtcRead);
+    svc.postCalibration(true); for (int i = 0; i < 30; i++) { svc.step(); sim.delayMs(100); }
+    svc.latest(d, L); CHECK(L.calState == 1 && L.calFrames >= 25 && L.nCal >= 16);
+    svc.postCalibration(false); svc.step(); svc.latest(d, L); CHECK(L.calState == 2);
+    // nhật ký: Lưu → LittleFS (giả), nội dung khớp những gì đã phát
+    svc.postLog(true); svc.step();
+    CHECK(svc.takeLogResult() == LOGR_SAVED && svc.takeLogResult() == LOGR_NONE);
+    CHECK(cap.toFile && cap.ended && cap.lines > 10 && !strcmp(cap.first, "# source=sim") && !strcmp(cap.second, "# MotoECU rawlog v1"));
+    CHECK(cap.all.find(" TX 72 05 00 F0 99") != std::string::npos && cap.all.find(" PULSE 70 120") != std::string::npos);
+    CHECK(cap.all.find(" TX 72 05 60") == std::string::npos && cap.all.find("MARK") != std::string::npos);   // không bao giờ phát 0x60
+    cap.openOk = false; svc.postLog(true); svc.step(); CHECK(svc.takeLogResult() == LOGR_FAILED);
+    cap.openOk = true; cap.endOk = false; svc.postLog(true); svc.step(); CHECK(svc.takeLogResult() == LOGR_FAILED);
+    cap.endOk = true; svc.postLog(false); svc.step(); CHECK(svc.takeLogResult() == LOGR_DUMPED && !cap.toFile);
+    // Ngắt kết nối: về IDLE, không còn số liệu
+    svc.postDisconnect(); svc.step();
+    svc.latest(d, L);
+    CHECK(L.state == ui::LS_IDLE && !d.connected && !d.valid[ui::M_RPM] && L.nList == 0 && !L.layoutId[0]);
+    CHECK(svc.step() == 20);
+    // Kết nối rồi Hủy trước khi vòng ECU xử lý → lệnh Kết nối bị bỏ
+    svc.postConnect(pc); svc.postCancel(); svc.step(); svc.latest(d, L);
+    CHECK(L.state == ui::LS_IDLE);
+    // khóa luôn cân bằng
+    CHECK(lc.lk == lc.ul && lc.lk > 20);
+    // không có byte lạ nào chạm cấm trên dây (SafetyPolicy đứng sau log)
+    CHECK(svc.manager().policy().blockedCount() == 0);
+  }
+  // 2) Không có ECU: kết nối thất bại, báo đúng lý do, không treo
+  {
+    ScriptTransport st; static uint8_t buf[2048];
+    EcuService svc(st, buf, sizeof buf, "kline", false);
+    ProbeConfig pc; svc.postConnect(pc); svc.step();
+    ui::Data d; ui::LinkInfo L; svc.latest(d, L);
+    CHECK(L.state == ui::LS_FAILED && L.fail == ui::LF_NORESP && !L.simulated && L.attempt > 0 && !d.connected);
+    CHECK(svc.step() == 20);
+    // Kết nối lại sau thất bại
+    svc.postConnect(pc); svc.step(); svc.latest(d, L); CHECK(L.state == ui::LS_FAILED);
+  }
+  // 3) Hủy giữa lượt dò từ luồng giao diện (mô phỏng bằng hàm pace)
+  {
+    ScriptTransport st; static uint8_t buf[2048];
+    EcuService svc(st, buf, sizeof buf, "kline", false);
+    struct H { EcuService* s; int n; } h = {&svc, 0};
+    svc.setPace([](void* u) { H* x = (H*)u; if (++x->n == 4) x->s->postCancel(); }, &h);
+    ProbeConfig pc; svc.postConnect(pc); svc.step();
+    ui::Data d; ui::LinkInfo L; svc.latest(d, L);
+    CHECK(L.state == ui::LS_FAILED && L.fail == ui::LF_ABORT && L.attempt < 6);
+  }
+  // 4) Đích log chưa gắn → báo thất bại, không crash
+  {
+    SimEcuTransport sim; static uint8_t buf[512];
+    EcuService svc(sim, buf, sizeof buf, "sim", true);
+    svc.postLog(true); svc.step(); CHECK(svc.takeLogResult() == LOGR_FAILED);
+  }
+}
+
+static void t_switch() {
+  // SwitchTransport chuyển tiếp đúng nguồn; EcuService gọi hook TRƯỚC khi connect và gắn nhãn nguồn theo backend.
+  static uint8_t buf[8192];
+  SimEcuTransport sim; ScriptTransport real;
+  SwitchTransport sw(sim, real);
+  CHECK(sw.selected() == 0);
+  sim.delayMs(50); uint32_t a = sim.nowMs();
+  CHECK(sw.nowMs() == a);                       // đang chọn mô phỏng
+  sw.select(1); CHECK(sw.selected() == 1 && sw.nowMs() == real.nowMs());
+  sw.select(7); CHECK(sw.selected() == 1);      // giá trị lạ → coi là 1 (bool)
+  sw.select(0);
+  struct H { SwitchTransport* sw; int calls; uint8_t last; } h = {&sw, 0, 9};
+  EcuService svc(sw, buf, sizeof buf, "sim", true);
+  svc.setBackendHook([](void* u, uint8_t b) { H* p = (H*)u; p->calls++; p->last = b; p->sw->select(b); }, &h);
+  LogCap cap; LogIo io; io.begin = lcBegin; io.line = lcLine; io.end = lcEnd; io.user = &cap; svc.setLogIo(io);
+  ProbeConfig pc;
+  CHECK(h.calls == 0);
+  svc.postConnect(pc, 0); svc.step();
+  ui::Data d; ui::LinkInfo L; svc.latest(d, L);
+  CHECK(h.calls == 1 && h.last == 0 && sw.selected() == 0 && L.simulated && L.state == ui::LS_CONNECTED);
+  svc.postLog(true); svc.step(); CHECK(!strcmp(cap.first, "# source=sim"));
+  svc.postDisconnect(); svc.step();
+  svc.postConnect(pc, 1); svc.step();             // nguồn "thật" = ScriptTransport không có ECU → thất bại, nhưng đã chọn đúng backend
+  svc.latest(d, L);
+  CHECK(h.calls == 2 && h.last == 1 && sw.selected() == 1 && !L.simulated && L.state == ui::LS_FAILED && !d.connected);
+  svc.postLog(true); svc.step(); CHECK(!strcmp(cap.first, "# source=kline"));
+  svc.postConnect(pc, 1); svc.postCancel(); svc.step();   // hủy trước khi xử lý: hook không được gọi
+  CHECK(h.calls == 2);
+}
+
 static void t_profiles() {
   CHECK(profileForYear(2021) && !strcmp(profileForYear(2021)->id, "honda_k2ca"));
   CHECK(profileForYear(2022) && !strcmp(profileForYear(2022)->id, "honda_k2ca"));
@@ -224,7 +531,7 @@ static void t_status() {
 }
 
 int main() {
-  t_codec(); t_safety(); t_decode_real(); t_scorer(); t_calibration_guard(); t_analyzer(); t_profiles(); t_status();
+  t_codec(); t_safety(); t_decode_real(); t_scorer(); t_calibration_guard(); t_analyzer(); t_framelog(); t_accumulator(); t_manager(); t_linkinfo(); t_service(); t_switch(); t_profiles(); t_status();
   printf("unit_tests: %d đạt, %d trượt\n", g_pass, g_fail);
   return g_fail ? 1 : 0;
 }

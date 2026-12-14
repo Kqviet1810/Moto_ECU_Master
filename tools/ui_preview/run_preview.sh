@@ -7,7 +7,7 @@ mkdir -p "$OUT/build" "$OUT/shots"
 cd "$OUT/build"
 cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS=-O1 -DLGFX_DIR="$LGFX" "$HERE" >/dev/null
 make -j8 2>&1 | grep -E "error|warning" || true
-./preview "$OUT/shots"
+./preview "$OUT/shots" | tee "$OUT/preview.log" | grep -E "FAIL|CHECK"
 python3 -I - "$OUT/shots" <<'PY'
 import sys, glob
 from PIL import Image

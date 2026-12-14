@@ -11,7 +11,7 @@
       src/transport/ ITransport: KLineTransport (M2, phần cứng thật) / SimEcuTransport (mô phỏng, đang dùng)
       src/config/    chân + cờ biên dịch
 
-  TRẠNG THÁI: M0+M1. Nguồn dữ liệu khi tắt DEMO là ECU MÔ PHỎNG trong chip (SimEcuTransport), chưa phải xe thật:
+  TRẠNG THÁI: M0+M1+UI "Kết nối ECU". Nguồn dữ liệu khi tắt DEMO là ECU MÔ PHỎNG trong chip (SimEcuTransport), chưa phải xe thật:
   driver K-line thật (UART1 + L9637D) làm ở M2. Toàn bộ lệnh phát ra đều đi qua SafetyPolicy (chỉ đọc, KHÓA ghi/xóa DTC).
 
   Arduino IDE (xem README.md cùng thư mục):
@@ -26,14 +26,17 @@
 */
 #include <Arduino.h>
 #include <Preferences.h>
+#include <LittleFS.h>
 
 #define LGFX_USE_V1
 #include <LovyanGFX.hpp>
 
 #include "src/ui/ui.h"
-#include "src/core/ecu_manager.h"
-#include "src/core/ui_adapter.h"
+#include "src/services/ecu_service.h"
 #include "src/transport/sim_ecu_transport.h"
+#include "src/transport/kline_transport.h"
+#include "src/transport/switch_transport.h"
+#include "src/transport/kline_bench.h"
 
 // ------------------------------------------------------------------------------------------------
 // Cấu hình phần cứng cho LovyanGFX
@@ -120,11 +123,110 @@ static ui::Data data;
 static Preferences prefs;
 static uint16_t calData[8];
 
-// Đường dữ liệu ECU: transport (hiện là ECU mô phỏng) → EcuManager → SignalRegistry → ui::Data
+// Đường dữ liệu ECU: transport (hiện là ECU mô phỏng) → [LoggingTransport] → SafetyTransport → EcuManager → EcuService.
+// EcuService chạy trong MỘT luồng FreeRTOS riêng (g_ecuTask) để dò/đọc ECU không làm khựng giao diện; giao diện chỉ
+// gọi post*() và latest() (có mutex).
+// Nguồn ECU chọn được lúc chạy (trang "Kết nối ECU" → "Nguồn ECU"): 0 = mô phỏng, 1 = K-line thật (M2, chưa chạy trên xe).
+static const size_t kLogBytes = 48 * 1024;           // bộ đệm vòng nhật ký thô (PSRAM nếu có)
 static moto::SimEcuTransport g_sim;
-static moto::EcuManager g_ecu(g_sim);
-static bool g_ecuStarted = false;
-static uint32_t g_lastPoll = 0;
+static moto::KLineTransport g_kline;
+static moto::SwitchTransport g_sw(g_sim, g_kline);
+static volatile bool g_benchBusy = false;           // đang chạy tự kiểm bàn → không cho dò ECU thật
+static uint8_t* g_logBuf = nullptr;
+static moto::EcuService* g_svc = nullptr;
+static SemaphoreHandle_t g_mtx = nullptr;
+static bool g_fsOk = false;
+static bool g_ecuWanted = false;   // UI đã yêu cầu kết nối (và chưa tắt)
+
+static void mtxLock(void*) { xSemaphoreTake(g_mtx, portMAX_DELAY); }
+static void mtxUnlock(void*) { xSemaphoreGive(g_mtx); }
+static void ecuPace(void*) {
+  // ECU mô phỏng chạy theo đồng hồ ảo (không ngủ thật) → ngủ chút mỗi khi có tiến độ để thấy được màn hình dò.
+  if (g_sw.selected() == 0 && g_svc->manager().state() == moto::ES_PROBING) vTaskDelay(pdMS_TO_TICKS(45));
+}
+
+// ---- ghi nhật ký thô: LittleFS (/rawlog.txt, giữ thêm bản trước) hoặc Serial ----
+static File g_logFile;
+static bool g_logToFile = false, g_logErr = false;
+static bool logBegin(void*, bool toFile) {
+  g_logToFile = toFile;
+  g_logErr = false;
+  if (!toFile) { Serial.println("----- BEGIN MOTOECU RAWLOG -----"); return true; }
+  if (!g_fsOk) return false;
+  if (LittleFS.exists("/rawlog.txt")) {
+    LittleFS.remove("/rawlog_prev.txt");
+    LittleFS.rename("/rawlog.txt", "/rawlog_prev.txt");
+  }
+  g_logFile = LittleFS.open("/rawlog.txt", "w");
+  return (bool)g_logFile;
+}
+static void logLine(void*, const char* text) {
+  if (g_logToFile) { if (g_logFile.println(text) == 0) g_logErr = true; }
+  else Serial.println(text);
+}
+static bool logEnd(void*) {
+  if (!g_logToFile) { Serial.println("----- END MOTOECU RAWLOG -----"); return true; }
+  g_logFile.close();
+  return !g_logErr;
+}
+
+static void ecuTask(void*) {
+  for (;;) {
+    uint32_t ms = g_svc->step();
+    vTaskDelay(pdMS_TO_TICKS(ms));
+  }
+}
+
+static void startEcuService() {
+  g_mtx = xSemaphoreCreateMutex();
+  g_logBuf = (uint8_t*)ps_malloc(kLogBytes);
+  size_t cap = kLogBytes;
+  if (!g_logBuf) { cap = 12 * 1024; g_logBuf = (uint8_t*)malloc(cap); }
+  g_svc = new moto::EcuService(g_sw, g_logBuf, g_logBuf ? cap : 0, "sim", true);
+  g_svc->setBackendHook([](void*, uint8_t b) { g_sw.select(b); }, nullptr);   // chạy trong luồng ECU, ngay trước mỗi phiên
+  g_svc->setLock(mtxLock, mtxUnlock, nullptr);
+  g_svc->setPace(ecuPace, nullptr);
+  moto::LogIo io;
+  io.begin = logBegin; io.line = logLine; io.end = logEnd;
+  g_svc->setLogIo(io);
+  xTaskCreatePinnedToCore(ecuTask, "ecu", 8192, nullptr, 2, nullptr, 0);   // lõi 0; UI chạy ở lõi 1
+}
+
+#if FEATURE_KLINE_BENCH
+// Tự kiểm bàn KLineTransport (docs/06 mục 4). Hai bước để tránh chạy nhầm khi K đang nối xe: gõ 'b' → đọc cảnh báo → gõ 'y' trong 15 s.
+static uint32_t g_benchArmedAt = 0;
+static void pollSerialCommands(const ui::LinkInfo& link) {
+  while (Serial.available()) {
+    int c = Serial.read();
+    if (c == 'b') {
+      g_benchArmedAt = millis() ? millis() : 1;
+      Serial.println("[BENCH] CANH BAO: chi chay khi day K KHONG noi vao xe, L9637D co 12 V. Go 'y' trong 15 s de chay, ky tu khac de huy.");
+    } else if (c == 'y' && g_benchArmedAt && millis() - g_benchArmedAt < 15000) {
+      g_benchArmedAt = 0;
+      bool busy = link.present && !link.simulated &&
+                  (link.state == ui::LS_PROBING || link.state == ui::LS_CONNECTED || link.state == ui::LS_LOST);
+      if (busy) { Serial.println("[BENCH] tu choi: dang co phien ECU that. Bam Huy / bat DEMO truoc."); continue; }
+      g_benchBusy = true;
+      g_svc->postCancel();
+      moto::klineBench(g_kline, Serial);
+      g_kline.release();
+      g_benchBusy = false;
+    } else if (c != '\r' && c != '\n') {
+      g_benchArmedAt = 0;
+    }
+  }
+}
+#endif
+
+static void requestConnect() {
+  moto::ProbeConfig pc;
+  pc.hintYear = app.cfg.hintYear;
+  pc.sweepAll = app.cfg.techMode != 0;
+  uint8_t backend = app.cfg.realKline ? 1 : 0;
+  if (backend == 1 && g_benchBusy) return;   // đang tự kiểm bàn trên cùng UART
+  g_svc->postConnect(pc, backend);
+  g_ecuWanted = true;
+}
 
 // ------------------------------------------------------------------------------------------------
 // Lưu / nạp
@@ -210,6 +312,10 @@ void setup() {
   Serial.printf("[UI] back-buffer PSRAM: %s (PSRAM free %u)\n", useCanvas ? "OK" : "KHONG CO -> ve thang",
                 (unsigned)ESP.getFreePsram());
   app.begin(useCanvas ? (lgfx::LovyanGFX*)&canvas : (lgfx::LovyanGFX*)&lcd, millis());
+
+  g_fsOk = LittleFS.begin(true);   // true = tự định dạng lần đầu; dùng cho nhật ký thô
+  Serial.printf("[FS] LittleFS: %s\n", g_fsOk ? "OK" : "LOI (khong luu duoc log vao flash)");
+  startEcuService();
 }
 
 void loop() {
@@ -229,27 +335,43 @@ void loop() {
   lastFrame = now;
 
   // --- dữ liệu ---
+  static ui::LinkInfo link;
   if (app.cfg.demo) {
+    if (g_ecuWanted) { g_svc->postDisconnect(); g_ecuWanted = false; }   // bật DEMO → bỏ phiên ECU
     ui::demoFill(data, now / 1000.0f);
+    link.clear();                                                       // present=false: trang Kết nối hiện "chưa kết nối"
   } else {
-    if (!g_ecuStarted) {              // kết nối một lần khi bật chế độ không-DEMO
-      g_ecuStarted = true;
-      moto::ProbeConfig pc;
-      bool ok = g_ecu.connect(pc);
-      const moto::ProbeReport& r = g_ecu.report();
-      Serial.printf("[ECU] connect=%d result=%s verdict=%s layout=%s\n", ok, moto::probeResultName(r.result),
-                    moto::verdictName(r.score.verdict), r.score.best ? r.score.best->id : "-");
-    }
-    if (now - g_lastPoll >= 150) {    // 6-7 lần/giây; K-line 10400 baud không cần nhanh hơn
-      g_lastPoll = now;
-      g_ecu.poll();
-    }
-    moto::fillUiData(g_ecu.signals(), data);
+    if (!g_ecuWanted) requestConnect();                                 // tắt DEMO → tự dò ECU một lần
+    g_svc->latest(data, link);
   }
+#if FEATURE_KLINE_BENCH
+  pollSerialCommands(link);
+#endif
   app.feed(data);
+  app.feedLink(link);
   app.tick(now);
 
-  // --- yêu cầu từ giao diện ---
+  // --- yêu cầu từ trang Kết nối ECU ---
+  for (ui::App::LinkReq r = app.takeLinkRequest(); r != ui::App::LR_NONE; r = app.takeLinkRequest()) {
+    switch (r) {
+      case ui::App::LR_CONNECT: requestConnect(); break;
+      case ui::App::LR_CANCEL: g_svc->postCancel(); break;
+      case ui::App::LR_REFRESH_DTC: g_svc->postRefreshDtc(); break;
+      case ui::App::LR_CAL_START: g_svc->postCalibration(true); break;
+      case ui::App::LR_CAL_STOP: g_svc->postCalibration(false); break;
+      case ui::App::LR_LOG_SAVE: g_svc->postLog(true); break;
+      case ui::App::LR_LOG_DUMP: g_svc->postLog(false); break;
+      default: break;
+    }
+  }
+  switch (g_svc->takeLogResult()) {
+    case moto::LOGR_SAVED: app.setLinkToast(ui::App::TOAST_LOG_SAVED); break;
+    case moto::LOGR_FAILED: app.setLinkToast(ui::App::TOAST_LOG_FAIL); break;
+    case moto::LOGR_DUMPED: app.setLinkToast(ui::App::TOAST_LOG_SENT); break;
+    default: break;
+  }
+
+  // --- yêu cầu khác từ giao diện ---
   if (app.takeBrightnessChanged()) applyBrightness();
   if (app.takeCalibrateRequest()) {
     runCalibration();

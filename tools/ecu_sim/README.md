@@ -26,7 +26,9 @@ Cần `g++` và `python3` (không cần thư viện ngoài).
 | `tools/pc_tests/dut_runner.cpp` | Máy đọc = lõi firmware + `StdioTransport` (RPC văn bản, đồng hồ ảo) → in `RESULT {json}` |
 | `tools/ecu_sim/ecu_sim.py` | Dây K + ECU: tính cách (wake A/B, cửa sổ timing, echo, trễ, rớt phiên, nhiễu, mất gói, kẹt thấp, bus bận, ECU chết, ID, bảng, DTC, 6 bố cục) |
 | `tools/ecu_sim/run_tests.py` | Kịch bản, trọng tài, hiệu chuẩn, fuzz |
-| `tools/pc_tests/unit_tests.cpp` | Test đơn vị (codec, SafetyPolicy, decoder, scorer, analyzer, profile) |
+| `tools/pc_tests/unit_tests.cpp` | Test đơn vị (codec, SafetyPolicy, decoder, scorer, analyzer, accumulator, FrameLog, EcuManager, LinkInfo, EcuService, profile) |
+| `tools/ecu_sim/replay_log.py` | Phát lại log thô (`<t_ms> TX|RX <hex>`, từ nút *Lưu log*/*Xuất Serial*) vào máy đọc: suy ra tính cách ECU từ log rồi chạy bộ dò |
+| `tools/ui_preview/` | Dựng giao diện trên PC (SDL) → ảnh PNG + kiểm tra tự động luồng chạm của trang Kết nối ECU |
 | `tools/pc_tests/fixtures/ab125_real_log.txt` | Log thật Air Blade 125 (nguồn: github.com/quangvd917/ab125-kline) |
 | `tools/pc_tests/mutation_check.sh` | Kiểm tra độ nhạy của bộ test |
 
@@ -41,4 +43,6 @@ khung `0x71` cách nhau ≥ 15 ms · chạy ảo ≤ 600 s · `SafetyPolicy` kh�
 ## Nhóm kịch bản
 1 đánh thức/timing/echo/trễ/kẹt thấp/bus bận/ECU chết/trần thử · 2 ECM ID/profile · 3 đoán bố cục (6 bố cục × xe chạy/tắt × 3 seed × 3 gợi ý năm) ·
 4 kiểm kê/quét 0x00–0xFF (tập bảng có dữ liệu = đúng tập ECU phục vụ), bảng im lặng/hỏng, rớt phiên · 5 DTC · 6 tấn công `SafetyPolicy` (≥ 20 lệnh cấm + khung hỏng, không byte nào ra dây) ·
-7 phát lại khung thật AB125 · 8 nhiễu bit/mất gói · 9 hiệu chuẩn (600 ECU bố cục lạ) · fuzz ngẫu nhiên có seed.
+7 phát lại khung thật AB125 · 8 nhiễu bit/mất gói · 9 hiệu chuẩn (600 ECU bố cục lạ) · 10 `link`: snapshot nhất quán, đếm tiến độ, hủy giữa chừng (ECU chết/quét), bố cục lạ ⇒ không số liệu, DTC, nhật ký thô khớp dây từng byte (3 tính cách), vòng đệm nhỏ ghi đè an toàn, phát lại log ⇒ cùng kết luận (AB2023/Wave/H11/K2C), phân tích byte (`corr_test` ×3 seed, xe tắt máy không kết luận bừa) · fuzz ngẫu nhiên có seed.
+
+`mutation_check.sh` cài lỗi cố ý vào bản sao (cây thư mục giữ nguyên để lỗi trong file `.h` cũng vào được bộ test) và đòi bộ test phải trượt; 2 mutant "tương đương" (bỏ chờ idle, trần 24→200) được ghi rõ vì hành vi quan sát được không đổi.

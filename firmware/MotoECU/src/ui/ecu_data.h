@@ -5,6 +5,7 @@
 #pragma once
 #include <math.h>
 #include <stdint.h>
+#include <string.h>
 
 namespace ui {
 
@@ -25,6 +26,65 @@ struct Data {
     for (int i = 0; i < M_COUNT; i++) { v[i] = 0; valid[i] = false; candidate[i] = false; }
     tpsRaw = NAN;
     connected = false;
+  }
+};
+
+// ------------------------------------------------------------------------------------------------
+// Thông tin phiên kết nối ECU cho trang "Kết nối ECU". POD, KHÔNG phụ thuộc lõi: lõi điền qua
+// moto::fillLinkInfo() (core/ui_adapter.h). Chuỗi ở đây luôn là ASCII (id, mã hex) – chữ tiếng Việt do UI vẽ từ nhãn dựng sẵn.
+// ------------------------------------------------------------------------------------------------
+enum LinkState : uint8_t { LS_IDLE, LS_PROBING, LS_CONNECTED, LS_LOST, LS_FAILED };
+enum LinkStage : uint8_t { LG_NONE, LG_PRE, LG_WAKE, LG_IDENTIFY, LG_TABLES, LG_LAYOUT, LG_DONE };
+enum LinkFail : uint8_t { LF_NONE, LF_STUCK, LF_BUSY, LF_NORESP, LF_ABORT, LF_BLOCK };
+enum LinkVerdict : uint8_t { LV_NONE, LV_AMBIGUOUS, LV_CONFIDENT };
+enum LinkByteClass : uint8_t { LC_CONST, LC_FOLLOWS, LC_ANTI, LC_VARIES };
+
+constexpr int kLinkTables = 24, kLinkRank = 3, kLinkDtc = 3, kLinkBytes = 24;
+
+struct LinkRank {
+  char id[20];
+  int16_t score;
+  uint8_t viol;
+};
+struct LinkByte {
+  uint8_t mn, mx;
+  int8_t corr100;
+  uint8_t cls;  // LinkByteClass
+};
+
+struct LinkInfo {
+  bool simulated;                     // true: nguồn là ECU mô phỏng trong chip (KHÔNG phải xe thật) → UI luôn nói rõ
+  bool present;                       // false → chưa có luồng ECU (ví dụ chế độ DEMO): trang hiện "chưa kết nối"
+  uint8_t state, stage, fail;         // LinkState, LinkStage (giai đoạn đã tới), LinkFail
+  uint8_t attempt, attemptMax;
+  uint8_t wakeVariant, timing;        // 0xFF = chưa biết; variant: 0 = A, 1 = B
+  uint8_t echo;                       // 0 chưa rõ, 1 có, 2 không
+  bool ecmValid;
+  uint8_t ecm[5];
+  char ecmLabel[20];                  // phần mã linh kiện (ASCII), "" nếu ID chưa có trong cơ sở dữ liệu
+  char profileId[24];
+  uint16_t nData, nEmpty, nSilent, nBad, tblDone, tblTotal;
+  bool sweep;
+  uint8_t nList, listId[kLinkTables], listLen[kLinkTables];
+  uint8_t primaryTable;
+  uint8_t verdict;                    // LinkVerdict
+  uint8_t nConfirmed, nCandidate;     // số tín hiệu đã đối chiếu log xe thật / còn là ứng viên (nConfirmed=0 → toàn bộ là ứng viên)
+  char layoutId[20];                  // "" nếu không dùng bố cục nào (verdict NONE)
+  uint8_t framesScored;
+  uint8_t nRank;
+  LinkRank rank[kLinkRank];
+  bool dtcRead;
+  uint8_t nDtcCur, nDtcSto, dtcCur[kLinkDtc][2], dtcSto[kLinkDtc][2];
+  uint32_t framesRx, reconnects, elapsedSec;
+  uint8_t calState;                   // 0 chưa chụp, 1 đang chụp, 2 xong
+  uint16_t calFrames;
+  uint32_t calSec;
+  uint8_t nCal;
+  LinkByte cal[kLinkBytes];
+  LinkInfo() { clear(); }
+  void clear() {
+    memset(this, 0, sizeof(*this));
+    wakeVariant = timing = 0xFF;
   }
 };
 

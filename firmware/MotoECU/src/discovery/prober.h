@@ -55,7 +55,8 @@ struct ProbeConfig {
   uint32_t captureGapMs;
   uint32_t passiveListenMs;
   bool (*cancel)(void*);      // trả true → hủy
-  void* user;
+  void (*progress)(void*);    // gọi mỗi khi tiến độ đổi (đổi pha, mỗi lần thử, mỗi bảng); chạy trong luồng của bộ dò
+  void* user;                 // đối số cho cancel và progress
   ProbeConfig();
 };
 
@@ -88,6 +89,10 @@ struct ProbeReport {
   // DTC trang 1
   bool dtcRead;
   honda::DtcPage dtcCurrent, dtcStored;
+  // tiến độ sống (cho giao diện)
+  uint8_t curVariant, curTiming;   // tổ hợp đang thử ở pha 1
+  uint16_t tblDone, tblTotal;      // pha 3
+  bool sweepMode;
   // thống kê
   uint32_t startMs, endMs;
   uint32_t reconnects;
@@ -108,7 +113,8 @@ class Prober {
 
  private:
   bool cancelled(const ProbeConfig& cfg) { return cfg.cancel && cfg.cancel(cfg.user); }
-  void identify(ProbeReport& rep);
+  void notify(const ProbeConfig& cfg) { if (cfg.progress) cfg.progress(cfg.user); }
+  void identify(const ProbeConfig& cfg, ProbeReport& rep);
   void inventory(const ProbeConfig& cfg, ProbeReport& rep);
   void chooseLayout(const ProbeConfig& cfg, ProbeReport& rep);
 

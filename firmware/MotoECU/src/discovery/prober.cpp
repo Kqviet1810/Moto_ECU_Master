@@ -22,7 +22,7 @@ const char* probeStageName(ProbeStage s) {
 ProbeConfig::ProbeConfig()
     : hintYear(0), sweepAll(false), maxAttempts(PROBE_MAX_WAKE_ATTEMPTS), gapMs(PROBE_MIN_GAP_MS),
       sweepGapMs(SWEEP_MIN_GAP_MS), captureFrames(8), captureGapMs(100), passiveListenMs(1000),
-      cancel(0), user(0) {}
+      cancel(0), progress(0), user(0) {}
 
 ProbeReport::ProbeReport() { reset(); }
 
@@ -32,6 +32,7 @@ void ProbeReport::reset() {
   wakeVariant = 0; timingIdx = 0; echoKnown = false; echoSeen = false; ecmLen = 0; ecmEntry = 0; profile = 0;
   nData = 0; nEmpty = 0; nSilent = 0; nBad = 0; sweepAborted = false; primaryTable = 0; dtcRead = false;
   startMs = 0; endMs = 0; reconnects = 0;
+  curVariant = 0; curTiming = 0; tblDone = 0; tblTotal = 0; sweepMode = false;
   score = ScoreResult(); frames.count = 0; decoded = DecodedSet(); dtcCurrent = honda::DtcPage(); dtcStored = honda::DtcPage();
   memset(attempts, 0, sizeof(attempts));
   memset(ecmId, 0, sizeof(ecmId));
@@ -43,6 +44,7 @@ void ProbeReport::reset() {
 // ------------------------------------------------------------------------------------------------
 bool Prober::preflight(const ProbeConfig& cfg, ProbeReport& rep) {
   rep.reached = PS_PREFLIGHT;
+  notify(cfg);
   rep.lineLevel = t_.lineLevel();
   if (rep.lineLevel == 0) {
     rep.result = PR_LINE_STUCK_LOW;
@@ -66,6 +68,7 @@ bool Prober::preflight(const ProbeConfig& cfg, ProbeReport& rep) {
 // ------------------------------------------------------------------------------------------------
 bool Prober::wakeSearch(const ProbeConfig& cfg, const EcuProfile* prof, ProbeReport& rep) {
   rep.reached = PS_WAKE;
+  notify(cfg);
   uint8_t maxA = cfg.maxAttempts;
   if (maxA > sizeof(rep.attempts) / sizeof(rep.attempts[0])) maxA = sizeof(rep.attempts) / sizeof(rep.attempts[0]);
   for (uint8_t pass = 0; pass < 2; pass++) {
@@ -80,6 +83,9 @@ bool Prober::wakeSearch(const ProbeConfig& cfg, const EcuProfile* prof, ProbeRep
         if (rep.attemptCount > 0) t_.delayMs(cfg.gapMs);
 
         WakeAttempt& a = rep.attempts[rep.attemptCount++];
+        rep.curVariant = variantIdx;
+        rep.curTiming = ti;
+        notify(cfg);
         a.variant = variantIdx;
         a.timing = ti;
         a.gotWakeReply = false;
@@ -90,6 +96,7 @@ bool Prober::wakeSearch(const ProbeConfig& cfg, const EcuProfile* prof, ProbeRep
         if (a.wakeStatus == ST_OK) a.initStatus = s_.init();
         if (a.initStatus == ST_BLOCKED) { rep.result = PR_BLOCKED; return false; }
         a.echoSeen = s_.echoSeen();
+        notify(cfg);
         if (a.initStatus == ST_OK) {
           rep.connected = true;
           rep.wakeVariant = variantIdx;
@@ -118,8 +125,9 @@ bool Prober::reconnect(ProbeReport& rep) {
 // ------------------------------------------------------------------------------------------------
 // Pha 2
 // ------------------------------------------------------------------------------------------------
-void Prober::identify(ProbeReport& rep) {
+void Prober::identify(const ProbeConfig& cfg, ProbeReport& rep) {
   rep.reached = PS_IDENTIFY;
+  notify(cfg);
   honda::TableReading tr;
   s_.readTable(0x00, tr);
   rep.tables[0].state = tr.state;
@@ -140,6 +148,7 @@ void Prober::identify(ProbeReport& rep) {
 // ------------------------------------------------------------------------------------------------
 void Prober::inventory(const ProbeConfig& cfg, ProbeReport& rep) {
   rep.reached = PS_TABLES;
+  rep.sweepMode = cfg.sweepAll && FEATURE_FULL_TABLE_SWEEP;
   uint8_t ids[256];
   int nIds = 0;
   if (cfg.sweepAll && FEATURE_FULL_TABLE_SWEEP) {
@@ -147,6 +156,9 @@ void Prober::inventory(const ProbeConfig& cfg, ProbeReport& rep) {
   } else {
     for (uint8_t i = 0; i < rep.profile->tableProbeLen; i++) ids[nIds++] = rep.profile->tableProbe[i];
   }
+  rep.tblTotal = (uint16_t)nIds;
+  rep.tblDone = 0;
+  notify(cfg);
   uint8_t savedRetries = s_.cfg.retries;
   s_.cfg.retries = cfg.sweepAll ? 0 : 1;
 
@@ -162,6 +174,8 @@ void Prober::inventory(const ProbeConfig& cfg, ProbeReport& rep) {
     (void)st;
     rep.tables[id].state = tr.state;
     rep.tables[id].len = tr.len;
+    rep.tblDone = (uint16_t)(k + 1);
+    if ((k & 7) == 0 || tr.state == TBL_DATA) notify(cfg);
     if (tr.state == TBL_SILENT) { silentStreak++; badStreak = 0; }
     else if (tr.state == TBL_BAD) { badStreak++; silentStreak = 0; }
     else { silentStreak = 0; badStreak = 0; }
@@ -192,6 +206,7 @@ static int verdictRank(Verdict v) { return v == VERDICT_CONFIDENT ? 2 : (v == VE
 
 void Prober::chooseLayout(const ProbeConfig& cfg, ProbeReport& rep) {
   rep.reached = PS_LAYOUT;
+  notify(cfg);
   const EcuProfile* prof = rep.profile;
   uint8_t nFrames = cfg.captureFrames;
   if (nFrames > FrameSet::kMax) nFrames = FrameSet::kMax;
@@ -276,7 +291,7 @@ void Prober::run(const ProbeConfig& cfg, ProbeReport& rep) {
       if (rep.result != PR_ABORTED && rep.result != PR_BLOCKED) rep.result = PR_NO_RESPONSE;
       break;
     }
-    identify(rep);
+    identify(cfg, rep);
     inventory(cfg, rep);
     if (rep.result == PR_ABORTED) break;
     chooseLayout(cfg, rep);
@@ -288,6 +303,7 @@ void Prober::run(const ProbeConfig& cfg, ProbeReport& rep) {
     rep.reached = PS_DONE;
   } while (0);
   rep.endMs = t_.nowMs();
+  notify(cfg);
 }
 
 }  // namespace moto

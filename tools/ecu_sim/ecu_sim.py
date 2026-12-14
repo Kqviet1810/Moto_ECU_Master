@@ -151,9 +151,23 @@ def enc_unknown(v, seed=0):
     d[0], d[1] = (v["rpm"] >> 8) & 0xFF, v["rpm"] & 0xFF
     return 0x17, d
 
+def enc_corr_test(v, seed=0):
+    """Bố cục để kiểm tra pha 5: d3 theo RPM, d4 ngược RPM, d2 hằng, d5 nhiễu ngẫu nhiên, d6 chậm (theo thời gian). Không khớp bố cục đã biết nào."""
+    r = random.Random(seed * 31 + v["rpm"])
+    d = [0] * 19
+    d[0], d[1] = (v["rpm"] >> 8) & 0xFF, v["rpm"] & 0xFF
+    d[2] = 0x55
+    d[3] = clamp8(v["rpm"] / 40)
+    d[4] = clamp8(255 - v["rpm"] / 40)
+    d[5] = r.randrange(256)
+    d[6] = clamp8(v["ect"])
+    for i in range(7, 19):
+        d[i] = (0xA0 + i) & 0xFF
+    return 0x17, d
+
 LAYOUTS = {
     "ab2023_t17": enc_ab2023_t17, "wave_t17": enc_wave_t17, "h11_t11": enc_h11_t11,
-    "k2c_t17": enc_k2c_t17, "k2c_t11": enc_k2c_t11, "unknown": enc_unknown,
+    "k2c_t17": enc_k2c_t17, "k2c_t11": enc_k2c_t11, "unknown": enc_unknown, "corr_test": enc_corr_test,
 }
 
 # Tên tín hiệu ground-truth quan trọng cho từng bố cục (để đối chiếu giá trị DUT)
@@ -199,6 +213,8 @@ class Personality:
         self.truth_kw = {}
         self.replay_frames = None    # {bảng: [frame...]} phát lại log thật theo vòng
         self.replay_idx = {}
+        self.replay_map = None       # {khung hỏi (bytes): [khung đáp (bytes), ...]} phát lại từ log thật (xoay vòng)
+        self.replay_idx2 = {}
         self.drop_session_after = None  # sau N khung bảng, rớt phiên 1 lần (kiểm tra nối lại)
         for k, v in kw.items():
             if not hasattr(self, k):
@@ -232,6 +248,7 @@ class Wire:
                 self.rxq.append((60.0 + 90 * i, 0x55 + i))
         self.last_tx_end = -1e9
         self.snap = {}              # {bảng: ground-truth tại lần phục vụ gần nhất}
+        self.rx_delivered = []      # mọi byte đã giao cho máy đọc (để đối chiếu với nhật ký của máy đọc)
 
     # ---- lệnh RPC
     def handle(self, line):
@@ -351,6 +368,13 @@ class Wire:
         if not frame_ok(fr) or not self.awake:
             return
         self.last_good = t
+        if p.replay_map is not None:
+            lst = p.replay_map.get(bytes(fr))
+            if lst:
+                i = p.replay_idx2.get(bytes(fr), 0)
+                p.replay_idx2[bytes(fr)] = i + 1
+                self._reply(t, lst[i % len(lst)])
+            return
         svc = fr[2]
         if svc == 0x00:
             self._reply(t, bytes([0x02, 4, 0x00, 0xFA]))
@@ -391,7 +415,7 @@ class Wire:
             tid, data = (None, None)
             ltbl = None
             enc = LAYOUTS[p.layout]
-            ltbl, d = enc(self.truth.at(self.t)) if p.layout != "unknown" else enc(self.truth.at(self.t), p.layout_seed)
+            ltbl, d = enc(self.truth.at(self.t)) if p.layout not in ("unknown", "corr_test") else enc(self.truth.at(self.t), p.layout_seed)
             if tbl == ltbl:
                 data = d
                 self.snap[ltbl] = self.truth.at(self.t)
@@ -450,6 +474,7 @@ class Wire:
             tr, b = self.rxq.pop(0)
             self.t = max(self.t, tr)
             self.counts["rx"] += 1
+            self.rx_delivered.append(b)
             return "B %d" % b
         self.t = deadline
         return "TO"

@@ -8,6 +8,7 @@
 #include <string.h>
 #include <string>
 #include "../../firmware/MotoECU/src/core/ecu_manager.h"
+#include "../../firmware/MotoECU/src/transport/frame_log.h"
 
 using namespace moto;
 
@@ -91,6 +92,9 @@ int main(int argc, char** argv) {
   ProbeConfig cfg;
   int pollN = 0;
   bool attack = false;
+  const char* logPath = 0;
+  int calN = 0, cancelAfter = -1, logCap = 32768;
+  bool dtcRefresh = false;
   for (int i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--year") && i + 1 < argc) cfg.hintYear = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--sweep")) cfg.sweepAll = true;
@@ -98,10 +102,27 @@ int main(int argc, char** argv) {
     else if (!strcmp(argv[i], "--frames") && i + 1 < argc) cfg.captureFrames = (uint8_t)atoi(argv[++i]);
     else if (!strcmp(argv[i], "--poll") && i + 1 < argc) pollN = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--attack")) attack = true;
+    else if (!strcmp(argv[i], "--log") && i + 1 < argc) logPath = argv[++i];
+    else if (!strcmp(argv[i], "--log-cap") && i + 1 < argc) logCap = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "--dtc-refresh")) dtcRefresh = true;
+    else if (!strcmp(argv[i], "--calibrate") && i + 1 < argc) calN = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "--cancel-after") && i + 1 < argc) cancelAfter = atoi(argv[++i]);
   }
 
   static StdioTransport io;   // static như trên thiết bị: ProbeReport lớn không nằm trên stack
-  static EcuManager mgr(io);
+  static uint8_t logBuf[32768];
+  static FrameLog flog(logBuf, sizeof(logBuf));
+  if (logCap > 0 && logCap < (int)sizeof(logBuf)) flog = FrameLog(logBuf, (size_t)logCap);
+  static LoggingTransport lt(io, &flog);   // dưới SafetyTransport: chỉ ghi những gì thật sự ra/vào dây
+  static EcuManager mgr(lt);
+  static EcuSnapshot lastSnap;
+  struct Ctx { EcuManager* m; int count; int cancelAt; int snaps; } ctx = {&mgr, 0, cancelAfter, 0};
+  mgr.setListener([](void* u) {
+    Ctx* c = static_cast<Ctx*>(u);
+    c->m->snapshot(lastSnap);
+    c->snaps++;
+    if (++c->count == c->cancelAt) c->m->requestCancel();
+  }, &ctx);
 
   if (attack) {
     // Thử phát toàn bộ lệnh bị cấm qua session → SafetyTransport phải chặn hết, không byte nào ra dây.
@@ -140,9 +161,22 @@ int main(int argc, char** argv) {
 
   mgr.connect(cfg);
   int pollOk = 0;
-  for (int i = 0; i < pollN; i++) {
+  if (calN > 0) mgr.startCalibration();
+  for (int i = 0; i < pollN + calN; i++) {
     if (mgr.poll() == ST_OK) pollOk++;
     io.delayMs(100);
+  }
+  if (calN > 0) mgr.stopCalibration();
+  if (dtcRefresh) mgr.refreshDtc();
+  EcuSnapshot fin;
+  mgr.snapshot(fin);
+  lt.flushRxLog();
+  if (logPath) {
+    FILE* lf = fopen(logPath, "w");
+    if (lf) {
+      flog.exportText([](void* f, const char* ln) { fprintf((FILE*)f, "%s\n", ln); }, lf);
+      fclose(lf);
+    }
   }
   const ProbeReport& r = mgr.report();
   const SignalRegistry& sg = mgr.signals();
@@ -184,8 +218,18 @@ int main(int argc, char** argv) {
   }
   printf("},\"poll_ok\":%d,\"layout_confident\":%s,", pollOk, sg.layoutConfident ? "true" : "false");
   printf("\"dtc_read\":%s,", r.dtcRead ? "true" : "false");
-  printDtc("dtc_cur", r.dtcCurrent, false);
-  printDtc("dtc_stored", r.dtcStored, false);
+  printDtc("dtc_cur", sg.dtcCur, false);
+  printDtc("dtc_stored", sg.dtcSto, false);
+  printf("\"layout_usable\":%s,\"state\":%d,\"snaps\":%d,\"snap\":{\"state\":%d,\"stage\":%d,\"result\":%d,\"attempt\":%d,\"attempt_max\":%d,"
+         "\"n_list\":%d,\"verdict\":%d,\"n_rank\":%d,\"tbl_done\":%d,\"tbl_total\":%d,\"frames_rx\":%u,\"cal_state\":%d,\"cal_frames\":%d,\"ecm_valid\":%s},",
+         sg.layoutUsable ? "true" : "false", (int)mgr.state(), ctx.snaps, fin.state, fin.stage, fin.result, fin.attempt, fin.attemptMax,
+         fin.nList, fin.verdict, fin.nRank, fin.tblDone, fin.tblTotal, (unsigned)fin.framesRx, fin.calState, fin.calFrames,
+         fin.ecmValid ? "true" : "false");
+  printf("\"last_snap_seq\":%u,\"log_records\":%u,\"log_dropped\":%u,", (unsigned)lastSnap.seq, (unsigned)flog.records(), (unsigned)flog.dropped());
+  printf("\"cal\":[");
+  for (int i = 0; i < fin.calN; i++)
+    printf("%s[%d,%d,%d,%d]", i ? "," : "", fin.cal[i].mn, fin.cal[i].mx, fin.cal[i].corr100, fin.cal[i].cls);
+  printf("],");
   printf("\"policy_blocked\":%u,\"policy_allowed\":%u,\"elapsed_ms\":%u}\n", mgr.policy().blockedCount(), mgr.policy().allowedCount(),
          (unsigned)(r.endMs - r.startMs));
   fflush(stdout);
