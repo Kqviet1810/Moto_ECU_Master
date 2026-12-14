@@ -1,31 +1,33 @@
 #!/usr/bin/env python3
 """Sinh firmware/MotoECU_UI/assets.h: nhãn tiếng Việt, icon, phông số, hình xe Vision.
 
-Vì sao phải sinh sẵn: phông dựng sẵn của LovyanGFX/TFT_eSPI không có chữ tiếng Việt
-có dấu. Nhãn được vẽ bằng phông Inter (có đủ dấu tiếng Việt) rồi lưu thành mặt nạ
-alpha 8 bit; firmware chỉ việc tô màu và đặt lên màn hình.
+Vì sao phải sinh sẵn: phông dựng sẵn của LovyanGFX/TFT_eSPI không có chữ tiếng Việt có dấu.
+Nhãn được vẽ bằng phông Barlow (SIL OFL, thư mục fonts/, có đủ dấu tiếng Việt) rồi lưu thành mặt nạ
+alpha 8 bit; firmware chỉ việc tô màu và đặt lên màn hình. Icon vẽ bằng SVG nét mảnh (cairosvg).
+Hình xe Vision là minh hoạ SVG tự vẽ (vision_art.py).
 
-Chạy:  python3 tools/ui_preview/gen_ui_assets.py [--font-dir /đường/dẫn/Inter] [--out file.h]
-Cần:   pip install pillow  và bộ phông Inter (*.otf). Không có Inter thì dùng DejaVu.
-Muốn đổi hình xe: thay hàm draw_vision() hoặc dùng --vision-png ảnh_của_bạn.png
-(ảnh được thu nhỏ vừa khung 168x104, nền trong suốt sẽ được trộn với màu nền UI).
+Chạy:  python3 tools/ui_preview/gen_ui_assets.py [--out file.h] [--vision-png xe.png]
+Cần:   pip install pillow cairosvg
 """
 import argparse
+import io
 import math
 import os
 import sys
 
-from PIL import Image, ImageDraw, ImageFont, ImageFilter
+import cairosvg
+from PIL import Image, ImageDraw, ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import vision_art  # noqa: E402
+
 DEFAULT_OUT = os.path.join(HERE, "..", "..", "firmware", "MotoECU_UI", "assets.h")
+FONT_DIR = os.path.join(HERE, "fonts")
 
-BG = (0x0B, 0x0F, 0x14)          # phải trùng C_BG trong ui.h
-ACCENT = (0x22, 0xD3, 0xEE)
-
-VISION_W, VISION_H = 168, 104
-VISION_OUT_W, VISION_OUT_H = 120, 75   # kích thước hình xe thật sự đưa vào firmware
-ICON = 26                         # icon vuông 26x26
+BG = (0x0C, 0x0D, 0x0F)          # phải trùng col::BG trong ui.h
+VISION_W_OUT = 124               # bề rộng hình xe đưa vào firmware (chiều cao tự tính theo tỉ lệ)
+ICON = 20                        # icon vuông 20x20
 
 # ----------------------------------------------------------------------------------
 # Thông số hiển thị. THỨ TỰ PHẢI TRÙNG enum Metric trong ui.h.
@@ -45,7 +47,7 @@ METRICS = [
     ("DTC",   ["Mã lỗi", "đang có (DTC)"],   "Mã lỗi (DTC)",       "Mã lỗi đang có (DTC)",        "NONE", "warn"),
 ]
 
-# (id, các dòng, cỡ chữ px, kiểu)  kiểu: m=Medium, s=SemiBold, bi=BoldItalic
+# (id, các dòng, cỡ chữ px, kiểu)  kiểu: r=Regular m=Medium s=SemiBold b=Bold; thêm "+x" = giãn chữ x px
 LABELS = [
     # đơn vị
     ("UNIT_C",     ["°C"], 14, "s"),
@@ -60,14 +62,14 @@ LABELS = [
     ("UNIT_RPM",   ["rpm"], 14, "m"),
     ("UNIT_NONE",  ["mã"], 13, "m"),
     # tiêu đề
-    ("TITLE",      ["ECU MONITOR"], 19, "bi"),
-    ("BRAND",      ["HONDA"], 18, "bi"),
+    ("TITLE",      ["ECU MONITOR"], 15, "s+1.6"),
+    ("BRAND",      ["HONDA"], 15, "b+2.2"),
     # trạng thái
-    ("ST_DEMO",    ["DEMO"], 11, "s"),
-    ("ST_OK",      ["ECU kết nối"], 11, "s"),
-    ("ST_LOST",    ["Chưa có ECU"], 11, "s"),
-    ("ST_WARN",    ["CẢNH BÁO"], 11, "s"),
-    ("ST_ALARM",   ["BÁO ĐỘNG"], 11, "s"),
+    ("ST_DEMO",    ["DEMO"], 12, "m+0.8"),
+    ("ST_OK",      ["ECU kết nối"], 12, "m"),
+    ("ST_LOST",    ["Chưa có ECU"], 12, "m"),
+    ("ST_WARN",    ["CẢNH BÁO"], 12, "m+0.8"),
+    ("ST_ALARM",   ["BÁO ĐỘNG"], 12, "m+0.8"),
     # trang cài đặt – chung
     ("SET_TITLE",  ["Cài đặt"], 17, "s"),
     ("TAB_GENERAL", ["Chung"], 13, "s"),
@@ -122,163 +124,107 @@ LABELS = [
 def build_metric_labels():
     out = []
     for mid, c2, c1, title, unit, icon in METRICS:
-        out.append(("M2_" + mid, c2, 11, "m"))
-        out.append(("M1_" + mid, [c1], 12, "m"))
-        out.append(("MT_" + mid, [title], 16, "s"))
+        out.append(("M2_" + mid, c2, 12, "m"))
+        out.append(("M1_" + mid, [c1], 13, "m"))
+        out.append(("MT_" + mid, [title], 17, "s"))
     return out
 
 
-# phông số: (id, cỡ chữ px)  – dùng Inter SemiBold Italic cho vẻ thể thao
-NUM_SIZES = [("S", 22), ("M", 40), ("G", 48), ("L", 74)]
+# phông số: (id, cỡ chữ px) – Barlow Semi Condensed SemiBold, chữ số đứng, ô cố định (tabular)
+NUM_SIZES = [("S", 20), ("M", 38), ("G", 52), ("L", 72)]
 NUM_CHARS = "0123456789.-:"
 
 ICONS = ["thermo", "wind", "throttle", "o2", "battery", "speed", "warn", "gear", "back", "bars", "drop", "bolt"]
 
 
 # ----------------------------------------------------------------------------------
-def find_fonts(font_dir):
-    cand = {
-        "m":  ["Inter-Medium.otf", "Inter-Regular.otf"],
-        "s":  ["Inter-SemiBold.otf", "Inter-Bold.otf"],
-        "bi": ["Inter-BoldItalic.otf", "Inter-SemiBoldItalic.otf"],
-        "n":  ["Inter-SemiBoldItalic.otf", "Inter-BoldItalic.otf"],
-    }
-    dirs = [font_dir] if font_dir else []
-    dirs += ["/usr/share/fonts/opentype/inter", "/usr/share/fonts/truetype/inter",
-             "/usr/share/fonts/truetype/dejavu", os.path.expanduser("~/.fonts")]
+def find_fonts(font_dir=None):
+    d = font_dir or FONT_DIR
+    names = {"r": "Barlow-Regular.ttf", "m": "Barlow-Medium.ttf", "s": "Barlow-SemiBold.ttf",
+             "b": "Barlow-Bold.ttf", "n": "BarlowSemiCondensed-SemiBold.ttf"}
     found = {}
-    for k, names in cand.items():
-        for d in dirs:
-            for n in names:
-                p = os.path.join(d, n)
-                if os.path.exists(p):
-                    found[k] = p
-                    break
-            if k in found:
-                break
-    if len(found) < 4:  # DejaVu dự phòng
-        fb = "/usr/share/fonts/truetype/dejavu/DejaVuSans%s.ttf"
-        for k, suf in (("m", ""), ("s", "-Bold"), ("bi", "-BoldOblique"), ("n", "-BoldOblique")):
-            found.setdefault(k, fb % suf)
-        print("CẢNH BÁO: không thấy phông Inter, dùng DejaVu", file=sys.stderr)
+    for k, n in names.items():
+        p = os.path.join(d, n)
+        if not os.path.exists(p):
+            sys.exit("Thiếu phông %s (xem thư mục fonts/)" % p)
+        found[k] = p
     return found
 
 
-def render_lines(lines, font, line_gap=2):
-    """Vẽ nhiều dòng chữ trắng trên nền đen, cắt sát mực, trả ảnh L."""
+def render_lines(lines, font, line_gap=2, track=0.0):
+    """Vẽ nhiều dòng chữ trắng trên nền đen, cắt sát mực, trả ảnh L. track = giãn chữ (px)."""
     probe = Image.new("L", (4, 4))
     d = ImageDraw.Draw(probe)
-    metrics = [d.textbbox((0, 0), ln, font=font) for ln in lines]
     asc, desc = font.getmetrics()
     lh = asc + desc + line_gap
-    w = max(m[2] for m in metrics) + 4
-    h = lh * len(lines) + 4
+
+    def width(ln):
+        if not track:
+            return d.textbbox((0, 0), ln, font=font)[2]
+        return int(sum(d.textlength(c, font=font) + track for c in ln)) + 2
+
+    pad = int(font.size * 0.6) + 2   # dấu tiếng Việt vượt lên trên đường ascent của phông → chừa chỗ, khỏi bị cắt
+    w = max(width(ln) for ln in lines) + 6
+    h = lh * len(lines) + 4 + 2 * pad
     img = Image.new("L", (w, h), 0)
     d = ImageDraw.Draw(img)
     for i, ln in enumerate(lines):
-        d.text((1, 1 + i * lh), ln, font=font, fill=255)
+        if not track:
+            d.text((2, pad + i * lh), ln, font=font, fill=255)
+        else:
+            x = 2.0
+            for c in ln:
+                d.text((x, pad + i * lh), c, font=font, fill=255)
+                x += d.textlength(c, font=font) + track
     bbox = img.getbbox()
     if bbox is None:
         return Image.new("L", (1, 1), 0)
     return img.crop(bbox)
 
 
-def supersample(draw_fn, size, factor=4):
-    big = Image.new("L", (size * factor, size * factor), 0)
-    draw_fn(ImageDraw.Draw(big), factor)
-    return big.resize((size, size), Image.LANCZOS)
+def _gear_path(cx=12, cy=12, ro=9.6, ri=7.3, teeth=8):
+    pts = []
+    for i in range(teeth):
+        a0 = 2 * math.pi * i / teeth
+        step = 2 * math.pi / teeth
+        for frac, r in ((0.0, ri), (0.18, ri), (0.30, ro), (0.58, ro), (0.70, ri)):
+            a = a0 + step * frac
+            pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
+    return "M" + " L".join("%.2f,%.2f" % p for p in pts) + " Z"
+
+
+ICON_SVG = {
+    "thermo": '<path d="M10 14.3V5.2a2 2 0 0 1 4 0v9.1a4.2 4.2 0 1 1-4 0z"/><path d="M12 9.5v7.2"/>'
+              '<circle cx="12" cy="17.4" r="1.7" fill="#fff"/><path d="M16.8 5.5h2.4M16.8 9h1.8M16.8 12.5h2.4"/>',
+    "wind": '<path d="M3 8.5h10.2a2.6 2.6 0 1 0-2.6-2.6"/><path d="M3 12.5h14.6a2.6 2.6 0 1 1-2.6 2.6"/>'
+            '<path d="M3 16.5h7.6a2.1 2.1 0 1 1-2.1 2.1"/>',
+    "throttle": '<circle cx="12" cy="12" r="9"/><path d="M6.6 16.6 17.4 7.4"/><circle cx="12" cy="12" r="1.5" fill="#fff"/>',
+    "o2": '<circle cx="12" cy="12" r="9.2"/><path d="M8.2 6.8 16 17.4M12.2 12.3 8.2 17.2"/>',
+    "battery": '<rect x="3" y="8" width="18" height="11.5" rx="1.8"/><path d="M7 8V5.6h3V8M14 8V5.6h3V8"/>'
+               '<path d="M6.4 13.8h3.4M14.2 13.8h3.4M15.9 12.1v3.4"/>',
+    "speed": '<path d="M5.4 18.6a9 9 0 1 1 13.2 0"/><path d="M12 13.6l4.4-4.6"/><circle cx="12" cy="13.6" r="1.6" fill="#fff"/>'
+             '<path d="M12 4.6v1.6M5.2 12H6.8M17.2 12h1.6"/>',
+    "warn": '<path d="M12 3.6 21.8 20.4H2.2z"/><path d="M12 9.8v5M12 17.5v.1"/>',
+    "gear": '<path d="%s"/><circle cx="12" cy="12" r="3"/>' % _gear_path(),
+    "back": '<path d="M14.6 5 7.6 12l7 7"/>',
+    "bars": '<rect x="4" y="12.5" width="3.6" height="7.5" rx="0.8"/><rect x="10.2" y="8" width="3.6" height="12" rx="0.8"/>'
+            '<rect x="16.4" y="4" width="3.6" height="16" rx="0.8"/>',
+    "drop": '<path d="M12 3c3.7 4.5 6.2 7.7 6.2 11a6.2 6.2 0 0 1-12.4 0c0-3.3 2.5-6.5 6.2-11z"/>'
+            '<path d="M9 14.6a3 3 0 0 0 3 3"/>',
+    "bolt": '<path d="M13.2 2.6 5.4 13.4h5.8l-.9 8L18.6 10.2h-5.9z"/>',
+}
 
 
 def make_icons():
-    S = ICON
-    icons = {}
-
-    def thermo(d, f):
-        d.rounded_rectangle([10 * f, 2 * f, 15 * f, 16 * f], radius=2.5 * f, outline=255, width=int(1.6 * f))
-        d.ellipse([7 * f, 14 * f, 18 * f, 25 * f], fill=255)
-        d.rectangle([11.6 * f, 8 * f, 13.4 * f, 17 * f], fill=255)
-        for y in (5, 8, 11):
-            d.line([18 * f, y * f, 22 * f, y * f], fill=255, width=int(1.4 * f))
-
-    def wind(d, f):
-        w = int(2 * f)
-        d.arc([13 * f, 3 * f, 22 * f, 12 * f], 180, 90, fill=255, width=w)
-        d.line([2 * f, 8 * f, 17.5 * f, 8 * f], fill=255, width=w)
-        d.line([2 * f, 14 * f, 20 * f, 14 * f], fill=255, width=w)
-        d.arc([15 * f, 10 * f, 24 * f, 19 * f], 270, 140, fill=255, width=w)
-        d.line([2 * f, 20 * f, 12 * f, 20 * f], fill=255, width=w)
-        d.arc([8 * f, 17 * f, 15 * f, 24 * f], 300, 100, fill=255, width=w)
-
-    def throttle(d, f):
-        w = int(2 * f)
-        d.ellipse([2 * f, 2 * f, 24 * f, 24 * f], outline=255, width=w)
-        d.line([2 * f, 13 * f, 24 * f, 13 * f], fill=255, width=int(1.6 * f))
-        d.polygon([(7 * f, 17 * f), (19 * f, 9 * f), (20 * f, 11 * f), (8 * f, 19 * f)], fill=255)
-
-    def o2(d, f):
-        w = int(2 * f)
-        d.ellipse([2 * f, 2 * f, 24 * f, 24 * f], outline=255, width=w)
-        d.ellipse([6.5 * f, 7 * f, 15.5 * f, 16 * f], outline=255, width=int(1.8 * f))
-        d.text((16 * f, 12 * f), "2", fill=255, font=ImageFont.truetype(ICON_FONT, int(9 * f)))
-
-    def battery(d, f):
-        d.rounded_rectangle([2 * f, 7 * f, 24 * f, 22 * f], radius=2.5 * f, outline=255, width=int(1.8 * f))
-        d.rectangle([6 * f, 4 * f, 9.5 * f, 7 * f], fill=255)
-        d.rectangle([16.5 * f, 4 * f, 20 * f, 7 * f], fill=255)
-        d.line([6.5 * f, 14.5 * f, 11.5 * f, 14.5 * f], fill=255, width=int(1.6 * f))
-        d.line([15 * f, 14.5 * f, 20 * f, 14.5 * f], fill=255, width=int(1.6 * f))
-        d.line([17.5 * f, 12 * f, 17.5 * f, 17 * f], fill=255, width=int(1.6 * f))
-
-    def speed(d, f):
-        w = int(2.2 * f)
-        d.arc([2 * f, 3 * f, 24 * f, 25 * f], 150, 390, fill=255, width=w)
-        d.line([13 * f, 14 * f, 19 * f, 8 * f], fill=255, width=int(2 * f))
-        d.ellipse([11 * f, 12 * f, 15 * f, 16 * f], fill=255)
-        for a in (180, 225, 270, 315, 360):
-            ang = math.radians(a)
-            x0, y0 = 13 + 9.5 * math.cos(ang), 14 + 9.5 * math.sin(ang)
-            x1, y1 = 13 + 7.2 * math.cos(ang), 14 + 7.2 * math.sin(ang)
-            d.line([x0 * f, y0 * f, x1 * f, y1 * f], fill=255, width=int(1.2 * f))
-
-    def warn(d, f):
-        d.polygon([(13 * f, 2.5 * f), (24.5 * f, 22.5 * f), (1.5 * f, 22.5 * f)], outline=255, width=int(2 * f))
-        d.rectangle([12 * f, 9 * f, 14 * f, 16 * f], fill=255)
-        d.ellipse([11.8 * f, 17.5 * f, 14.2 * f, 20 * f], fill=255)
-
-    def gear(d, f):
-        cx = cy = 13 * f
-        for i in range(8):
-            ang = math.radians(i * 45)
-            d.line([cx + 7.5 * f * math.cos(ang), cy + 7.5 * f * math.sin(ang),
-                    cx + 11.5 * f * math.cos(ang), cy + 11.5 * f * math.sin(ang)], fill=255, width=int(3.6 * f))
-        d.ellipse([cx - 8.5 * f, cy - 8.5 * f, cx + 8.5 * f, cy + 8.5 * f], fill=255)
-        d.ellipse([cx - 3.6 * f, cy - 3.6 * f, cx + 3.6 * f, cy + 3.6 * f], fill=0)
-
-    def back(d, f):
-        w = int(2.6 * f)
-        d.line([16 * f, 4 * f, 7 * f, 13 * f], fill=255, width=w)
-        d.line([7 * f, 13 * f, 16 * f, 22 * f], fill=255, width=w)
-
-    def bars(d, f):
-        for i, h in enumerate((8, 13, 18)):
-            x = (4 + i * 7) * f
-            d.rounded_rectangle([x, (23 - h) * f, x + 4.5 * f, 23 * f], radius=1.2 * f, fill=255)
-        d.line([3 * f, 25 * f, 24 * f, 25 * f], fill=255, width=int(1.2 * f))
-
-    def drop(d, f):
-        d.polygon([(13 * f, 2 * f), (21 * f, 14 * f), (13 * f, 24 * f), (5 * f, 14 * f)], fill=255)
-        d.ellipse([5 * f, 11 * f, 21 * f, 25 * f], fill=255)
-        d.arc([8.5 * f, 14 * f, 16 * f, 21.5 * f], 100, 190, fill=0, width=int(1.6 * f))
-
-    def bolt(d, f):
-        d.polygon([(15 * f, 1.5 * f), (5 * f, 14.5 * f), (12 * f, 14.5 * f), (10 * f, 24.5 * f),
-                   (21 * f, 10.5 * f), (14 * f, 10.5 * f)], fill=255)
-
-    fns = dict(thermo=thermo, wind=wind, throttle=throttle, o2=o2, battery=battery,
-               speed=speed, warn=warn, gear=gear, back=back, bars=bars, drop=drop, bolt=bolt)
+    out = {}
     for name in ICONS:
-        icons[name] = supersample(fns[name], S)
-    return icons
+        svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="%d" height="%d" fill="none" '
+               'stroke="#fff" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">%s</svg>'
+               % (ICON * 4, ICON * 4, ICON_SVG[name]))
+        png = cairosvg.svg2png(bytestring=svg.encode())
+        im = Image.open(io.BytesIO(png)).convert("RGBA").getchannel("A")
+        out[name] = im.resize((ICON, ICON), Image.LANCZOS)
+    return out
 
 
 def make_numbers(fonts):
@@ -314,123 +260,17 @@ def make_numbers(fonts):
 
 
 # ---------------------------------------------------------------- xe Vision ----------
-ICON_FONT = None
-
-
-def chaikin(pts, it=2):
-    for _ in range(it):
-        out = []
-        n = len(pts)
-        for i in range(n):
-            p, q = pts[i], pts[(i + 1) % n]
-            out.append((0.75 * p[0] + 0.25 * q[0], 0.75 * p[1] + 0.25 * q[1]))
-            out.append((0.25 * p[0] + 0.75 * q[0], 0.25 * p[1] + 0.75 * q[1]))
-        pts = out
-    return pts
-
-
-def lerp(a, b, t):
-    return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
-
-
-def draw_vision():
-    """Xe tay ga Honda Vision, nhìn nghiêng, quay đầu sang phải – hình cách điệu."""
-    F = 4
-    W, H = VISION_W * F, VISION_H * F
-    img = Image.new("RGB", (W, H), BG)
-
-    # quầng sáng dưới xe
-    glow = Image.new("RGB", (W, H), BG)
-    gd = ImageDraw.Draw(glow)
-    gd.ellipse([8 * F, 88 * F, 160 * F, 104 * F], fill=lerp(BG, ACCENT, 0.30))
-    glow = glow.filter(ImageFilter.GaussianBlur(7 * F))
-    img = glow
-
-    d = ImageDraw.Draw(img, "RGBA")
-
-    def poly(points, fill, smooth=2, outline=None):
-        pts = chaikin(points, smooth) if smooth else points
-        d.polygon([(x * F, y * F) for x, y in pts], fill=fill, outline=outline)
-
-    def line(p, q, w, fill):
-        d.line([p[0] * F, p[1] * F, q[0] * F, q[1] * F], fill=fill, width=int(w * F))
-        r = w * F / 2
-        for x, y in (p, q):
-            d.ellipse([x * F - r, y * F - r, x * F + r, y * F + r], fill=fill)
-
-    DARK = (0x1B, 0x24, 0x2E, 255)
-    DARK2 = (0x2A, 0x36, 0x42, 255)
-    TIRE = (0x0A, 0x0D, 0x11, 255)
-    RIM = (0x9F, 0xB1, 0xC2, 255)
-    HUB = (0xD5, 0xE0, 0xEA, 255)
-    BODY_HI = (0x22, 0xD3, 0xEE, 255)
-    BODY_LO = (0x0E, 0x7C, 0x93, 255)
-
-    rear = (38, 78)
-    front = (131, 78)
-    R_T, R_RIM = 18, 11
-
-    # --- bánh xe (vẽ trước để thân xe che mép trên lốp) ---
-    for cx, cy in (rear, front):
-        d.ellipse([(cx - R_T) * F, (cy - R_T) * F, (cx + R_T) * F, (cy + R_T) * F], fill=TIRE)
-        d.ellipse([(cx - R_RIM) * F, (cy - R_RIM) * F, (cx + R_RIM) * F, (cy + R_RIM) * F],
-                  fill=(0x3A, 0x47, 0x54, 255))
-        d.ellipse([(cx - R_RIM + 1.6) * F, (cy - R_RIM + 1.6) * F, (cx + R_RIM - 1.6) * F, (cy + R_RIM - 1.6) * F],
-                  fill=(0x14, 0x1B, 0x23, 255))
-        for k in range(5):
-            a = math.radians(k * 72 + 18)
-            line((cx, cy), (cx + 9 * math.cos(a), cy + 9 * math.sin(a)), 1.6, RIM)
-        d.ellipse([(cx - 3) * F, (cy - 3) * F, (cx + 3) * F, (cy + 3) * F], fill=HUB)
-
-    # --- phuộc trước + giảm xóc ---
-    line((124, 40), (front[0] - 1, front[1]), 4.0, DARK2)
-    line((126, 40), (front[0] + 1, front[1] - 2), 1.6, (0x4B, 0x5A, 0x69, 255))
-
-    # --- hộp số CVT + động cơ ---
-    d.ellipse([46 * F, 66 * F, 68 * F, 88 * F], fill=DARK2)
-    d.ellipse([50 * F, 70 * F, 64 * F, 84 * F], fill=DARK)
-    # ống xả
-    poly([(68, 80), (96, 82), (100, 86), (68, 87)], DARK2, smooth=1)
-
-    # --- thân sau + đuôi ---
-    poly([(8, 58), (13, 49), (30, 42), (56, 41), (70, 47), (76, 58), (70, 67), (56, 66), (38, 63),
-          (22, 64), (12, 64)], BODY_LO, smooth=2)
-    poly([(10, 56), (15, 49), (30, 43), (56, 42), (68, 47), (72, 53), (40, 54), (20, 58)],
-         BODY_HI, smooth=2)
-    # yên xe
-    poly([(24, 45), (32, 37), (68, 35), (80, 39), (82, 43), (70, 46), (34, 47)], (0x14, 0x1B, 0x23, 255), smooth=2)
-    # tay dắt + đèn hậu
-    line((9, 47), (24, 40), 2.4, DARK2)
-    d.rounded_rectangle([5 * F, 51 * F, 10 * F, 58 * F], radius=2 * F, fill=(0xEF, 0x44, 0x44, 255))
-
-    # --- sàn để chân ---
-    poly([(70, 66), (104, 66), (108, 71), (104, 77), (72, 77), (68, 72)], DARK2, smooth=2)
-    d.line([72 * F, 68 * F, 102 * F, 68 * F], fill=(0x22, 0xD3, 0xEE, 120), width=int(1 * F))
-
-    # --- yếm trước (leg shield) + đầu xe ---
-    poly([(98, 70), (103, 52), (106, 36), (116, 29), (126, 31), (131, 40), (128, 56), (122, 70),
-          (110, 74)], BODY_LO, smooth=2)
-    poly([(104, 56), (107, 38), (116, 31), (125, 33), (129, 41), (124, 42), (116, 41), (111, 49)],
-         BODY_HI, smooth=2)
-    # đèn pha
-    poly([(124, 34), (134, 37), (133, 43), (125, 43)], (0xF3, 0xFB, 0xFF, 255), smooth=1)
-    d.ellipse([131 * F, 38 * F, 140 * F, 44 * F], fill=(0xFF, 0xFF, 0xFF, 40))
-    # ghi đông + gương
-    line((112, 30), (104, 25), 2.4, DARK2)
-    line((104, 25), (99, 18), 1.2, RIM)
-    d.ellipse([94 * F, 13 * F, 101 * F, 19 * F], fill=DARK2, outline=RIM)
-    # chắn bùn trước
-    poly([(120, 63), (132, 60), (146, 66), (146, 70), (136, 67), (122, 69)], BODY_HI, smooth=1)
-
-    return img.resize((VISION_OUT_W, VISION_OUT_H), Image.LANCZOS)
-
-
-def vision_from_png(path):
-    src = Image.open(path).convert("RGBA")
-    src.thumbnail((VISION_W, VISION_H), Image.LANCZOS)
-    canvas = Image.new("RGB", (VISION_W, VISION_H), BG)
-    canvas.paste(src, ((VISION_W - src.width) // 2, VISION_H - src.height), src)
-    return canvas
+def make_vision(png_path=None):
+    """Trả ảnh RGB đã trộn sẵn với màu nền UI (firmware chỉ việc đẩy ra màn hình)."""
+    if png_path:
+        src = Image.open(png_path).convert("RGBA")
+        h = int(round(VISION_W_OUT * src.height / src.width))
+        src = src.resize((VISION_W_OUT, h), Image.LANCZOS)
+    else:
+        src = vision_art.render(VISION_W_OUT)
+    canvas = Image.new("RGBA", src.size, BG + (255,))
+    canvas.alpha_composite(src)
+    return canvas.convert("RGB")
 
 
 # ---------------------------------------------------------------- xuất header --------
@@ -453,16 +293,14 @@ def rgb565(r, g, b):
 
 
 def main():
-    global ICON_FONT
     ap = argparse.ArgumentParser()
-    ap.add_argument("--font-dir")
+    ap.add_argument("--font-dir", help="thư mục chứa Barlow-*.ttf (mặc định: fonts/)")
     ap.add_argument("--out", default=DEFAULT_OUT)
     ap.add_argument("--vision-png")
     ap.add_argument("--preview-dir", help="lưu ảnh PNG xem thử nhãn/icon/xe vào thư mục này")
     args = ap.parse_args()
 
     fonts = find_fonts(args.font_dir)
-    ICON_FONT = fonts["s"]
 
     out = []
     out.append("// SINH TỰ ĐỘNG bởi tools/ui_preview/gen_ui_assets.py – ĐỪNG sửa tay.\n"
@@ -477,8 +315,9 @@ def main():
     names = []
     tbl = []
     for ident, lines, px, kind in LABELS + build_metric_labels():
-        font = ImageFont.truetype(fonts[kind], px)
-        img = render_lines(lines, font, line_gap=2 if len(lines) > 1 else 0)
+        key, _, trk = kind.partition("+")
+        font = ImageFont.truetype(fonts[key], px)
+        img = render_lines(lines, font, line_gap=3 if len(lines) > 1 else 0, track=float(trk or 0))
         data = list(img.tobytes())
         out.append(c_array("lbl_%s" % ident.lower(), data))
         names.append(ident)
@@ -525,7 +364,7 @@ def main():
     out.append('static const char NUM_CHARS[] = "%s";\n\n' % NUM_CHARS)
 
     # xe Vision
-    vimg = vision_from_png(args.vision_png) if args.vision_png else draw_vision()
+    vimg = make_vision(args.vision_png)
     px565 = [rgb565(*vimg.getpixel((x, y))) for y in range(vimg.height) for x in range(vimg.width)]
     out.append(c_array16("vision_pixels", px565))
     out.append("static const uint16_t VISION_W = %d, VISION_H = %d;\n\n" % (vimg.width, vimg.height))

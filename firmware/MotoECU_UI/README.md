@@ -38,9 +38,11 @@ Vòng tua · Nhiệt độ động cơ (ECT) · Nhiệt độ khí nạp (IAT) �
 > **chưa được xác minh** – xem `ECU_RESEARCH/`. Các ngưỡng cảnh báo mặc định chỉ mang tính tham khảo.
 
 ## Sinh lại hình/chữ (assets.h)
-`assets.h` do `tools/ui_preview/gen_ui_assets.py` sinh (Python + Pillow, phông Inter): chữ tiếng Việt, icon, phông số và
-hình xe được vẽ sẵn thành ảnh vì phông có sẵn của LovyanGFX không có dấu tiếng Việt.
-Thay hình xe: `python3 gen_ui_assets.py --vision-png xe.png`.
+`assets.h` do `tools/ui_preview/gen_ui_assets.py` sinh (Python + Pillow + cairosvg, phông Barlow – giấy phép SIL OFL, kèm trong
+`tools/ui_preview/fonts/`): chữ tiếng Việt, icon nét mảnh 20 px, phông số và hình xe được vẽ sẵn thành ảnh vì phông có sẵn
+của LovyanGFX không có dấu tiếng Việt. Hình xe do `tools/ui_preview/vision_art.py` vẽ (SVG, tự vẽ, đổi màu thân/viền được).
+Thay bằng ảnh xe của bạn: `python3 gen_ui_assets.py --vision-png xe.png`.
+Phong cách: nền đen trung tính, đồng hồ vòng tua dạng vạch (vạch đỏ sau ngưỡng), chỉ dùng cam/đỏ cho cảnh báo.
 
 ## Xem thử trên PC (không cần ESP32)
 `tools/ui_preview/run_preview.sh <thư mục LovyanGFX> <thư mục ra>` (cần `libsdl2-dev`, cmake, g++, Pillow) →
