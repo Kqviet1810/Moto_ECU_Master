@@ -31,6 +31,7 @@
 #define LGFX_USE_V1
 #include <LovyanGFX.hpp>
 
+#include "src/config/board_pins.h"
 #include "src/ui/ui.h"
 #include "src/services/ecu_service.h"
 #include "src/transport/sim_ecu_transport.h"
@@ -289,6 +290,10 @@ static void pushDirty() {
 
 // ------------------------------------------------------------------------------------------------
 void setup() {
+  // Giữ nguồn 3,3 V: G37 → Q14 kéo G-P xuống (chốt nguồn mềm, theo sơ đồ 12/12). Phải là việc ĐẦU TIÊN, trước khi người dùng nhả SW1,
+  // nếu không nhả nút là mất 3,3 V và ESP32 reset. [CẦN KIỂM trên board: mức cao = giữ nguồn]
+  pinMode(PIN_PWR_HOLD, OUTPUT);
+  digitalWrite(PIN_PWR_HOLD, HIGH);
   Serial.begin(115200);
   pinMode(9, OUTPUT);   // SD CS: giữ ở mức cao để thẻ SD không chiếm đường MISO dùng chung với cảm ứng
   digitalWrite(9, HIGH);
