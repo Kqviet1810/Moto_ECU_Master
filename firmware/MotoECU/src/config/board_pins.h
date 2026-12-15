@@ -42,7 +42,7 @@
 #define PIN_USB_DP       20
 #define PIN_UART0_TX     43   // CN1
 #define PIN_UART0_RX     44   // CN1
-#define PIN_BTN_BOOT      0   // SW3 → IO0 (strapping)
+#define PIN_BTN_BOOT      0   // SW2 → IO0 (strapping); SW3 → EN (reset) [sơ đồ 15/12]
 
 // ---------- [SCH] Đo nguồn (ADC1) ----------
 #define PIN_VBAT_SENSE    1   // G1: BAT --R25 200k--(G1)--R27 100k-- GND  → hệ số 3,0
