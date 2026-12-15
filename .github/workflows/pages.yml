@@ -1,0 +1,30 @@
+name: web-pages
+# Đăng thư mục web/ lên GitHub Pages. Chạy khi web/ đổi trên nhánh setup-platformio hoặc nhánh mặc định, hoặc bấm tay.
+on:
+  push:
+    branches: [setup-platformio, claude/determined-johnson-rob9he]
+    paths: ['web/**', '.github/workflows/pages.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.dep.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Kiểm thử lõi web
+        run: node tools/web_tests/web_tests.mjs
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: web }
+      - id: dep
+        uses: actions/deploy-pages@v4

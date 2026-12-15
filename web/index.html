@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0C0D0F">
+<meta name="color-scheme" content="dark light">
+<title>Moto ECU Master</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="app">
+  <header id="top">
+    <a class="brand" href="#/live" aria-label="Moto ECU Master"><span class="brand-mark"></span><span class="brand-name">MOTO ECU</span></a>
+    <div class="top-right">
+      <button id="chip-link" class="chip" type="button"><span class="dot"></span><span class="chip-text">Chưa nối</span></button>
+      <button id="chip-ecu" class="chip" type="button" hidden><span class="dot"></span><span class="chip-text">ECU</span></button>
+      <a id="btn-settings" class="icon-btn" href="#/settings" aria-label="Cài đặt"></a>
+    </div>
+  </header>
+  <div id="banner" hidden></div>
+  <main id="view" tabindex="-1"></main>
+  <nav id="tabs" aria-label="Chuyển trang"></nav>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+<noscript>Trang này cần JavaScript.</noscript>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

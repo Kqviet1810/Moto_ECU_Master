@@ -1,0 +1,12 @@
+{
+  "name": "Moto ECU Master",
+  "short_name": "Moto ECU",
+  "description": "Xem số liệu và mã lỗi ECU xe máy",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0C0D0F",
+  "theme_color": "#0C0D0F",
+  "icons": [{ "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
