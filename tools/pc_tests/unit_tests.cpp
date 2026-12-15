@@ -9,6 +9,7 @@
 #include "../../firmware/MotoECU/src/core/ui_adapter.h"
 #include "../../firmware/MotoECU/src/services/ecu_service.h"
 #include "../../firmware/MotoECU/src/transport/switch_transport.h"
+#include "../../firmware/MotoECU/src/services/power_button.h"
 #include <string>
 #include <type_traits>
 
@@ -530,8 +531,60 @@ static void t_status() {
   CHECK(!strcmp(signalName(SGN_RPM), "RPM"));
 }
 
+static void t_power_button() {
+  typedef PowerButton PB;
+  { // nhả nút bật máy rồi giữ 2 s → LONG_PRESS, nhả → SHUTDOWN
+    PB b(1500); uint32_t t = 1000;
+    CHECK(b.update(true, t) == PB::NONE);                       // nút bật máy còn đang giữ lúc khởi động
+    for (t = 1010; t < 3000; t += 10) CHECK(b.update(true, t) == PB::NONE);   // giữ lâu cũng KHÔNG tính
+    for (t = 3000; t < 3100; t += 10) CHECK(b.update(false, t) == PB::NONE);  // nhả
+    int lp = 0, sd = 0; uint32_t t0 = 4000;
+    for (t = t0; t < t0 + 2000; t += 10) { PB::Event e = b.update(true, t); lp += e == PB::LONG_PRESS; sd += e == PB::SHUTDOWN; }
+    CHECK(lp == 1 && sd == 0 && b.armed());
+    int sdAt = -1;
+    for (t = t0 + 2000; t < t0 + 2200; t += 10) if (b.update(false, t) == PB::SHUTDOWN) sdAt = (int)(t - (t0 + 2000));
+    CHECK(sdAt >= 30 && sdAt <= 40);                            // chỉ tắt sau khi nhả ổn định (chống dội)
+    CHECK(!b.armed());
+  }
+  { // nhấn ngắn không tắt
+    PB b(1500); uint32_t t = 500;
+    for (; t < 700; t += 10) b.update(false, t);
+    int ev = 0;
+    for (uint32_t u = t; u < t + 800; u += 10) ev += b.update(true, u) != PB::NONE;
+    for (uint32_t u = t + 800; u < t + 1000; u += 10) ev += b.update(false, u) != PB::NONE;
+    CHECK(ev == 0);
+  }
+  { // dội phím: nhả rất ngắn trong lúc giữ không làm mất lần giữ
+    PB b(1500); uint32_t t = 100; for (; t < 300; t += 10) b.update(false, t);
+    int lp = 0;
+    for (uint32_t u = 300; u < 2200; u += 10) lp += b.update(!(u == 1000 || u == 1010), u) == PB::LONG_PRESS;
+    CHECK(lp == 1);
+  }
+  { // khởi động mà nút không giữ: nhấn ngay lập tức được tính
+    PB b(1000); uint32_t t = 0; int lp = 0;
+    for (; t < 100; t += 10) b.update(false, t);
+    for (; t < 1500; t += 10) lp += b.update(true, t) == PB::LONG_PRESS;
+    CHECK(lp == 1);
+  }
+  { // tắt không thành công → reset() phải đợi nhả lại trước khi tính tiếp
+    PB b(500); uint32_t t = 100; for (; t < 200; t += 10) b.update(false, t);
+    for (; t < 900; t += 10) b.update(true, t);
+    CHECK(b.armed());
+    b.reset();
+    int ev = 0; for (; t < 2000; t += 10) ev += b.update(true, t) != PB::NONE;
+    CHECK(ev == 0);
+  }
+  { // tràn bộ đếm millis (uint32) không làm hỏng
+    PB b(1500); uint32_t t = 0xFFFFFF00u; int lp = 0, sd = 0;
+    for (int i = 0; i < 10; i++, t += 10) b.update(false, t);
+    for (int i = 0; i < 200; i++, t += 10) { PB::Event e = b.update(true, t); lp += e == PB::LONG_PRESS; }
+    for (int i = 0; i < 10; i++, t += 10) sd += b.update(false, t) == PB::SHUTDOWN;
+    CHECK(lp == 1 && sd == 1);
+  }
+}
+
 int main() {
-  t_codec(); t_safety(); t_decode_real(); t_scorer(); t_calibration_guard(); t_analyzer(); t_framelog(); t_accumulator(); t_manager(); t_linkinfo(); t_service(); t_switch(); t_profiles(); t_status();
+  t_codec(); t_safety(); t_decode_real(); t_scorer(); t_calibration_guard(); t_analyzer(); t_framelog(); t_accumulator(); t_manager(); t_linkinfo(); t_service(); t_switch(); t_profiles(); t_status(); t_power_button();
   printf("unit_tests: %d đạt, %d trượt\n", g_pass, g_fail);
   return g_fail ? 1 : 0;
 }

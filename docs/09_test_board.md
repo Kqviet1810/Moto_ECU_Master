@@ -18,6 +18,10 @@ Serial 115200. Trong hwtest gõ `help`; mỗi lệnh kết thúc bằng `[XONG]`
 | 5 | USB | `can` |
 | 6 | USB, rồi 12 V | env `headless`: `m` (ECU mô phỏng), `k` (K-line thật, dây K để hở → không dò được) |
 
+Nút nguồn: firmware chính (kể cả `headless`) tắt khi giữ SW1 ≥ 1,5 s rồi nhả (serial in `[PWR]`); cũng tắt khi pin ≤ 3,20 V
+liên tục ~10 s và không có nguồn ngoài. Nếu 4 s sau khi thả G37 board vẫn còn nguồn, firmware giữ nguồn lại và báo `VAN CON NGUON`.
+Lần nhấn dùng để BẬT máy không bị tính là lần tắt. `hwtest`: `pwrbtn` thử logic, `poweroff` thử thả G37.
+
 `uart` cần VREF: khi bỏ U15, VREF chỉ có (≈ 3 V) nếu L3 và D10 vẫn hàn.
 
 ## Cần xác nhận bằng phép đo

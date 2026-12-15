@@ -38,6 +38,8 @@
 #include "src/transport/kline_transport.h"
 #include "src/transport/switch_transport.h"
 #include "src/transport/kline_bench.h"
+#include "src/services/power_button.h"
+#include "src/services/power_monitor.h"
 
 // ------------------------------------------------------------------------------------------------
 // Cấu hình phần cứng cho LovyanGFX
@@ -138,6 +140,10 @@ static moto::EcuService* g_svc = nullptr;
 static SemaphoreHandle_t g_mtx = nullptr;
 static bool g_fsOk = false;
 static bool g_ecuWanted = false;   // UI đã yêu cầu kết nối (và chưa tắt)
+static PowerButton g_pwrBtn(1500);   // giữ SW1 1,5 s rồi nhả → tắt nguồn
+static PowerMonitor g_pm;
+static PowerStatus g_ps;
+static uint8_t g_lowBatCount = 0;
 
 static void mtxLock(void*) { xSemaphoreTake(g_mtx, portMAX_DELAY); }
 static void mtxUnlock(void*) { xSemaphoreGive(g_mtx); }
@@ -254,12 +260,42 @@ static void headlessReport(const ui::LinkInfo& link, uint32_t now) {
   static uint32_t last = 0;
   if (now - last < 2000) return;
   last = now;
-  Serial.printf("[HEADLESS] demo=%d kline=%d state=%u stage=%u fail=%u rpm=%.0f ect=%.0f batt=%.1f layout=%s\n",
-                app.cfg.demo, app.cfg.realKline, link.state, link.stage, link.fail,
+  Serial.printf("[HEADLESS] vbat=%.2f ext=%d demo=%d kline=%d state=%u stage=%u fail=%u rpm=%.0f ect=%.0f batt=%.1f layout=%s\n",
+                g_ps.vbat, g_ps.inputPresent, app.cfg.demo, app.cfg.realKline, link.state, link.stage, link.fail,
                 data.valid[ui::M_RPM] ? data.v[ui::M_RPM] : -1.0f, data.valid[ui::M_ECT] ? data.v[ui::M_ECT] : -1.0f,
                 data.valid[ui::M_BATT] ? data.v[ui::M_BATT] : -1.0f, link.layoutId[0] ? link.layoutId : "-");
 }
 #endif
+
+// ------------------------------------------------------------------------------------------------
+// Tắt nguồn bằng nút SW1 (hoặc pin yếu)
+// ------------------------------------------------------------------------------------------------
+static void saveConfig();   // định nghĩa phía dưới
+static void powerOff(const char* why) {
+  Serial.printf("[PWR] tat nguon (%s)\n", why);
+  if (g_svc) g_svc->postDisconnect();
+  saveConfig();
+  lcd.setBrightness(0);
+  Serial.flush();
+  delay(100);
+  digitalWrite(PIN_PWR_HOLD, LOW);   // nhả G37: Q14 tắt → Q4 tắt → bộ hạ áp 3,3 V mất EN
+  delay(4000);                        // C13/R19 xả EN trong ~1 s; còn sống sau 4 s = có đường giữ nguồn khác
+  digitalWrite(PIN_PWR_HOLD, HIGH);
+  g_pwrBtn.reset();
+  g_lowBatCount = 0;
+  Serial.println("[PWR] VAN CON NGUON sau 4 s: kiem tra nut SW1 co bi ket, hoac nguon vao giu bo han ha ap");
+}
+static void powerTick(uint32_t now) {
+  PowerButton::Event e = g_pwrBtn.update(digitalRead(PIN_PWR_BTN) == LOW, now);
+  if (e == PowerButton::LONG_PRESS) Serial.println("[PWR] da giu du lau: nha nut SW1 de tat nguon");
+  else if (e == PowerButton::SHUTDOWN) powerOff("nut SW1");
+  static uint32_t lastPm = 0;
+  if (now - lastPm < 2000) return;
+  lastPm = now;
+  g_ps = g_pm.read();
+  g_lowBatCount = g_ps.shutdownNow ? (uint8_t)(g_lowBatCount + 1) : 0;
+  if (g_lowBatCount >= 5) powerOff("pin yeu");   // ~10 s liên tục ≤ 3,20 V khi không có nguồn ngoài
+}
 
 // ------------------------------------------------------------------------------------------------
 // Lưu / nạp
@@ -327,6 +363,8 @@ void setup() {
   pinMode(PIN_PWR_HOLD, OUTPUT);
   digitalWrite(PIN_PWR_HOLD, HIGH);
   Serial.begin(115200);
+  pinMode(PIN_PWR_BTN, INPUT);   // SW1 (R30 10k lên 3V3 ngoài): LOW = đang nhấn
+  g_pm.begin();
   pinMode(9, OUTPUT);   // SD CS: giữ ở mức cao để thẻ SD không chiếm đường MISO dùng chung với cảm ứng
   digitalWrite(9, HIGH);
   lcd.init();
@@ -373,6 +411,7 @@ void loop() {
   if (t) { lx = tx; ly = ty; }
   down = t;
   app.touch(down, lx, ly, now);
+  powerTick(now);
 
   if (now - lastFrame < 20) return;  // ~50 khung/s tối đa
   lastFrame = now;

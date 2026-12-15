@@ -10,6 +10,7 @@
 #include "driver/twai.h"
 
 #include "config/board_pins.h"
+#include "services/power_button.h"
 #include "transport/kline_bench.h"
 #include "transport/kline_transport.h"
 
@@ -304,6 +305,20 @@ static void tCharge(bool enable) {
   delay(500);
   Serial.printf("  G38 (CHRG) = %d, G39 (STDBY) = %d\n", digitalRead(PIN_CHRG_N), digitalRead(PIN_STDBY_N));
 }
+static void tPwrBtn() {
+  Serial.println("  Giữ SW1 hơn 1,5 s rồi nhả (trong 20 s). Chỉ thử logic, KHÔNG tắt nguồn thật.");
+  PowerButton b(1500);
+  bool lp = false, sd = false;
+  uint32_t t0 = millis();
+  while (millis() - t0 < 20000 && !sd) {
+    PowerButton::Event e = b.update(digitalRead(PIN_PWR_BTN) == LOW, millis());
+    if (e == PowerButton::LONG_PRESS) { lp = true; Serial.println("  giữ đủ lâu → nhả nút"); }
+    if (e == PowerButton::SHUTDOWN) { sd = true; Serial.println("  đã nhả → (sẽ tắt nguồn trong firmware chính)"); }
+    delay(5);
+  }
+  verdict(lp, "nhận lần giữ ≥ 1,5 s");
+  verdict(sd, "nhận lần nhả sau đó");
+}
 static void tPowerOff() {
   if (!confirmYes("  Thả G37: nếu đang không giữ SW1, board sẽ TẮT sau khoảng 1 s (kể cả khi cắm USB, theo sơ đồ).")) return;
   drive(PIN_PWR_HOLD, LOW);
@@ -327,6 +342,7 @@ static void help() {
       "  boot     thử ECU_BOOT (J1.12)      rst      thử ECU_RST (J1.10)\n"
       "  uart     vòng lại J1.8 → J1.6      cn1      vòng lại CN1\n"
       "  chg off | chg on                   poweroff thử thả G37\n"
+      "  pwrbtn   thử logic giữ SW1 → tắt (không tắt thật)\n"
       "  off      tắt mọi ngõ ra            help");
 }
 static void run(const String& c) {
@@ -352,6 +368,7 @@ static void run(const String& c) {
   else if (c == "chg on") tCharge(true);
   else if (c == "chg off") tCharge(false);
   else if (c == "poweroff") tPowerOff();
+  else if (c == "pwrbtn") tPwrBtn();
   else if (c == "off") { safeState(); Serial.println("  đã tắt mọi ngõ ra."); }
   else Serial.println("  lệnh lạ; gõ help");
 }

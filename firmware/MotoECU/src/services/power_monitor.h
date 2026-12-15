@@ -27,6 +27,7 @@ class PowerMonitor {
     analogSetPinAttenuation(PIN_VCAR_SENSE, ADC_11db);
     pinMode(PIN_CHRG_N, INPUT);    // đã có pull-up 100k ngoài
     pinMode(PIN_STDBY_N, INPUT);
+    pinMode(PIN_BAT_PATH, INPUT);  // G35: điểm chia áp từ 5V-S/VBUS (sơ đồ 15/12) → HIGH = có nguồn ngoài
   }
 
   PowerStatus read() {
@@ -36,7 +37,7 @@ class PowerMonitor {
     s.carPresent   = s.vcar > 9.0f;
     bool chrg      = (digitalRead(PIN_CHRG_N) == LOW);
     bool stdby     = (digitalRead(PIN_STDBY_N) == LOW);
-    s.inputPresent = s.carPresent || chrg || stdby;
+    s.inputPresent = s.carPresent || chrg || stdby || digitalRead(PIN_BAT_PATH) == HIGH;
     s.charging     = chrg;
     s.full         = stdby;
     s.percent      = percentFromVoltage(s.vbat, s.charging);
