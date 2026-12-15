@@ -1,0 +1,5 @@
+# PlatformIO (mỗi máy tự sinh)
+.pio/
+# VS Code: chỉ chia sẻ danh sách extension, các file còn lại chứa đường dẫn riêng của máy
+.vscode/*
+!.vscode/extensions.json

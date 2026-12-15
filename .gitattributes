@@ -1,0 +1,5 @@
+# Giữ LF trên mọi máy để script chạy được trong WSL/Linux
+* text=auto eol=lf
+*.pdf binary
+*.png binary
+*.ttf binary
