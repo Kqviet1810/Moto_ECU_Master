@@ -193,6 +193,10 @@ static void startEcuService() {
   xTaskCreatePinnedToCore(ecuTask, "ecu", 8192, nullptr, 2, nullptr, 0);   // lõi 0; UI chạy ở lõi 1
 }
 
+#ifdef HEADLESS
+static void headlessKey(int c);   // định nghĩa phía dưới
+#endif
+
 #if FEATURE_KLINE_BENCH
 // Tự kiểm bàn KLineTransport (docs/06 mục 4). Hai bước để tránh chạy nhầm khi K đang nối xe: gõ 'b' → đọc cảnh báo → gõ 'y' trong 15 s.
 static uint32_t g_benchArmedAt = 0;
@@ -214,6 +218,9 @@ static void pollSerialCommands(const ui::LinkInfo& link) {
       g_benchBusy = false;
     } else if (c != '\r' && c != '\n') {
       g_benchArmedAt = 0;
+#ifdef HEADLESS
+      headlessKey(c);
+#endif
     }
   }
 }
@@ -228,6 +235,31 @@ static void requestConnect() {
   g_svc->postConnect(pc, backend);
   g_ecuWanted = true;
 }
+
+#ifdef HEADLESS
+// Chế độ không màn hình (env "headless"): điều khiển và xem trạng thái qua Serial thay cho cảm ứng.
+static void headlessKey(int c) {
+  if (c == 'd') app.cfg.demo = 1;
+  else if (c == 'm' || c == 'k') {
+    if (g_ecuWanted) { g_svc->postDisconnect(); g_ecuWanted = false; }   // loop() sẽ tự kết nối lại với nguồn mới
+    app.cfg.demo = 0;
+    app.cfg.realKline = (c == 'k') ? 1 : 0;
+  } else {
+    Serial.println("[HEADLESS] d = DEMO | m = ECU mo phong | k = K-line that | b roi y = tu kiem K-line");
+    return;
+  }
+  Serial.printf("[HEADLESS] nguon: %s\n", app.cfg.demo ? "DEMO" : app.cfg.realKline ? "K-LINE THAT" : "ECU MO PHONG");
+}
+static void headlessReport(const ui::LinkInfo& link, uint32_t now) {
+  static uint32_t last = 0;
+  if (now - last < 2000) return;
+  last = now;
+  Serial.printf("[HEADLESS] demo=%d kline=%d state=%u stage=%u fail=%u rpm=%.0f ect=%.0f batt=%.1f layout=%s\n",
+                app.cfg.demo, app.cfg.realKline, link.state, link.stage, link.fail,
+                data.valid[ui::M_RPM] ? data.v[ui::M_RPM] : -1.0f, data.valid[ui::M_ECT] ? data.v[ui::M_ECT] : -1.0f,
+                data.valid[ui::M_BATT] ? data.v[ui::M_BATT] : -1.0f, link.layoutId[0] ? link.layoutId : "-");
+}
+#endif
 
 // ------------------------------------------------------------------------------------------------
 // Lưu / nạp
@@ -305,11 +337,13 @@ void setup() {
   loadConfig();
   applyBrightness();
 
+#ifndef HEADLESS
   if (loadCalibration()) {
     lcd.setTouchCalibrate(calData);
   } else {
     runCalibration();  // lần chạy đầu
   }
+#endif
 
   canvas.setColorDepth(16);
   canvas.setPsram(true);
@@ -330,8 +364,12 @@ void loop() {
   uint32_t now = millis();
 
   // --- cảm ứng ---
-  int32_t tx, ty;
+  int32_t tx = 0, ty = 0;
+#ifdef HEADLESS
+  bool t = false;   // không có tấm cảm ứng: chân hở có thể tạo chạm giả
+#else
   bool t = lcd.getTouch(&tx, &ty);
+#endif
   if (t) { lx = tx; ly = ty; }
   down = t;
   app.touch(down, lx, ly, now);
@@ -351,6 +389,9 @@ void loop() {
   }
 #if FEATURE_KLINE_BENCH
   pollSerialCommands(link);
+#endif
+#ifdef HEADLESS
+  headlessReport(link, now);
 #endif
   app.feed(data);
   app.feedLink(link);

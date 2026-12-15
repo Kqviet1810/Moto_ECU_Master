@@ -16,7 +16,7 @@ jobs:
           path: ~/.platformio
           key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
       - run: pip install platformio
-      - run: pio run
+      - run: pio run -e esp32s3 -e hwtest -e headless
 
   pc-tests:
     runs-on: ubuntu-24.04
