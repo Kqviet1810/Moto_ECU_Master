@@ -327,6 +327,165 @@ static void tPowerOff() {
   drive(PIN_PWR_HOLD, HIGH);
 }
 
+static void initPins();   // định nghĩa ở cuối file
+
+// ---------------------------------------------------------------- pinscan: kiểm tra chập / hở mức chân
+// Chỉ dùng điện trở kéo trong chip và cho chân xuống THẤP; không bao giờ kéo lên CAO chân nào, không đụng G37 (giữ nguồn), G19/G20 (USB).
+struct ScanPin {
+  uint8_t pin;
+  const char* net;
+  const char* expect;  // các trạng thái chấp nhận: F = thả nổi, H = bị kéo lên, L = bị kéo xuống; "" = chỉ báo, không chấm
+  bool drive;          // true: được phép cho xuống THẤP khi dò chập chéo
+};
+static const ScanPin kScan[] = {
+    {0, "G0  SW2/BOOT (R39 10k lên 3V3)", "H", false},
+    {1, "G1  đo áp pin", "", true},
+    {2, "G2  đo áp 12 V", "", true},
+    {3, "G3  ECU_RX (R64/R69 10k lên 3V3)", "H", true},
+    {4, "G4  TX_Can", "FH", true},
+    {5, "G5  RX_Can (ngõ ra SN65HVD230)", "H", false},
+    {6, "G6  SDA (R40 4,7k lên 3V3)", "H", true},
+    {7, "G7  SCL (R41 4,7k lên 3V3)", "H", true},
+    {8, "G8  PENIRQ cảm ứng", "FH", true},
+    {9, "G9  CS thẻ SD (R35 100k lên 3V3)", "FH", true},
+    {10, "G10 TFT_CS (R36 100k lên 3V3)", "FH", true},
+    {11, "G11 MOSI", "F", true},
+    {12, "G12 SCK", "F", true},
+    {13, "G13 MISO", "F", true},
+    {14, "G14 CS cảm ứng (R37 100k lên 3V3)", "FH", true},
+    {15, "G15 đèn nền (R31 10k xuống GND)", "L", true},
+    {16, "G16 TFT_DC", "F", true},
+    {17, "G17 TX_KL", "FH", true},
+    {18, "G18 TFT_RST", "F", true},
+    {21, "G21 RX_KL (ngõ ra L9637D)", "", false},
+    {35, "G35 có nguồn ngoài", "", false},
+    {36, "G36 CE sạc (R8 10k xuống GND)", "L", true},
+    {38, "G38 CHRG", "", true},
+    {39, "G39 STDBY", "", true},
+    {40, "G40 12V_ECU", "", true},
+    {41, "G41 ECU_BOOT", "", true},
+    {42, "G42 ECU_RST", "", true},
+    {43, "G43 CN1 TX", "FH", false},
+    {44, "G44 CN1 RX", "FH", false},
+    {45, "G45 VREF_EN", "", true},
+    {46, "G46 để trống", "F", true},
+    {47, "G47 SW1 (R30 10k lên 3V3)", "H", false},
+    {48, "G48 ECU_TX (R60 10k lên 3V3)", "H", true},
+};
+static const int kScanN = sizeof(kScan) / sizeof(kScan[0]);
+
+// F = thả nổi, H = bị kéo lên mạnh (điện trở ngoài nhỏ hơn ~45k), L = bị kéo xuống mạnh, ? = bất thường
+static char classifyPin(int pin) {
+  pinMode(pin, INPUT_PULLUP);
+  delay(2);
+  int up = digitalRead(pin);
+  pinMode(pin, INPUT_PULLDOWN);
+  delay(2);
+  int dn = digitalRead(pin);
+  pinMode(pin, INPUT);
+  if (up && dn) return 'H';
+  if (!up && !dn) return 'L';
+  if (up && !dn) return 'F';
+  return '?';
+}
+// Thời gian (µs) để chân thả nổi tự lên mức CAO sau khi bị xả xuống; -1 nếu không lên trong 2 ms (không có điện trở kéo lên).
+static int riseUs(int pin) {
+  pinMode(pin, OUTPUT);
+  digitalWrite(pin, LOW);
+  delayMicroseconds(300);
+  noInterrupts();
+  pinMode(pin, INPUT);
+  uint32_t t0 = micros();
+  int us = -1;
+  while ((uint32_t)(micros() - t0) < 2000) {
+    if (digitalRead(pin)) { us = (int)(micros() - t0); break; }
+  }
+  interrupts();
+  return us;
+}
+static const char* classHint(char got, const char* expect) {
+  if (got == 'L') return "bị kéo xuống GND: chập GND, hoặc linh kiện kéo xuống ngoài dự kiến";
+  if (got == 'H') return "bị kéo lên mạnh: chập 3,3 V/nguồn khác, hoặc có linh kiện kéo lên ngoài dự kiến";
+  if (got == 'F' && strchr(expect, 'H') && !strchr(expect, 'F')) return "không thấy điện trở kéo lên: hở dây/mối hàn hoặc thiếu linh kiện";
+  if (got == 'F' && strchr(expect, 'L')) return "không thấy điện trở kéo xuống: hở dây/mối hàn hoặc thiếu linh kiện";
+  return "trạng thái bất thường";
+}
+static bool allowedCoupling(int a, int b) {  // hai chân nối với nhau qua LINH KIỆN thật, không phải chập
+  return (a == 4 && b == 5) || (a == 17 && b == 21);
+}
+static void tPinScan() {
+  if (!confirmYes("  CẢNH BÁO: J1, CN1, dây K và CAN KHÔNG được nối vào xe/ECU; không có jumper ở J1. Mỗi chân bị kéo xuống THẤP vài ms,\n"
+                  "  nên màn hình (nếu đã cắm) có thể nhấp nháy, ECU_BOOT/ECU_RST tụt ~0,6 V. Không chạm vào G37, G19/G20.")) {
+    Serial.println("  đã hủy.");
+    return;
+  }
+  Wire.end();
+  SPI.end();
+
+  Serial.println("\n  --- 1. Trạng thái từng chân (F thả nổi / H kéo lên / L kéo xuống) ---");
+  for (int i = 0; i < kScanN; i++) {
+    const ScanPin& p = kScan[i];
+    char c = classifyPin(p.pin);
+    if (p.expect[0] == 0) { Serial.printf("  [ghi] %-38s = %c\n", p.net, c); continue; }
+    char what[96];
+    snprintf(what, sizeof what, "%-38s = %c (cho phép %s)", p.net, c, p.expect);
+    bool ok = strchr(p.expect, c) != nullptr;
+    verdict(ok, what);
+    if (!ok) Serial.printf("          → %s\n", classHint(c, p.expect));
+  }
+
+  Serial.println("\n  --- 2. Điện trở kéo lên 100k trên đường SPI (đo thời gian chân tự lên cao) ---");
+  const uint8_t pull100k[] = {PIN_SD_CS, PIN_TFT_CS, PIN_TOUCH_CS};
+  for (uint8_t pin : pull100k) {
+    int us = riseUs(pin);
+    char what[96];
+    snprintf(what, sizeof what, "G%u tự lên cao sau %d µs (cần < 500 µs)", pin, us);
+    verdict(us >= 0 && us < 500, what);
+  }
+  const uint8_t freeLines[] = {PIN_SPI_MOSI, PIN_SPI_SCK, PIN_SPI_MISO, PIN_TFT_DC, PIN_TFT_RST};
+  for (uint8_t pin : freeLines) {
+    int us = riseUs(pin);
+    char what[96];
+    snprintf(what, sizeof what, "G%u thả nổi, không có gì kéo lên (đo %d µs, -1 = không lên)", pin, us);
+    verdict(us < 0, what);
+  }
+
+  Serial.println("\n  --- 3. Chập chéo giữa các chân (cho từng chân xuống THẤP, xem chân khác có tụt theo không) ---");
+  uint8_t base[64] = {0};
+  for (int i = 0; i < kScanN; i++) pinMode(kScan[i].pin, INPUT_PULLUP);
+  delay(5);
+  for (int i = 0; i < kScanN; i++) base[kScan[i].pin] = digitalRead(kScan[i].pin);
+  Serial.print("  không kiểm chập chéo được (đang ở mức thấp sẵn):");
+  for (int i = 0; i < kScanN; i++) if (!base[kScan[i].pin]) Serial.printf(" G%u", kScan[i].pin);
+  Serial.println();
+  int bridges = 0, pairs = 0;
+  for (int i = 0; i < kScanN; i++) {
+    const ScanPin& a = kScan[i];
+    if (!a.drive) continue;
+    pinMode(a.pin, OUTPUT);
+    digitalWrite(a.pin, LOW);
+    delay(2);
+    for (int j = 0; j < kScanN; j++) {
+      const ScanPin& b = kScan[j];
+      if (b.pin == a.pin || !base[b.pin]) continue;
+      pairs++;
+      if (digitalRead(b.pin) == 0) {
+        if (allowedCoupling(a.pin, b.pin)) Serial.printf("  [ghi] G%u xuống thấp kéo G%u theo: bình thường (qua linh kiện)\n", a.pin, b.pin);
+        else { bridges++; char what[64]; snprintf(what, sizeof what, "G%u và G%u dính nhau (chập chéo)", a.pin, b.pin); verdict(false, what); }
+      }
+    }
+    pinMode(a.pin, INPUT_PULLUP);
+  }
+  char sum[80];
+  snprintf(sum, sizeof sum, "không có chập chéo (đã thử %d cặp)", pairs);
+  if (!bridges) verdict(true, sum);
+
+  initPins();  // trả mọi chân về trạng thái an toàn, dựng lại I2C và SPI
+  Serial.println(
+      "\n  Lệnh này KHÔNG kiểm được: đứt dây tới chân màn hình/FPC (cần màn hoặc đồng hồ, xem lcdpins), chân SDO màn (để hở),\n"
+      "  chân 19/20 (USB), G37 (giữ nguồn), các chân chỉ biết khi có tải (ECU_BOOT/RST: dùng boot, rst), chập nhẹ qua điện trở lớn (>100k).");
+}
+
 // ---------------------------------------------------------------- menu
 static void help() {
   Serial.println(
@@ -336,6 +495,7 @@ static void help() {
       "  info  i2c  eeprom  ina  xpt  sd  can  adc  pins\n"
       "Cần thao tác tay:\n"
       "  btn      thử SW1, SW2\n"
+      "  pinscan  kiểm tra chập/hở mức chân (J1, CN1, K, CAN không nối xe)\n"
       "  lcdpins  nhấp nháy chân màn hình và đèn nền\n"
       "  kline    tự kiểm K-line B1-B5 (cần 12 V, K không nối xe)\n"
       "  ecu12    bật 12V_ECU 10 s\n"
@@ -358,6 +518,7 @@ static void run(const String& c) {
   else if (c == "pins") tPins();
   else if (c == "all") { tInfo(); tI2c(); tEeprom(); tIna(); tXpt(); tSd(); tCan(); tAdc(); tPins(); }
   else if (c == "btn") tButtons();
+  else if (c == "pinscan") tPinScan();
   else if (c == "lcdpins") tLcdPins();
   else if (c == "kline") tKline();
   else if (c == "ecu12") tEcu12();
@@ -373,8 +534,7 @@ static void run(const String& c) {
   else Serial.println("  lệnh lạ; gõ help");
 }
 
-void setup() {
-  drive(PIN_PWR_HOLD, HIGH);  // việc đầu tiên: giữ nguồn 3,3 V
+static void initPins() {
   safeState();
   drive(PIN_SD_CS, HIGH);
   drive(PIN_TFT_CS, HIGH);
@@ -387,9 +547,14 @@ void setup() {
   pinMode(PIN_PWR_BTN, INPUT);
   pinMode(PIN_BTN_BOOT, INPUT_PULLUP);
   pinMode(PIN_TOUCH_IRQ, INPUT_PULLUP);
-  Serial.begin(115200);
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, 100000);
   SPI.begin(PIN_SPI_SCK, PIN_SPI_MISO, PIN_SPI_MOSI);
+}
+
+void setup() {
+  drive(PIN_PWR_HOLD, HIGH);  // việc đầu tiên: giữ nguồn 3,3 V
+  initPins();
+  Serial.begin(115200);
   delay(1500);  // chờ máy tính mở lại cổng USB
   help();
 }
