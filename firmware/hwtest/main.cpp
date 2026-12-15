@@ -53,8 +53,11 @@ static void safeState() {
 
 // ---------------------------------------------------------------- thông tin chip, ngõ vào, ADC
 static void tInfo() {
-  Serial.printf("  Chip %s rev %u, flash %u MB, PSRAM %u byte, MAC %012llX\n", ESP.getChipModel(), ESP.getChipRevision(),
-                (unsigned)(ESP.getFlashChipSize() >> 20), (unsigned)ESP.getPsramSize(), ESP.getEfuseMac());
+  uint8_t mac[6] = {0};
+  esp_efuse_mac_get_default(mac);
+  Serial.printf("  Chip %s rev %u, flash %u MB, PSRAM %u byte, MAC %02x:%02x:%02x:%02x:%02x:%02x\n", ESP.getChipModel(),
+                ESP.getChipRevision(), (unsigned)(ESP.getFlashChipSize() >> 20), (unsigned)ESP.getPsramSize(),
+                mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
   verdict(ESP.getFlashChipSize() == 4u * 1024 * 1024, "flash 4 MB");
   verdict(ESP.getPsramSize() > 1900000u, "PSRAM 2 MB");
 }
