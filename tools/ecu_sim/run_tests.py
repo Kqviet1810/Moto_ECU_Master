@@ -351,7 +351,7 @@ def group_link():
     for tag, pers, args in (("AB", E.Personality(), ["--poll", "10"]),
                             ("sweep", E.Personality(extra_tables={0x20: bytes([1, 2, 3])}, dtc_current=[(1, 1)]), ["--poll", "5", "--sweep"]),
                             ("echo tắt + nhiễu", E.Personality(echo=False, noise_prob=0.01, seed=5), ["--poll", "10"])):
-        path = os.path.join(tmp, "log_%s.txt" % tag.replace(" ", "_"))
+        path = os.path.join(tmp, "log_%d.txt" % len(os.listdir(tmp)))  # tên ASCII: DUT .exe trên Windows không mở được đường dẫn có dấu
         def ex_log(w, r, path=path):
             tx, rx, pulses = parse_dut_log(path)
             wire_tx = [fr for (_, fr) in w.tx_frames]

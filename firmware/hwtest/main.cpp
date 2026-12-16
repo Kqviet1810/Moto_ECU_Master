@@ -304,6 +304,99 @@ static void tLcdPins() {
   waitOrKey(5000);
   drive(PIN_TFT_BL, LOW);
 }
+// ---------------------------------------------------------------- khởi tạo ST7796 thẳng qua SPI (không dùng LovyanGFX)
+// Mục đích: tách lỗi phần cứng (FPC/dây/RST) khỏi lỗi cấu hình thư viện. Chỉ ghi vào panel; SDO màn để hở nên không đọc lại được.
+static uint32_t g_lcdHz = 10000000;
+static uint8_t g_lcdMode = SPI_MODE0;
+static void lcdCmd(uint8_t c, const uint8_t* d = nullptr, size_t n = 0) {
+  SPI.beginTransaction(SPISettings(g_lcdHz, MSBFIRST, g_lcdMode));
+  digitalWrite(PIN_TFT_CS, LOW);
+  digitalWrite(PIN_TFT_DC, LOW);
+  SPI.transfer(c);
+  if (n) {
+    digitalWrite(PIN_TFT_DC, HIGH);
+    SPI.writeBytes(d, n);
+  }
+  digitalWrite(PIN_TFT_CS, HIGH);
+  SPI.endTransaction();
+}
+static void lcdFill(uint16_t rgb565) {
+  static const uint8_t ca[] = {0x00, 0x00, 0x01, 0x3F};  // cột 0..319
+  static const uint8_t ra[] = {0x00, 0x00, 0x01, 0xDF};  // hàng 0..479
+  lcdCmd(0x2A, ca, 4);
+  lcdCmd(0x2B, ra, 4);
+  static uint8_t buf[960];
+  for (size_t i = 0; i < sizeof(buf); i += 2) { buf[i] = rgb565 >> 8; buf[i + 1] = rgb565 & 0xFF; }
+  SPI.beginTransaction(SPISettings(g_lcdHz, MSBFIRST, g_lcdMode));
+  digitalWrite(PIN_TFT_CS, LOW);
+  digitalWrite(PIN_TFT_DC, LOW);
+  SPI.transfer(0x2C);
+  digitalWrite(PIN_TFT_DC, HIGH);
+  for (int i = 0; i < 320 * 480 * 2 / (int)sizeof(buf); i++) SPI.writeBytes(buf, sizeof(buf));
+  digitalWrite(PIN_TFT_CS, HIGH);
+  SPI.endTransaction();
+}
+static void tLcdTest(bool invert, uint32_t hz = 10000000, uint8_t mode = SPI_MODE0) {
+  g_lcdHz = hz;
+  g_lcdMode = mode;
+  Serial.printf("  Khởi tạo ST7796 thủ công, SPI %u kHz mode %u, INVERT=%s. Nhìn màn hình: đỏ, xanh lá, xanh dương, trắng, đen (mỗi màu 2 s).\n",
+                (unsigned)(hz / 1000), (unsigned)(mode == SPI_MODE0 ? 0 : 3), invert ? "bật" : "tắt");
+  drive(PIN_TFT_CS, HIGH);
+  drive(PIN_TFT_DC, HIGH);
+  drive(PIN_TFT_RST, HIGH);
+  drive(PIN_TFT_BL, HIGH);
+  delay(10);
+  drive(PIN_TFT_RST, LOW);
+  delay(20);
+  drive(PIN_TFT_RST, HIGH);
+  delay(150);
+  lcdCmd(0x01); delay(150);                 // SWRESET
+  lcdCmd(0x11); delay(150);                 // SLPOUT
+  { const uint8_t d[] = {0xC3}; lcdCmd(0xF0, d, 1); }
+  { const uint8_t d[] = {0x96}; lcdCmd(0xF0, d, 1); }
+  { const uint8_t d[] = {0x48}; lcdCmd(0x36, d, 1); }   // MADCTL
+  { const uint8_t d[] = {0x55}; lcdCmd(0x3A, d, 1); }   // 16 bit/pixel
+  { const uint8_t d[] = {0x01}; lcdCmd(0xB4, d, 1); }
+  { const uint8_t d[] = {0x80, 0x02, 0x3B}; lcdCmd(0xB6, d, 3); }
+  { const uint8_t d[] = {0x40, 0x8A, 0x00, 0x00, 0x29, 0x19, 0xA5, 0x33}; lcdCmd(0xE8, d, 8); }
+  { const uint8_t d[] = {0x06}; lcdCmd(0xC1, d, 1); }
+  { const uint8_t d[] = {0xA7}; lcdCmd(0xC2, d, 1); }
+  { const uint8_t d[] = {0x18}; lcdCmd(0xC5, d, 1); }
+  { const uint8_t d[] = {0xF0, 0x09, 0x0B, 0x06, 0x04, 0x15, 0x2F, 0x54, 0x42, 0x3C, 0x17, 0x14, 0x18, 0x1B}; lcdCmd(0xE0, d, 14); }
+  { const uint8_t d[] = {0xE0, 0x09, 0x0B, 0x06, 0x04, 0x03, 0x2B, 0x43, 0x42, 0x3B, 0x16, 0x14, 0x17, 0x1B}; lcdCmd(0xE1, d, 14); }
+  { const uint8_t d[] = {0x3C}; lcdCmd(0xF0, d, 1); }
+  { const uint8_t d[] = {0x69}; lcdCmd(0xF0, d, 1); }
+  lcdCmd(invert ? 0x21 : 0x20);             // INVON / INVOFF
+  lcdCmd(0x13);                             // NORON
+  lcdCmd(0x29); delay(50);                  // DISPON
+  const struct { uint16_t c; const char* n; } colors[] = {{0xF800, "ĐỎ"}, {0x07E0, "XANH LÁ"}, {0x001F, "XANH DƯƠNG"}, {0xFFFF, "TRẮNG"}, {0x0000, "ĐEN"}};
+  for (const auto& col : colors) {
+    Serial.printf("  → %s\n", col.n);
+    lcdFill(col.c);
+    delay(2000);
+  }
+  Serial.println("  Xong. Báo lại: màn có đổi màu không, đúng thứ tự không, hay trắng/đen cố định?");
+  drive(PIN_TFT_BL, LOW);
+}
+// Đọc tấm cảm ứng điện trở qua XPT2046 trong 10 s. Chạm/miết lên màn hình: X, Y phải đổi và PENIRQ xuống 0.
+// Chứng minh FPC chân 1-4 (X-, Y-, X+, Y+) tiếp xúc; không chứng minh gì về chân 9-15 (điều khiển màn).
+static uint16_t xptRead(uint8_t ctrl) {
+  SPI.beginTransaction(SPISettings(1000000, MSBFIRST, SPI_MODE0));
+  digitalWrite(PIN_TOUCH_CS, LOW);
+  SPI.transfer(ctrl);
+  uint16_t v = SPI.transfer16(0) >> 3;
+  digitalWrite(PIN_TOUCH_CS, HIGH);
+  SPI.endTransaction();
+  return v;
+}
+static void tTouch() {
+  Serial.println("  10 s: hãy chạm rồi miết ngón tay trên màn hình (rồi thả ra). Cột irq: 0 = đang có chạm.");
+  for (int i = 0; i < 20; i++) {
+    uint16_t x = xptRead(0xD0), y = xptRead(0x90), z1 = xptRead(0xB0);
+    Serial.printf("  x=%4u y=%4u z1=%4u irq=%d\n", x, y, z1, digitalRead(PIN_TOUCH_IRQ));
+    delay(500);
+  }
+}
 static void tCharge(bool enable) {
   if (enable) { release(PIN_CHG_CE); console().println("  G36 để hở: cho phép sạc."); }
   else { drive(PIN_CHG_CE, HIGH); console().println("  G36 = CAO: tắt sạc (giữ tới khi gõ 'chg on' hoặc 'off')."); }
@@ -311,18 +404,44 @@ static void tCharge(bool enable) {
   console().printf("  G38 (CHRG) = %d, G39 (STDBY) = %d\n", digitalRead(PIN_CHRG_N), digitalRead(PIN_STDBY_N));
 }
 static void tPwrBtn() {
-  console().println("  Giữ SW1 hơn 1,5 s rồi nhả (trong 20 s). Chỉ thử logic, KHÔNG tắt nguồn thật.");
-  PowerButton b(1500);
-  bool lp = false, sd = false;
+  console().println("  Giữ SW1 từ 2 s trở lên (trong 20 s), không cần nhả. Chỉ thử logic, KHÔNG tắt nguồn thật.");
+  PowerButton b(2000, 40, true);
+  bool lp = true, sd = false;   // chế độ tắt ngay không có sự kiện LONG_PRESS riêng
   uint32_t t0 = millis();
   while (millis() - t0 < 20000 && !sd) {
     PowerButton::Event e = b.update(digitalRead(PIN_PWR_BTN) == LOW, millis());
     if (e == PowerButton::LONG_PRESS) { lp = true; console().println("  giữ đủ lâu → nhả nút"); }
-    if (e == PowerButton::SHUTDOWN) { sd = true; console().println("  đã nhả → (sẽ tắt nguồn trong firmware chính)"); }
+    if (e == PowerButton::SHUTDOWN) { sd = true; console().println("  giữ đủ 2 s → (firmware chính sẽ tắt nguồn ở đây)"); }
     delay(5);
   }
-  verdict(lp, "nhận lần giữ ≥ 1,5 s");
-  verdict(sd, "nhận lần nhả sau đó");
+  verdict(sd, "nhận lần giữ ≥ 2 s");
+}
+// Ghi từng lần G47 (SW1) đổi mức, lấy mẫu ~1 kHz: cho biết nút có nảy không, mỗi lần nhấn giữ bao lâu.
+static void tBtnLog() {
+  Serial.println("  25 s: nhấn SW1 vài lần (ngắn, rồi giữ ~2 s, rồi nhả). Mỗi lần đổi mức in một dòng.");
+  pinMode(PIN_PWR_BTN, INPUT);
+  int last = digitalRead(PIN_PWR_BTN);
+  uint32_t t0 = millis(), tEdge = t0;
+  int presses = 0, bounces = 0;
+  uint32_t maxHold = 0, minHold = 0xFFFFFFFF;
+  Serial.printf("  mức ban đầu: %d (1 = thả, 0 = nhấn)\n", last);
+  while (millis() - t0 < 25000) {
+    int v = digitalRead(PIN_PWR_BTN);
+    if (v != last) {
+      uint32_t now = millis(), dt = now - tEdge;
+      if (dt < 20) bounces++;
+      Serial.printf("  t=%6lu ms  G47: %d -> %d  (mức cũ kéo dài %lu ms)\n", (unsigned long)(now - t0), last, v, (unsigned long)dt);
+      if (last == 0 && v == 1) {  // vừa nhả
+        presses++;
+        if (dt > maxHold) maxHold = dt;
+        if (dt < minHold) minHold = dt;
+      }
+      last = v; tEdge = now;
+    }
+    delayMicroseconds(500);
+  }
+  Serial.printf("  tổng: %d lần nhấn, %d cạnh nảy (<20 ms), giữ ngắn nhất %lu ms, dài nhất %lu ms\n", presses, bounces,
+                presses ? (unsigned long)minHold : 0UL, (unsigned long)maxHold);
 }
 static void tPowerOff() {
   if (!confirmYes("  Thả G37: nếu đang không giữ SW1, board sẽ TẮT sau khoảng 1 s (kể cả khi cắm USB, theo sơ đồ).")) return;
@@ -502,12 +621,14 @@ static void help() {
       "  btn      thử SW1, SW2\n"
       "  pinscan  kiểm tra chập/hở mức chân (J1, CN1, K, CAN không nối xe)\n"
       "  lcdpins  nhấp nháy chân màn hình và đèn nền\n"
+      "  lcdtest  khởi tạo ST7796 thẳng qua SPI, tô màu  (lcdtest inv = bật INVON)\n"
       "  kline    tự kiểm K-line B1-B5 (cần 12 V, K không nối xe)\n"
       "  ecu12    bật 12V_ECU 10 s\n"
       "  boot     thử ECU_BOOT (J1.12)      rst      thử ECU_RST (J1.10)\n"
       "  uart     vòng lại J1.8 → J1.6      cn1      vòng lại CN1\n"
       "  chg off | chg on                   poweroff thử thả G37\n"
       "  pwrbtn   thử logic giữ SW1 → tắt (không tắt thật)\n"
+      "  btnlog   ghi từng lần đổi mức SW1 (G47) 25 s: đo nảy và thời gian giữ\n"
       "  off      tắt mọi ngõ ra            help");
 }
 static void run(const String& c) {
@@ -525,6 +646,20 @@ static void run(const String& c) {
   else if (c == "btn") tButtons();
   else if (c == "pinscan") tPinScan();
   else if (c == "lcdpins") tLcdPins();
+  else if (c == "bl on") {  // giữ đèn nền sáng đến khi gõ "off" hoặc reset
+    ledcDetachPin(PIN_TFT_BL);
+    drive(PIN_TFT_BL, HIGH);
+    Serial.printf("  G15 = CAO (đọc lại: %d). Đèn nền phải sáng liên tục.\n", digitalRead(PIN_TFT_BL));
+  } else if (c == "bl pwm") {  // PWM 12 kHz 50 % như LovyanGFX
+    ledcSetup(7, 12000, 8);
+    ledcAttachPin(PIN_TFT_BL, 7);
+    ledcWrite(7, 128);
+    Serial.println("  G15 = PWM 12 kHz 50 %. Đèn nền phải sáng (mờ hơn).");
+  } else if (c == "touch") tTouch();
+  else if (c == "lcdtest slow") tLcdTest(false, 1000000, SPI_MODE0);
+  else if (c == "lcdtest m3") tLcdTest(false, 1000000, SPI_MODE3);
+  else if (c == "lcdtest") tLcdTest(false);
+  else if (c == "lcdtest inv") tLcdTest(true);
   else if (c == "kline") tKline();
   else if (c == "ecu12") tEcu12();
   else if (c == "boot") tPullPin(PIN_ECU_BOOT, "G41", "J1.12");
@@ -535,6 +670,7 @@ static void run(const String& c) {
   else if (c == "chg off") tCharge(false);
   else if (c == "poweroff") tPowerOff();
   else if (c == "pwrbtn") tPwrBtn();
+  else if (c == "btnlog") tBtnLog();
   else if (c == "off") { safeState(); console().println("  đã tắt mọi ngõ ra."); }
   else console().println("  lệnh lạ; gõ help");
 }
