@@ -581,6 +581,29 @@ static void t_power_button() {
     for (int i = 0; i < 10; i++, t += 10) sd += b.update(false, t) == PB::SHUTDOWN;
     CHECK(lp == 1 && sd == 1);
   }
+  { // tắt ngay khi giữ đủ 2 s (không cần nhả); chỉ báo một lần dù giữ tiếp
+    PB b(2000, 40, true); uint32_t t = 100; for (; t < 300; t += 10) b.update(false, t);
+    int sd = 0, lp = 0, sdAt = -1; uint32_t t0 = t;
+    for (; t < t0 + 5000; t += 10) {
+      PB::Event e = b.update(true, t);
+      if (e == PB::SHUTDOWN) { sd++; if (sdAt < 0) sdAt = (int)(t - t0); }
+      lp += e == PB::LONG_PRESS;
+    }
+    CHECK(sd == 1 && lp == 0 && sdAt >= 2000 && sdAt <= 2010);
+    for (uint32_t u = t; u < t + 200; u += 10) CHECK(b.update(false, u) == PB::NONE);   // nhả: không báo thêm
+  }
+  { // chế độ tắt ngay: giữ 1,5 s rồi nhả KHÔNG tắt; nhấn ngắn vẫn là SHORT_PRESS
+    PB b(2000, 40, true); uint32_t t = 100; for (; t < 300; t += 10) b.update(false, t);
+    int sd = 0;
+    for (uint32_t u = t; u < t + 1500; u += 10) sd += b.update(true, u) == PB::SHUTDOWN;
+    for (uint32_t u = t + 1500; u < t + 1800; u += 10) sd += b.update(false, u) == PB::SHUTDOWN;
+    CHECK(sd == 0);
+    PB c(2000, 40, true); t = 100; for (; t < 300; t += 10) c.update(false, t);
+    int sp = 0;
+    for (uint32_t u = t; u < t + 300; u += 10) c.update(true, u);
+    for (uint32_t u = t + 300; u < t + 600; u += 10) sp += c.update(false, u) == PB::SHORT_PRESS;
+    CHECK(sp == 1);
+  }
 }
 
 int main() {

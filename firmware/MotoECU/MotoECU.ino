@@ -158,7 +158,7 @@ static bool g_ecuWanted = false;   // UI đã yêu cầu kết nối (và chưa 
 static volatile bool g_ecuHold = false;   // người dùng (web) hoặc lượt nạp qua mạng đã chủ động ngắt → không tự kết nối lại
 static QueueHandle_t g_webCmds = nullptr;
 static uint32_t g_qrSince = 0;     // đang hiện màn hình ghép nối (0 = không)
-static PowerButton g_pwrBtn(1500);   // giữ SW1 1,5 s rồi nhả → tắt nguồn
+static PowerButton g_pwrBtn(2000, 40, true);   // giữ SW1 2 s → tắt nguồn ngay (board mất điện khi nhả nút)
 static PowerMonitor g_pm;
 static PowerStatus g_ps;
 static uint8_t g_lowBatCount = 0;
@@ -422,6 +422,13 @@ static void headlessKey(int c) {
   console().printf("[HEADLESS] nguon: %s\n", app->cfg.demo ? "DEMO" : app->cfg.realKline ? "K-LINE THAT" : "ECU MO PHONG");
 }
 static void headlessReport(const ui::LinkInfo& link, uint32_t now) {
+  // Mỗi lần bộ dò bắt đầu một lần thử mới (một xung đánh thức) thì in ngay một dòng có mốc thời gian: đếm xung và đo khoảng cách (T5).
+  static uint8_t lastAttempt = 0xFF, lastStage = 0xFF;
+  if (link.present && (link.attempt != lastAttempt || link.stage != lastStage)) {
+    console().printf("[PROBE] t=%lu ms lan %u/%u giai doan=%u variant=%u timing=%u echo=%u\n", (unsigned long)now, link.attempt,
+                  link.attemptMax, link.stage, link.wakeVariant, link.timing, link.echo);
+    lastAttempt = link.attempt; lastStage = link.stage;
+  }
   static uint32_t last = 0;
   if (now - last < 2000) return;
   last = now;
@@ -444,6 +451,10 @@ static void powerOff(const char* why) {
   console().flush();
   delay(100);
   digitalWrite(PIN_PWR_HOLD, LOW);   // nhả G37: Q14 tắt → Q4 tắt → bộ hạ áp 3,3 V mất EN
+  // SW1 cũng giữ mạch nguồn qua diode: còn giữ nút thì 3,3 V chưa mất. Đợi nhả (tối đa 20 s) rồi mới tính 4 s.
+  uint32_t t0 = millis();
+  if (digitalRead(PIN_PWR_BTN) == LOW) console().println("[PWR] da tat phan mem: NHA nut SW1 de mat nguon");
+  while (digitalRead(PIN_PWR_BTN) == LOW && millis() - t0 < 20000) delay(5);
   delay(4000);                        // C13/R19 xả EN trong ~1 s; còn sống sau 4 s = có đường giữ nguồn khác
   digitalWrite(PIN_PWR_HOLD, HIGH);
   g_pwrBtn.reset();

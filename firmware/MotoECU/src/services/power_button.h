@@ -1,4 +1,4 @@
-// power_button.h - máy trạng thái nút nguồn SW1: giữ đủ lâu rồi NHẢ → yêu cầu tắt.
+// power_button.h - máy trạng thái nút nguồn SW1: giữ đủ lâu → yêu cầu tắt (mặc định phải NHẢ; chế độ shutdownOnHold thì tắt ngay).
 // Không phụ thuộc Arduino (build thử được trên PC, xem tools/pc_tests).
 //
 // Vì sao phải đợi nhả nút: SW1 cũng giữ mạch nguồn qua diode (docs/08). Thả G37 khi nút còn bị giữ thì 3,3 V vẫn còn.
@@ -15,8 +15,10 @@ class PowerButton {
     SHORT_PRESS  // nhấn rồi nhả ngắn (hiện mã QR ghép nối)
   };
 
-  explicit PowerButton(uint32_t holdMs = 1500, uint32_t debounceMs = 40)
-      : holdMs_(holdMs), debounceMs_(debounceMs), st_(S_BOOT), t0_(0), lastDown_(0) {}
+  // shutdownOnHold = true: giữ đủ holdMs là báo SHUTDOWN ngay (không cần nhả). Phần cứng vẫn chỉ mất nguồn khi nhả nút
+  // (SW1 giữ mạch qua diode), nên nơi gọi phải thả G37 rồi đợi nút nhả.
+  explicit PowerButton(uint32_t holdMs = 1500, uint32_t debounceMs = 40, bool shutdownOnHold = false)
+      : holdMs_(holdMs), debounceMs_(debounceMs), auto_(shutdownOnHold), st_(S_BOOT), t0_(0), lastDown_(0) {}
 
   // Gọi thường xuyên (mỗi vòng loop). pressed = SW1 đang nhấn (G47 mức thấp).
   Event update(bool pressed, uint32_t nowMs) {
@@ -31,10 +33,16 @@ class PowerButton {
         break;
       case S_DOWN:
         if (released) { st_ = S_IDLE; return SHORT_PRESS; }           // nhấn ngắn: không bao giờ tắt máy
-        else if (pressed && (uint32_t)(nowMs - t0_) >= holdMs_) { st_ = S_LONG; return LONG_PRESS; }
+        else if (pressed && (uint32_t)(nowMs - t0_) >= holdMs_) {
+          if (auto_) { st_ = S_WAIT; return SHUTDOWN; }                // tắt ngay khi giữ đủ lâu
+          st_ = S_LONG; return LONG_PRESS;
+        }
         break;
       case S_LONG:
         if (released) { st_ = S_IDLE; return SHUTDOWN; }
+        break;
+      case S_WAIT:   // đã báo tắt: chờ nhả để không tính lần giữ này thêm lần nữa
+        if (released) st_ = S_IDLE;
         break;
     }
     return NONE;
@@ -44,8 +52,9 @@ class PowerButton {
   void reset() { st_ = S_BOOT; lastDown_ = 0; }  // dùng khi tắt không thành công
 
  private:
-  enum State : uint8_t { S_BOOT, S_IDLE, S_DOWN, S_LONG };
+  enum State : uint8_t { S_BOOT, S_IDLE, S_DOWN, S_LONG, S_WAIT };
   uint32_t holdMs_, debounceMs_;
+  bool auto_;
   State st_;
   uint32_t t0_, lastDown_;
 };

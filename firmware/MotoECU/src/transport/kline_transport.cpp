@@ -48,6 +48,9 @@ void KLineTransport::release() {
 }
 
 int KLineTransport::lineLevel() {
+  // Phải cấu hình UART trước: nếu chưa, IO21 chưa là ngõ vào và gpio_get_level luôn trả 0 → bộ dò báo nhầm "K kẹt thấp"
+  // (phát hiện ở T5 ngày 2026-12-16; hwtest/kline_bench gọi configure() trước nên không bắt được lỗi này).
+  if (!installed_ && !configure(KLINE_BAUD)) return -1;
   // [CẦN KIỂM T4] đọc mức chân RX (sau L9637D) kể cả khi chân đang gắn vào UART.
   return gpio_get_level((gpio_num_t)PIN_K_RX) ? 1 : 0;
 }
