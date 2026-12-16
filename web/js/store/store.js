@@ -6,7 +6,7 @@ const HIST_CAP = 6000;      // 10 phút ở 10 Hz
 const LOG_CAP = 600;
 const REC_CAP = 40000;
 
-const DEFAULTS = { fahrenheit: false, hz: 10, wakeLock: true, theme: 'dark', chart: ['rpm', 'tps', 'ect'], chartSpan: 60 };
+const DEFAULTS = { fahrenheit: false, hz: 10, wakeLock: true, theme: 'light', chart: ['rpm', 'tps', 'ect'], chartSpan: 60 };
 
 class Ring {
   constructor(n) { this.t = new Float64Array(n); this.v = new Float32Array(n); this.n = n; this.head = 0; this.len = 0; }
@@ -29,10 +29,10 @@ export class Store extends Emitter {
     this.settings = { ...DEFAULTS, ...this._load() };
     this._resetHist();
   }
-  _load() { try { return JSON.parse(localStorage.getItem('moto.settings') || '{}'); } catch { return {}; } }
-  set(k, v) { this.settings[k] = v; try { localStorage.setItem('moto.settings', JSON.stringify(this.settings)); } catch { } this.emit('settings', k, v); }
+  _load() { try { return JSON.parse(localStorage.getItem('moto.settings.v2') || '{}'); } catch { return {}; } }
+  set(k, v) { this.settings[k] = v; try { localStorage.setItem('moto.settings.v2', JSON.stringify(this.settings)); } catch { } this.emit('settings', k, v); }
 
-  _resetHist() { this.hist = {}; this.metrics.forEach((id) => { this.hist[id] = new Ring(HIST_CAP); }); }
+  _resetHist() { this.hist = {}; this.range = {}; this.metrics.forEach((id) => { this.hist[id] = new Ring(HIST_CAP); }); }
 
   attach(session) {
     session.on('hello', (h) => {
@@ -43,7 +43,7 @@ export class Store extends Emitter {
     session.on('live', (f) => {
       this.latest = f.values; this.lastTs = f.ts;
       const t = f.ts / 1000;
-      for (const id of this.metrics) { const x = f.values[id]; if (x?.ok) this.hist[id]?.push(t, x.v); }
+      for (const id of this.metrics) { const x = f.values[id]; if (!x?.ok) continue; this.hist[id]?.push(t, x.v); const r = this.range[id]; if (!r) this.range[id] = [x.v, x.v]; else { r[0] = Math.min(r[0], x.v); r[1] = Math.max(r[1], x.v); } }
       this._record(f.raw); this.emit('live', f);
     });
     session.on('link', (m) => { this.link = m; this._record(m); this.emit('link', m); });

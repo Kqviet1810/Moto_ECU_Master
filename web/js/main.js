@@ -1,15 +1,14 @@
 // main.js - khởi động: dựng phiên, kho, bộ định tuyến theo #hash, thanh trạng thái, giữ sáng màn hình.
 import { Session } from './core/session.js';
 import { Store } from './store/store.js';
-import { h, icon, ICONS, clear } from './ui/dom.js';
-import { livePage } from './ui/live.js';
+import { h, icon, clear } from './ui/dom.js';
+import { livePage, STATE } from './ui/live.js';
 import { chartPage } from './ui/chart.js';
 import { dtcPage } from './ui/dtc.js';
 import { ecuPage } from './ui/ecu.js';
 import { logPage } from './ui/log.js';
 import { connectPage } from './ui/connect.js';
 import { settingsPage } from './ui/settings.js';
-import { STATE } from './ui/live.js';
 import { transportById } from './transports/index.js';
 
 const session = new Session();
@@ -35,7 +34,7 @@ const ctx = {
       store.log('err', 'Không nối được: ' + (e?.message || e)); ctx.toast(e?.message || 'Không nối được', true);
     }
   },
-  applyTheme() { document.documentElement.dataset.theme = store.settings.theme; document.querySelector('meta[name=theme-color]').content = store.settings.theme === 'light' ? '#eef0f2' : '#0C0D0F'; },
+  applyTheme() { document.documentElement.dataset.theme = store.settings.theme; document.querySelector('meta[name=theme-color]').content = store.settings.theme === 'dark' ? '#1a2130' : '#eef2f7'; },
   updateWakeLock,
 };
 ctx.applyTheme();
@@ -43,9 +42,9 @@ session.hz = store.settings.hz || 10;
 
 // ---- thanh tab ----
 for (const p of pages.filter((x) => !x.hidden)) {
-  tabs.append(h('a', { class: 'tab', href: '#/' + p.id, 'data-id': p.id }, icon(ICONS[p.icon]), p.label));
+  tabs.append(h('a', { class: 'tab', href: '#/' + p.id, 'data-id': p.id }, h('span', { class: 'pill' }, icon(p.icon)), p.label));
 }
-document.getElementById('btn-settings').append(icon(ICONS.gear));
+document.getElementById('btn-settings').append(icon('gear'));
 
 // ---- định tuyến ----
 let current = null, unmount = null;
@@ -78,10 +77,10 @@ function paintStatus() {
   if (on) {
     const st = store.link?.state || 'idle';
     chipEcu.querySelector('.dot').className = 'dot ' + (st === 'connected' ? 'good' : st === 'probing' ? 'warn blink' : st === 'idle' ? '' : 'bad');
-    chipEcu.querySelector('.chip-text').textContent = 'ECU';
+    chipEcu.querySelector('.chip-text').textContent = 'ECU';   // chấm màu đã nói trạng thái
   }
   // Banner: nguồn mô phỏng luôn phải nói rõ; mất tín hiệu cũng vậy.
-  if (store.hello?.sim && on) { banner.hidden = false; banner.className = ''; banner.textContent = 'DỮ LIỆU MÔ PHỎNG, không phải xe thật.'; }
+  if (store.hello?.sim && on) { banner.hidden = false; banner.className = ''; banner.textContent = 'Dữ liệu mô phỏng, không phải xe thật'; }
   else if (s === 'stalled') { banner.hidden = false; banner.className = 'bad'; banner.textContent = 'Không nhận được dữ liệu từ thiết bị. Số liệu đang hiển thị là số cũ.'; }
   else if (s === 'closed') { banner.hidden = false; banner.className = 'bad'; banner.textContent = 'Đã mất kết nối với thiết bị. Chạm vào góc phải trên để nối lại.'; }
   else banner.hidden = true;

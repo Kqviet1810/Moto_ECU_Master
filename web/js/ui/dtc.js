@@ -1,6 +1,6 @@
 // dtc.js - trang Mã lỗi. Chỉ ĐỌC; việc xóa mã lỗi bị chặn từ firmware (SafetyPolicy) nên ở đây không có nút xóa.
 // Mô tả từng mã nằm ở knowledge/dtc.json (kho kiến thức, bổ sung dần). Chưa có mô tả thì nói thẳng là chưa có.
-import { h, fill } from './dom.js';
+import { h, fill, badge } from './dom.js';
 
 let kb = null;
 async function loadKb() {
@@ -13,33 +13,30 @@ export const dtcPage = {
   id: 'dtc', label: 'Mã lỗi', icon: 'warn',
   mount(root, ctx) {
     const { store, session } = ctx;
-    const cur = h('div'), sto = h('div'), note = h('div', { class: 'hint' });
+    const summary = h('div', { class: 'card row' }), cur = h('div'), sto = h('div');
     const reread = h('button', { class: 'btn primary', onclick: () => session.command('dtc_read') }, 'Đọc lại');
-    root.append(h('div', { class: 'wrap stack' },
-      h('div', { class: 'row' }, h('h2', { class: 'h grow', style: 'margin:0' }, 'Mã lỗi (DTC)'), reread),
-      h('div', { class: 'dtc-grid' },
-        h('div', { class: 'card' }, h('h3', { class: 'h' }, 'Đang có'), cur),
-        h('div', { class: 'card' }, h('h3', { class: 'h' }, 'Đã lưu'), sto)),
-      note));
+    const lists = h('div', { class: 'two' },
+      h('div', { class: 'card' }, h('h3', { class: 'h' }, 'Đang có'), cur),
+      h('div', { class: 'card' }, h('h3', { class: 'h' }, 'Đã lưu'), sto));
+    root.append(h('div', { class: 'wrap stack' }, summary, lists,
+      h('div', { class: 'hint' }, 'Mã dạng chính-phụ theo ECU Honda. Chỉ đọc, thiết bị không xóa được mã lỗi.')));
 
-    const list = (el, arr, read, bad, codes) => {
-      fill(el, );
-      if (!read) { el.append(h('div', { class: 'empty' }, 'Chưa đọc')); return; }
-      if (!arr.length) { el.append(h('div', { class: 'empty', style: 'color:var(--good)' }, 'Không có mã lỗi')); return; }
-      arr.forEach((c) => {
-        const info = codes[c];
-        el.append(h('div', { class: 'dtc-item' },
-          h('span', { class: 'dtc-code', style: `color:var(${bad ? '--bad' : '--warn'})` }, c),
-          h('span', { class: 'small muted', style: 'text-align:right' }, info ? info.name : 'Chưa có mô tả trong kho kiến thức')));
-      });
+    const list = (el, arr, tone, codes) => {
+      if (!arr.length) { fill(el, h('div', { class: 'row' }, badge('check', 'good'), h('span', { class: 'muted' }, 'Không có mã lỗi'))); return; }
+      fill(el, arr.map((c) => h('div', { class: 'dtc-item' }, badge('warn', tone),
+        h('div', { class: 'grow' }, h('div', { class: 'dtc-code' }, c),
+          h('div', { class: 'hint' }, codes[c]?.name || 'Chưa có mô tả trong kho kiến thức')))));
     };
     async function render() {
-      const d = store.dtc, k = await loadKb();
-      const link = store.link, live = link?.state === 'connected';
+      const k = await loadKb();
+      const d = store.dtc, live = store.link?.state === 'connected', read = !!d?.read && live;
       reread.disabled = !live;
-      list(cur, d?.cur || [], !!d?.read && live, true, k.codes || {});
-      list(sto, d?.sto || [], !!d?.read && live, false, k.codes || {});
-      note.textContent = live ? 'Mã dạng chính-phụ theo ECU Honda. Chỉ đọc, thiết bị không xóa được mã lỗi.' : 'Kết nối ECU để đọc mã lỗi.';
+      const n = read ? d.cur.length : 0;
+      fill(summary, badge(!read ? 'chip' : n ? 'warn' : 'check', !read ? '' : n ? 'bad' : 'good'),
+        h('div', { class: 'grow' }, h('b', null, !read ? 'Chưa đọc mã lỗi' : n ? `${n} mã lỗi đang có` : 'Không có lỗi đang hoạt động'),
+          h('div', { class: 'hint' }, !live ? 'Kết nối ECU để đọc.' : read ? `${d.sto.length} mã đã lưu trong ECU` : 'Bấm Đọc lại.')), reread);
+      lists.hidden = !read;
+      if (read) { list(cur, d.cur, 'bad', k.codes || {}); list(sto, d.sto, 'warn', k.codes || {}); }
     }
     render();
     const off = [store.on('dtc', render), store.on('link', render)];

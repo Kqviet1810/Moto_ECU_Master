@@ -11,7 +11,7 @@ Mục đích: người (hoặc phiên làm việc) sau đọc tệp này là bi�
 
 ## 1. Việc chặn đường (làm trước)
 1. **Board không bật lại sau khi thử tắt bằng SW1.** Sau khi nạp bản `headless` và giữ rồi thả SW1, board tắt, cổng USB biến mất, rồi không lên lại (Windows không thấy thiết bị 303a). Chưa xác nhận được việc tắt do firmware hay do mạch. Cần người dùng: giữ SW1 khoảng 3 giây, kiểm tra cáp, đèn STDBY/CHRG, đo 3V3 và VSYS. Nếu không bật lại được bằng SW1 thì nghi **lỗi thiết kế chốt nguồn** (SW1 → U7 → Q4 → EN_BUCK, G37 → Q14 giữ; R19 100k + C13 4,7 µF khiến EN tắt sau khoảng 0,5–1,2 s). **Không sửa code cho khớp, phải tìm nguyên nhân mạch.** Sau đó chạy lại thử tắt nguồn có ghi log đầy đủ (`tools/board`, lệnh `pwrbtn`/`poweroff`).
-2. Bật **GitHub Pages**: Settings → Pages → Source = GitHub Actions; có thể phải cho phép nhánh `setup-platformio` ở Environments → github-pages. Workflow `web-pages` đã chạy và **thất bại vì chưa bật Pages** (CI chính `firmware`, `pc-tests`, `web` đều xanh). Link dự kiến: `https://kqviet1810.github.io/Moto_ECU_Master/`.
+2. GitHub Pages đã bật và chạy: `https://kqviet1810.github.io/Moto_ECU_Master/?demo` (đăng tự động khi `web/` đổi).
 
 ## 2. Thử trên phần cứng chưa làm
 Đã chạy được (hwtest `all`): chip, I²C (0x40, 0x50), EEPROM, XPT2046, CAN tự kiểm, ADC, các chân. Chưa chạy:
@@ -38,6 +38,12 @@ Còn lại, theo thứ tự đề nghị:
 8. Ý tưởng sau này: bản **không màn hình** (dongle) chỉ cắm vào điện thoại/máy tính; firmware đã có chế độ `HEADLESS`.
 
 Những điều chưa kiểm chứng: Web Serial trên Android Chrome, WebUSB với ESP32-S3, Bluefy, độ trễ BLE trên iPhone, độ trễ thật của từng đường.
+
+### Thứ tự người dùng chốt: làm web trước, giao thức sau
+- Web 0.2 (2026-12-16): làm lại giao diện theo góp ý (nền sáng, bo tròn, đồng hồ cung, ô chỉ số có đồ thị nhỏ). Chờ người dùng góp ý tiếp.
+- Dàn ý mở rộng giao thức đã trình, **chưa được duyệt**, làm sau:
+  A firmware phát giao thức qua USB Serial → B gửi ngay khi ECU trả lời, ưu tiên RPM/TPS, khung nhị phân, trang đo trễ → C BLE + WebUSB → D WiFi phát / nối hotspot điện thoại / WiFi nhà → E USB mạng (NCM, để iPhone dùng cáp) + USB MIDI → F relay, HID, ESP-NOW, WebRTC.
+  Đợt E cần nâng Arduino core lên 3.x; NCM trên iPhone chưa kiểm chứng. Câu hỏi còn mở: iPhone cổng USB-C hay Lightning; có cần thêm giao thức phía xe không.
 
 ## 4. Màn hình (khi có panel)
 Đối chiếu datasheet ở `docs/10_doi_chieu_man_hinh.md`. Cần kiểm: chiều và mặt tiếp xúc FPC chân 1, dòng đèn nền (ước 50–77 mA, giới hạn 90 mA), `invert`/`rgb_order`, SPI 40 MHz (chưa có datasheet ST7796U trong repo). SDO (chân 14) không nối nên không đọc được ID panel; tùy chọn nối dây sang G13.
