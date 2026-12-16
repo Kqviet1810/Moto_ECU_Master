@@ -9,7 +9,7 @@ const LOG_CAP = 600;
 const REC_CAP = 40000;
 
 const DEFAULTS = { fahrenheit: false, hz: 10, wakeLock: true, theme: 'light', chart: ['rpm', 'tps', 'ect'], chartSpan: 60,
-  layout: null, big: ['rpm', 'ect', 'batt', 'speed'], limits: {}, sound: true, vibrate: true, autoSave: true };
+  layout: null, big: ['rpm', 'ect', 'batt', 'speed'], limits: {}, sound: true, vibrate: true, autoSave: true, backend: 'kline' };
 
 class Ring {
   constructor(n) { this.t = new Float64Array(n); this.v = new Float32Array(n); this.n = n; this.head = 0; this.len = 0; }

@@ -13,6 +13,24 @@
 // 1 = bật lệnh Serial 'b' → 'y' chạy tự kiểm bàn K-line (kline_bench.h). Chỉ phát byte trung tính + xung 70/120 ms; vẫn phải để K KHÔNG nối xe.
 #define FEATURE_KLINE_BENCH      1
 
+// ---- Liên lạc với web (đặt -DFEATURE_xxx=0 khi build để bỏ) -----------------------------------
+#ifndef FEATURE_BLE
+#define FEATURE_BLE              1   // Bluetooth LE (cần thư viện NimBLE-Arduino)
+#endif
+#ifndef FEATURE_WIFI
+#define FEATURE_WIFI             1   // WiFi + trang web trên thiết bị (mặc định TẮT sóng, bật trong cài đặt)
+#endif
+#ifndef FEATURE_USB_NET
+#define FEATURE_USB_NET          1   // USB-C giả làm card mạng (chế độ chọn trong cài đặt)
+#endif
+#ifndef FEATURE_USB_MIDI
+#define FEATURE_USB_MIDI         1
+#endif
+// Kênh phát triển không dây (nạp code, đọc Serial). 0 = bỏ hẳn khỏi firmware phát hành.
+#ifndef FEATURE_DEVLINK
+#define FEATURE_DEVLINK          1
+#endif
+
 // ---- Thời gian K-line (ms), theo báo cáo/tham chiếu; chỉnh được trong profile ----------------
 #define KLINE_BAUD               10400
 #define KLINE_IDLE_BEFORE_MS     300   // K ở mức cao tối thiểu trước khi phát xung

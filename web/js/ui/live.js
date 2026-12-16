@@ -4,6 +4,7 @@ import { metricInfo, level, fmt, unitOf } from '../core/metrics.js';
 import { GAUGE_IDS, DEFAULT_LAYOUT, TILE_IDS, normalizeLayout, visibleTiles, moveTile, toggle } from '../core/layout.js';
 import { openSheet, closeSheet } from './sheet.js';
 import { loadKb } from './kb.js';
+import { ecuBackend } from './ecu.js';
 
 export const STATE = { idle: 'Chưa nối', probing: 'Đang dò', connected: 'Đã nối', lost: 'Mất tín hiệu', failed: 'Lỗi' };
 export const METRIC_ICON = { rpm: 'gauge', speed: 'gauge', ect: 'thermo', batt: 'battery', tps: 'throttle', map: 'pressure', iat: 'wind', o2: 'wave', inj: 'drop', ign: 'bolt', dtc: 'warn' };
@@ -193,7 +194,7 @@ export const livePage = {
             h('div', null, h('b', null, !ready ? 'Chưa kết nối thiết bị' : probing ? 'Đang dò ECU' : 'Chưa có dữ liệu từ ECU')),
             h('div', { class: 'hint' }, !ready ? 'Chọn một cách nối, hoặc xem thử bằng thiết bị ảo.' : probing ? 'Thường mất vài giây.' : 'Bật khóa điện xe rồi kết nối ECU.'),
             !ready ? h('a', { class: 'btn primary', href: '#/connect' }, icon('link'), 'Chọn cách kết nối')
-              : probing ? null : h('button', { class: 'btn primary', onclick: () => session.command('ecu_connect', { backend: store.hello?.sim ? 'sim' : 'kline' }) }, icon('chip'), 'Kết nối ECU'),
+              : probing ? null : h('button', { class: 'btn primary', onclick: () => session.command('ecu_connect', { backend: ecuBackend(store) }) }, icon('chip'), ecuBackend(store) === 'sim' && !store.hello?.sim ? 'Kết nối ECU mô phỏng' : 'Kết nối ECU'),
             !ready ? h('a', { class: 'btn', href: '#/history' }, icon('list'), 'Xem phiên đã lưu') : null);
         }
       }

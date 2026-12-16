@@ -5,8 +5,12 @@ let open = null;
 export function closeSheet() {
   if (!open) return;
   document.removeEventListener('keydown', open.key);
+  const done = open.onClose;
   open.el.remove(); open.back?.focus?.(); open = null;
+  done?.();
 }
+// Việc cần làm khi tấm đang mở bị đóng (ví dụ tắt camera).
+export function onSheetClose(fn) { if (open) open.onClose = fn; }
 export function openSheet(title, ...body) {
   closeSheet();
   const back = document.activeElement;

@@ -1,0 +1,10 @@
+# Moto ECU Master
+
+Đọc `docs/12_ban_giao_viec_dang_do.md` trước khi làm: trạng thái hiện tại, việc kế tiếp, cách dựng môi trường và yêu cầu của người dùng.
+
+Luôn giữ:
+- Trả lời bằng tiếng Việt.
+- Chỉ commit/push khi người dùng yêu cầu; sửa giao diện web thì cho xem trước (`node tools/dev/preview.mjs`), đợi "chốt".
+- Chỉ đọc ECU: không thêm lệnh ghi/xóa; mọi đường liên lạc đi qua `EcuService` / `SafetyPolicy`.
+- Repo công khai: không đưa mật khẩu, mã bí mật hay dữ liệu cá nhân vào commit.
+- Không lách Smart App Control; build/nạp trong WSL (`docs/SETUP.md`) hoặc qua DevLink (`docs/13_devlink.md`).

@@ -1,0 +1,199 @@
+#include "devlink_service.h"
+#include <Preferences.h>
+#include <esp_ota_ops.h>
+#include "console.h"
+#include "dev_config.h"
+#include "wifi_net.h"
+#include "../config/build_flags.h"
+
+#if FEATURE_DEVLINK
+#include <Update.h>
+#include <WiFi.h>
+#include <esp_random.h>
+#include <esp_system.h>
+#include "../dev/devlink_session.h"
+#endif
+
+namespace moto {
+
+static const char* const kNs = "motoota";
+static const uint8_t kMaxBoots = 3;        // bản mới khởi động quá chừng này lần mà chưa "khỏe" → quay về bản cũ
+static const uint32_t kHealthyMs = 30000;
+
+void devBootCheck() {
+  Preferences p;
+  p.begin(kNs, false);
+  if (p.getBool("pending", false)) {
+    uint8_t n = (uint8_t)(p.getUChar("boots", 0) + 1);
+    if (n > kMaxBoots) {
+      p.putBool("pending", false);
+      p.end();
+      const esp_partition_t* other = esp_ota_get_next_update_partition(nullptr);
+      if (other && esp_ota_set_boot_partition(other) == ESP_OK) esp_restart();
+      return;
+    }
+    p.putUChar("boots", n);
+  }
+  p.end();
+}
+
+void devHealthTick() {
+  static bool done = false;
+  if (done || millis() < kHealthyMs) return;
+  done = true;
+  Preferences p;
+  p.begin(kNs, false);
+  if (p.getBool("pending", false)) p.putBool("pending", false);
+  p.end();
+}
+
+#if FEATURE_DEVLINK
+
+// Dấu nhận biết: công cụ nạp kiểm tra bản mới có DevLink không, tránh nạp xong rồi mất đường không dây.
+static const char kCapable[] = "MOTO-DEVLINK-CAPABLE";
+static const uint16_t kPort = 3333;
+static const uint32_t kIdleMs = 60000;
+static DevHooks g_hooks;
+static bool g_running = false;
+
+struct TcpIo : dev::Io {
+  WiFiClient c;
+  bool write(const uint8_t* d, size_t n) override {
+    uint32_t t0 = millis();
+    while (n) {
+      size_t w = c.write(d, n);
+      d += w;
+      n -= w;
+      if (n) {
+        if (!c.connected() || millis() - t0 > 5000) return false;
+        vTaskDelay(2);
+      }
+    }
+    return true;
+  }
+};
+
+struct EspTarget : dev::Target {
+  bool rebootAsked = false;
+  String err;
+  void random(uint8_t* out, size_t n) override { esp_fill_random(out, n); }
+  const char* token() override { return devConfig().devToken; }
+  void info(char* out, size_t cap) override {
+    const esp_partition_t* run = esp_ota_get_running_partition();
+    char ip[20];
+    wifiIpText(ip, sizeof ip);
+    snprintf(out, cap,
+             "{\"marker\":\"%s\",\"name\":\"%s\",\"fw\":\"%s\",\"built\":\"%s %s\",\"partition\":\"%s\",\"slot_bytes\":%u,\"reset_reason\":%d,"
+             "\"uptime_s\":%u,\"heap\":%u,\"heap_min\":%u,\"psram\":%u,\"ip\":\"%s\",\"rssi\":%d}",
+             kCapable, devConfig().name, g_hooks.fw, __DATE__, __TIME__, run ? run->label : "?", (unsigned)(run ? run->size : 0),
+             (int)esp_reset_reason(), (unsigned)(millis() / 1000), (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap(),
+             (unsigned)ESP.getFreePsram(), ip, wifiRssi());
+  }
+  void input(const uint8_t* d, size_t n) override { console().inject(d, n); }
+  uint32_t logOldest() override { return console().logOldest(); }
+  bool flashBegin(uint32_t size) override {
+    if (!esp_ota_get_next_update_partition(nullptr)) {
+      err = "Bang phan vung khong co khe OTA (nap bang cap USB mot lan)";
+      return false;
+    }
+    if (g_hooks.flashStart) g_hooks.flashStart();
+    console().printf("[DEV] bat dau nap qua mang: %u byte\n", (unsigned)size);
+    if (!Update.begin(size, U_FLASH)) { err = Update.errorString(); return false; }
+    return true;
+  }
+  bool flashWrite(const uint8_t* d, size_t n) override {
+    if (Update.write(const_cast<uint8_t*>(d), n) != n) { err = Update.errorString(); return false; }
+    return true;
+  }
+  bool flashCommit() override {
+    if (!Update.end(true)) { err = Update.errorString(); return false; }
+    Preferences p;
+    p.begin(kNs, false);
+    p.putBool("pending", true);
+    p.putUChar("boots", 0);
+    p.end();
+    console().println("[DEV] nap xong, cho lenh khoi dong lai");
+    return true;
+  }
+  void flashAbort() override {
+    Update.abort();
+    console().println("[DEV] huy luot nap");
+  }
+  const char* flashError() override { return err.c_str(); }
+  void reboot() override { rebootAsked = true; }
+};
+
+static void devTask(void*) {
+  static EspTarget target;
+  static uint8_t* rx = (uint8_t*)ps_malloc(dev::kMaxPayload);
+  if (!rx) rx = (uint8_t*)malloc(dev::kMaxPayload);
+  static dev::Session session(target, rx);
+  static uint8_t buf[1460];
+  static TcpIo io;
+  WiFiServer server(kPort);
+  server.begin();
+  server.setNoDelay(true);
+  uint32_t lastRx = 0;
+  for (;;) {
+    WiFiClient incoming = server.available();
+    if (incoming) {
+      if (io.c && io.c.connected() && session.authed()) {
+        incoming.stop();                       // đang có người dùng: từ chối
+      } else {
+        session.close();
+        io.c.stop();
+        io.c = incoming;
+        io.c.setNoDelay(true);
+        lastRx = millis();
+        session.open(&io);
+      }
+    }
+    if (session.isOpen()) {
+      int n = io.c.available();
+      bool ok = true;
+      if (n > 0) {
+        n = io.c.read(buf, n > (int)sizeof buf ? sizeof buf : n);
+        if (n > 0) {
+          lastRx = millis();
+          ok = session.receive(buf, (size_t)n);
+        }
+      }
+      if (ok && session.wantsLog()) {
+        size_t m = console().logRead(session.logCursor(), buf, sizeof buf);
+        if (m) ok = session.sendLog(buf, m);
+      }
+      // Phiên đang xem log được giữ lâu; phiên chưa xác thực hoặc bỏ dở bị ngắt.
+      bool idle = millis() - lastRx > (session.authed() ? (session.wantsLog() ? 3600000u : kIdleMs) : 5000u);
+      if (!ok || idle || !io.c.connected()) {
+        session.close();
+        io.c.stop();
+      }
+      if (target.rebootAsked) {
+        io.c.flush();
+        io.c.stop();
+        delay(200);
+        esp_restart();
+      }
+      vTaskDelay(n > 0 ? 1 : pdMS_TO_TICKS(4));
+    } else {
+      vTaskDelay(pdMS_TO_TICKS(50));
+    }
+  }
+}
+
+void devlinkStart(const DevHooks& h) {
+  DevConfig& c = devConfig();
+  if (!c.devlink || (!wifiRunning() && !h.usbNet)) return;   // chưa có ngăn xếp mạng thì không được mở cổng
+  g_hooks = h;
+  g_running = xTaskCreatePinnedToCore(devTask, "devlink", 8192, nullptr, 2, nullptr, 0) == pdPASS;
+  if (g_running) console().println("[DEV] DevLink mo o cong 3333 (go \":dev\" de xem ma)");
+}
+
+bool devlinkRunning() { return g_running; }
+
+#else
+void devlinkStart(const DevHooks&) {}
+bool devlinkRunning() { return false; }
+#endif
+
+}  // namespace moto

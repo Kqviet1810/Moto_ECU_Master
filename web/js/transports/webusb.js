@@ -14,8 +14,10 @@ export class WebUsbTransport extends Transport {
     return { ok: true, why: '' };
   }
 
-  async open() {
-    const dev = await navigator.usb.requestDevice({ filters: [{ vendorId: 0x303a }] });
+  async open({ reuse = false } = {}) {
+    const dev = reuse ? (await navigator.usb.getDevices()).find((d) => d.vendorId === 0x303a)
+      : await navigator.usb.requestDevice({ filters: [{ vendorId: 0x303a }] });
+    if (!dev) throw new Error('Chưa thấy thiết bị USB đã cấp quyền');
     await dev.open();
     if (!dev.configuration) await dev.selectConfiguration(1);
     // Tìm giao diện dữ liệu CDC (class 0x0A) có endpoint bulk vào/ra, và giao diện điều khiển (class 0x02).
@@ -51,6 +53,7 @@ export class WebUsbTransport extends Transport {
   }
 
   async write(bytes) { await this.dev.transferOut(this.epOut.endpointNumber, bytes); }
+  reopenOptions() { return { reuse: true }; }
 
   async close() {
     const was = this.opened; this.opened = false;

@@ -1,4 +1,5 @@
 // ecu.js - trang ECU, ba mục: Kết nối (tiến trình dò và thông số nhận diện), Xe của tôi, Thư viện đời xe và ECU.
+import { isSimData } from '../core/protocol.js';
 import { h, fill, badge } from './dom.js';
 import { STATE } from './live.js';
 import { loadKb } from './kb.js';
@@ -25,14 +26,19 @@ export const ecuPage = {
   },
 };
 
+// Nguồn ECU khi nhờ thiết bị kết nối: thiết bị ảo trên trang thì luôn mô phỏng; thiết bị thật thì người dùng chọn.
+export const ecuBackend = (store) => (store.hello?.sim ? 'sim' : store.settings.backend === 'sim' ? 'sim' : 'kline');
+
 function mountStatus(root, ctx) {
   const { store, session, vehicles } = ctx;
   const head = h('div', { class: 'row' }), steps = h('ul', { class: 'timeline' }), prog = h('div', { class: 'bar' }, h('b')), kv = h('dl', { class: 'kv' });
   const match = h('div'), car = h('div');
-  const btnGo = h('button', { class: 'btn primary grow', onclick: () => session.command('ecu_connect', { backend: store.hello?.sim ? 'sim' : 'kline' }) }, 'Kết nối ECU');
+  const btnGo = h('button', { class: 'btn primary grow', onclick: () => session.command('ecu_connect', { backend: ecuBackend(store) }) }, 'Kết nối ECU');
+  const source = h('div', { class: 'set-row', hidden: true }, h('div', null, h('b', null, 'Nguồn ECU'), h('div', { class: 'hint' }, 'Mô phỏng trong chip dùng để thử khi chưa có xe')),
+    h('div', { class: 'seg' }, [['kline', 'Xe thật'], ['sim', 'Mô phỏng']].map(([v, label]) => h('button', { type: 'button', 'data-v': v, onclick: () => { store.set('backend', v); render(); } }, label))));
   const btnStop = h('button', { class: 'btn danger grow', onclick: () => session.command(store.link?.state === 'probing' ? 'ecu_cancel' : 'ecu_disconnect') }, 'Ngắt ECU');
   root.append(h('div', { class: 'two' },
-    h('div', { class: 'card' }, head, steps, prog, h('div', { class: 'row', style: 'margin-top:16px' }, btnGo, btnStop)),
+    h('div', { class: 'card' }, head, steps, prog, h('div', { class: 'row', style: 'margin-top:16px' }, btnGo, btnStop), source),
     h('div', { class: 'stack' }, car, match,
       h('div', { class: 'card' }, h('h3', { class: 'h' }, 'Thông tin phiên'), kv),
       h('div', { class: 'hint' }, 'Chỉ đọc dữ liệu. Thiết bị không ghi hay xóa gì trong ECU.'))));
@@ -47,7 +53,7 @@ function mountStatus(root, ctx) {
     fill(head, badge('chip', tone),
       h('div', { class: 'grow' }, h('b', null, dev ? 'ECU: ' + (STATE[st] || st) : 'Chưa kết nối thiết bị'),
         h('div', { class: 'hint' }, L?.fail && L.fail !== 'none' ? FAIL[L.fail] || L.fail : L?.ecm_label || 'Đường K-line')),
-      L?.sim && dev ? h('span', { class: 'tag hot' }, 'Mô phỏng') : null);
+      dev && isSimData(store.hello, L) ? h('span', { class: 'tag hot' }, 'Mô phỏng') : null);
     const idx = dev && L ? STAGES.findIndex(([k]) => k === L.stage) : -1;
     fill(steps, STAGES.map(([, name], i) => {
       const done = st === 'connected' || i < idx;
@@ -59,6 +65,8 @@ function mountStatus(root, ctx) {
     btnGo.hidden = st === 'probing' || st === 'connected';
     btnGo.disabled = !dev;
     btnStop.hidden = !btnGo.hidden;
+    source.hidden = !dev || !!store.hello?.sim || st === 'connected' || st === 'probing';
+    source.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === ecuBackend(store))));
     btnStop.textContent = st === 'probing' ? 'Hủy dò' : 'Ngắt ECU';
     const rows = L && dev ? [
       ['Lần thử', L.attempt ? `${L.attempt}/${L.attempt_max}` : '-'], ['Bảng đã dò', t ? `${d}/${t}` : '-'],

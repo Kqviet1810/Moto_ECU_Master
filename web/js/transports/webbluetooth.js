@@ -23,13 +23,15 @@ export class WebBluetoothTransport extends Transport {
     return { ok: true, why: '' };
   }
 
-  async open({ chunk = 20 } = {}) {
+  // name: tên thiết bị từ mã QR (hộp chọn chỉ hiện đúng thiết bị đó). device: dùng lại để tự nối lại.
+  async open({ chunk = 20, name = '', device = null } = {}) {
     this.chunk = chunk;
-    const dev = await navigator.bluetooth.requestDevice({
-      filters: [{ services: [NUS.service] }, { namePrefix: 'MotoECU' }],
+    const dev = device || await navigator.bluetooth.requestDevice({
+      filters: name ? [{ name }] : [{ services: [NUS.service] }, { namePrefix: 'MotoECU' }],
       optionalServices: [NUS.service],
     });
-    dev.addEventListener('gattserverdisconnected', () => this._closed('Mất kết nối Bluetooth'));
+    this._onGone = () => this._closed('Mất kết nối Bluetooth');
+    dev.addEventListener('gattserverdisconnected', this._onGone);
     const server = await dev.gatt.connect();
     const svc = await server.getPrimaryService(NUS.service);
     this.rx = await svc.getCharacteristic(NUS.rx);
@@ -50,9 +52,11 @@ export class WebBluetoothTransport extends Transport {
     }
   }
 
+  reopenOptions() { return { device: this.dev }; }
+
   async close() {
     const was = this.opened; this.opened = false;
-    try { this.dev?.gatt?.disconnect(); } catch { }
+    try { this.dev?.removeEventListener('gattserverdisconnected', this._onGone); this.dev?.gatt?.disconnect(); } catch { }
     if (was) this.emit('close', 'Đã ngắt');
   }
 }

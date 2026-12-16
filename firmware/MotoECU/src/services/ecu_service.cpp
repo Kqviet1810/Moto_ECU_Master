@@ -5,7 +5,7 @@ namespace moto {
 
 EcuService::EcuService(ITransport& raw, uint8_t* logBuf, size_t logCap, const char* source, bool simulated)
     : logT_(raw, 0), log_(logBuf, logCap), mgr_(logT_), source_(source), simulated_(simulated), lock_(0), unlock_(0), pace_(0), backendFn_(0), backendUser_(0), backendPending_(0), lockUser_(0),
-      paceUser_(0), pollMs_(150), pending_(0), pubSeq_(0), logResult_(LOGR_NONE), logOk_(true) {
+      paceUser_(0), pollMs_(150), onPublish_(0), publishUser_(0), pending_(0), pubSeq_(0), logResult_(LOGR_NONE), logOk_(true) {
   logT_.setLog(&log_);
   pubLink_.clear();
   pubLink_.simulated = simulated;
@@ -67,6 +67,7 @@ void EcuService::publish() {
   pubLink_ = tmpLink_;
   pubSeq_++;
   unlock();
+  if (onPublish_) onPublish_(publishUser_);
   if (pace_) pace_(paceUser_);
 }
 

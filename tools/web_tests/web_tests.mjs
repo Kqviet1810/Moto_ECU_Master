@@ -14,6 +14,13 @@ import { buildReport } from '../../web/js/core/report.js';
 import { Recorder, MemoryBackend, sessionToJsonl, sessionToCsv, series } from '../../web/js/store/sessions.js';
 import { Vehicles } from '../../web/js/store/vehicles.js';
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import zlib from 'node:zlib';
+import { LineJsonDecoder, encodeLiveBin, DEFAULT_SCALE } from '../../web/js/core/protocol.js';
+import { parsePairing, pairingUrl, wifiQrText, saveDevice, savedDevices, forgetDevice } from '../../web/js/core/pairing.js';
+import { qrMatrix, qrPath } from '../../web/js/core/qr.js';
+import { LatencyMeter } from '../../web/js/core/latency.js';
+import { pack7, unpack7 } from '../../web/js/transports/midi.js';
 
 let pass = 0, fail = 0;
 const tests = [];
@@ -259,6 +266,80 @@ test('chạy offline: sw.js tải sẵn đủ mọi tệp của trang', () => {
   const sw = readText('sw.js');
   const walk = (d) => fs.readdirSync(new URL(d + '/', WEB), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(d + '/' + e.name) : [d + '/' + e.name]));
   for (const f of ['js', 'css', 'knowledge', 'icons'].flatMap(walk)) assert.ok(sw.includes(`'${f}'`), 'sw.js thiếu ' + f);
+});
+
+const memStore = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)) }; };
+
+test('ghép nối: đọc đúng địa chỉ trên mã QR, loại giá trị lạ', () => {
+  const info = { name: 'MotoECU-1A2B', key: 'ABCD2345', apSsid: 'MotoECU-1A2B', apPass: 'abcd2345ef' };
+  assert.deepEqual(parsePairing(pairingUrl(info)), info);
+  assert.deepEqual(parsePairing('http://192.168.4.1/#/pair/n=MotoECU-1A2B&k=ABCD2345'), { name: info.name, key: info.key });
+  assert.equal(parsePairing('https://example.com/'), null);
+  assert.equal(parsePairing('#/pair/n=<script>&k=1'), null);
+  assert.equal(parsePairing('#/pair/n=MotoECU-1A2B&h=evil.example.com').host, undefined, 'chỉ nhận .local hoặc IP');
+  assert.equal(wifiQrText('a;b', 'p:w\\z'), String.raw`WIFI:T:WPA;S:a\;b;P:p\:w\\z;;`);
+});
+test('ghép nối: danh sách thiết bị nhớ, gộp và quên', () => {
+  const st = memStore();
+  saveDevice({ name: 'MotoECU-1', key: 'AAAA2222' }, st);
+  saveDevice({ name: 'MotoECU-2', key: 'BBBB3333' }, st);
+  saveDevice({ name: 'MotoECU-1', host: 'motoecu-1.local', key: '' }, st);
+  assert.deepEqual(savedDevices(st).map((d) => d.name), ['MotoECU-1', 'MotoECU-2']);
+  assert.equal(savedDevices(st)[0].key, 'AAAA2222', 'giá trị rỗng không đè mã cũ');
+  forgetDevice('MotoECU-1', st);
+  assert.equal(savedDevices(st).length, 1);
+});
+test('mã QR: đủ cỡ theo độ dài, quá dài thì báo lỗi', () => {
+  assert.equal(qrMatrix('a').size, 21);
+  assert.equal(qrMatrix('x'.repeat(213)).version, 10);
+  assert.throws(() => qrMatrix('x'.repeat(214)));
+  assert.match(qrPath('a').d, /^M4 4h7v1h-7z/, 'ô định vị góc trái trên');
+});
+test('khung nhị phân: giải ra đúng số, hỏng CRC thì bỏ, xen kẽ được với dòng JSON', () => {
+  const frame = { ts: 1234, n: 7, q: 3, ok: 0b111, cand: 0b100, v: [8500, 92.4, 31.5] };
+  const bin = encodeLiveBin(frame, DEFAULT_SCALE);
+  const feed = (bytes) => { const d = new LineJsonDecoder(); d.push('{"t":"hello","proto":1,"scale":' + JSON.stringify(DEFAULT_SCALE) + '}\n'); return d.push(bytes); };
+  const [m] = feed(bin);
+  assert.equal(m.t, 'live'); assert.equal(m.n, 7); assert.equal(m.v[0], 8500); assert.equal(m.v[1], 92.4);
+  const broken = Uint8Array.from(bin); broken[broken.length - 3] ^= 1;
+  assert.equal(feed(broken).length, 0);
+  const mixed = new Uint8Array([...bin, ...new TextEncoder().encode('{"t":"pong","id":1}\n')]);
+  assert.deepEqual(feed(mixed).map((x) => x.t), ['live', 'pong']);
+});
+test('đo trễ: tính từ đồng hồ thiết bị sau khi ước lượng lệch', () => {
+  const m = new LatencyMeter();
+  m.pong(1000, 1010, 500005);          // đồng hồ thiết bị lệch +499000
+  m.frame(2015, { ts: 501000, q: 2 }, 35);
+  m.frame(2065, { ts: 501050, q: 2 }, 35);
+  const s = m.summary();
+  assert.equal(s.rtt, 10); assert.equal(Math.round(s.delay), 17); assert.equal(Math.round(s.hz), 20); assert.equal(s.frame, 35);
+});
+test('MIDI: đóng gói 7 bit rồi mở ra đúng từng byte', () => {
+  const data = Uint8Array.from({ length: 300 }, (_, i) => (i * 73 + 5) & 255);
+  const packed = pack7(data);
+  assert.ok(packed.every((b) => b < 128));
+  assert.deepEqual([...unpack7(packed)], [...data]);
+});
+test('phiên: mã ghép nối được lưu riêng, không lọt vào thông điệp hello', async () => {
+  const s = new Session(), st = memStore();
+  s.storage = st;
+  let hello = null;
+  s.on('hello', (h) => { hello = h; });
+  s.codec = new LineJsonCodec(); s.decoder = s.codec.createDecoder();
+  s._onHello({ t: 'hello', proto: 1, name: 'MotoECU-9', key: 'SECRET22', auth: true });
+  assert.equal(hello.key, undefined);
+  assert.equal(savedDevices(st)[0].key, 'SECRET22');
+});
+test('gói web cho chip: đủ tệp, có đánh dấu thiết bị, không kèm thư viện quét', () => {
+  let py = null;
+  for (const c of ['python3', 'python', 'py']) { try { execFileSync(c, ['--version'], { stdio: 'ignore' }); py = c; break; } catch { } }
+  if (!py) { console.log('       (bỏ qua: không có Python)'); return; }
+  execFileSync(py, ['tools/web_pack/pack.py'], { cwd: new URL('../../', import.meta.url), stdio: 'ignore' });
+  const h = fs.readFileSync(new URL('../../firmware/MotoECU/src/web/web_assets.h', import.meta.url), 'utf8');
+  for (const p of ['/index.html', '/js/main.js', '/js/core/qr.js', '/js/ui/pair.js', '/css/app.css']) assert.ok(h.includes('"' + p + '"'), 'thiếu ' + p);
+  assert.ok(!h.includes('jsqr') && !h.includes('"/sw.js"'));
+  const at = h.indexOf('// /index.html'), i = h.slice(h.indexOf('\n', at) + 1, h.indexOf('};', at)).split(',').map((x) => +x.trim()).filter((_, k, a) => k < a.length - 1);
+  assert.match(zlib.gunzipSync(Buffer.from(i)).toString(), /name="moto-device"/);
 });
 
 for (const [name, fn] of tests) {

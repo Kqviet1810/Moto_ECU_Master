@@ -11,7 +11,8 @@ class PowerButton {
   enum Event : uint8_t {
     NONE,
     LONG_PRESS,  // vừa giữ đủ lâu (báo một lần); nhả nút để tắt
-    SHUTDOWN     // đã nhả sau khi giữ đủ lâu → tắt nguồn
+    SHUTDOWN,    // đã nhả sau khi giữ đủ lâu → tắt nguồn
+    SHORT_PRESS  // nhấn rồi nhả ngắn (hiện mã QR ghép nối)
   };
 
   explicit PowerButton(uint32_t holdMs = 1500, uint32_t debounceMs = 40)
@@ -29,7 +30,7 @@ class PowerButton {
         if (pressed) { st_ = S_DOWN; t0_ = nowMs; }
         break;
       case S_DOWN:
-        if (released) st_ = S_IDLE;                                   // nhấn ngắn: bỏ qua
+        if (released) { st_ = S_IDLE; return SHORT_PRESS; }           // nhấn ngắn: không bao giờ tắt máy
         else if (pressed && (uint32_t)(nowMs - t0_) >= holdMs_) { st_ = S_LONG; return LONG_PRESS; }
         break;
       case S_LONG:

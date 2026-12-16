@@ -38,6 +38,8 @@ class EcuService {
   void setLogIo(const LogIo& io) { io_ = io; }
   // Gọi sau mỗi lần xuất bản trong luồng ECU; dùng để "ngủ" cho giao diện kịp vẽ tiến độ khi chạy trên ECU mô phỏng.
   void setPace(HookFn fn, void* user) { pace_ = fn; paceUser_ = user; }
+  // Gọi sau MỖI lần xuất bản, ngoài khóa: luồng liên lạc dùng để gửi ngay số mới.
+  void setOnPublish(HookFn fn, void* user) { onPublish_ = fn; publishUser_ = user; }
   // Hàm chọn nguồn: được gọi trong luồng ECU ngay trước mỗi lần dò, nên đổi nguồn không bao giờ xảy ra giữa một phiên.
   void setBackendHook(BackendFn fn, void* user) { backendFn_ = fn; backendUser_ = user; }
 
@@ -80,7 +82,9 @@ class EcuService {
   uint8_t backendPending_;
   void *lockUser_, *paceUser_;
   LogIo io_;
-  uint32_t pollMs_;
+  volatile uint32_t pollMs_;   // luồng liên lạc chỉnh theo tần số máy xem yêu cầu
+  HookFn onPublish_;
+  void* publishUser_;
   // --- dùng chung (bảo vệ bằng lock) ---
   uint8_t pending_;
   ProbeConfig cfg_;

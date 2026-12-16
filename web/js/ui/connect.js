@@ -3,8 +3,11 @@ import { h, fill, icon, badge } from './dom.js';
 import { transports } from '../transports/index.js';
 import { WebSocketTransport } from '../transports/websocket.js';
 import { SimTransport, SIM_SCENARIOS } from '../transports/sim.js';
+import { savedDevices } from '../core/pairing.js';
+import { openScanner, canUseCamera } from './scan.js';
+import { handleScanned, DEVICE_HOSTED } from './pair.js';
 
-const ICON = { serial: 'usb', webusb: 'usb', ble: 'bluetooth', ws: 'wifi', sim: 'play', replay: 'file' };
+const ICON = { serial: 'usb', webusb: 'usb', ble: 'bluetooth', ws: 'wifi', midi: 'wave', sim: 'play', replay: 'file' };
 
 export const connectPage = {
   id: 'connect', label: 'Kết nối', hidden: true,
@@ -56,8 +59,15 @@ export const connectPage = {
         return card;
       });
 
-      fill(wrap, top, h('h2', { class: 'h' }, 'Cách kết nối'), h('div', { class: 'conn-list' }, cards),
-        h('div', { class: 'hint' }, 'Trên máy tính dùng cáp USB; trên Android dùng Bluetooth hoặc cáp; trên iPhone mở trang bằng trình duyệt Bluefy rồi chọn Bluetooth. USB và Bluetooth không cần đổi WiFi.'));
+      const saved = savedDevices();
+      const pairCard = DEVICE_HOSTED ? null : h('div', { class: 'card stack' },
+        h('div', { class: 'row' }, badge('link'), h('div', { class: 'grow' }, h('b', null, 'Ghép bằng mã QR'),
+          h('div', { class: 'hint' }, 'Nhấn nhanh nút nguồn trên thiết bị, quét mã bằng máy ảnh điện thoại là vào thẳng.'))),
+        h('button', { class: 'btn primary block', onclick: () => openScanner((t) => handleScanned(ctx, t)) }, canUseCamera() ? 'Quét mã QR' : 'Đọc mã QR từ ảnh'),
+        saved.length ? h('div', { class: 'chips' }, saved.slice(0, 4).map((d) => h('a', { class: 'btn small-btn', href: '#/pair/' + encodeURIComponent(d.name) }, d.name))) : null);
+
+      fill(wrap, top, pairCard, h('h2', { class: 'h' }, 'Cách kết nối'), h('div', { class: 'conn-list' }, cards),
+        h('div', { class: 'hint' }, 'Trên máy tính dùng cáp USB; trên Android dùng Bluetooth hoặc cáp; trên iPhone mở trang bằng trình duyệt Bluefy rồi chọn Bluetooth, hoặc đặt cổng USB của thiết bị sang chế độ Mạng rồi cắm dây. USB và Bluetooth không cần đổi WiFi.'));
     }
 
     function start(T) {

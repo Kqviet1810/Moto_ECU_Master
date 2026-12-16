@@ -1,6 +1,6 @@
 # 11. Trang web và giao thức thiết bị – trang
 
-Trạng thái: **bản đầu, chạy được với thiết bị ảo**. Firmware chưa phát giao thức này (xem mục 6). Mã nguồn ở `web/`.
+Trạng thái: **web và firmware đều đã có giao thức, kiểm trên máy tính; chưa chạy trên board** (xem mục 6 và `docs/14_ket_noi_va_ram.md`). Mã nguồn ở `web/` và `firmware/MotoECU/src/{link,net}/`.
 
 ## 1. Chạy thử
 
@@ -30,7 +30,7 @@ web/
 | Muốn thêm | Làm gì |
 |---|---|
 | Đường truyền mới (ví dụ relay Cloudflare) | tạo lớp kế thừa `Transport` (`transports/base.js`), gọi `registerTransport` ở `transports/index.js`. Phiên và giao diện không phải sửa |
-| Khung nhị phân nhanh hơn | thêm codec cùng giao diện `{encode, createDecoder}` vào `CODECS` (`protocol.js`); thiết bị báo `codec` trong `hello` |
+| Khung khác | sửa `LineJsonDecoder`/`LineJsonCodec` (`protocol.js`) và `link/bin_frame.*`; thiết bị báo `codecs` trong `hello` |
 | Chỉ số mới | thêm một dòng vào `METRICS` (`metrics.js`) và tên vào `metrics` của `hello`; ô trên trang Số liệu thêm vào mảng `TILES` |
 | Trang mới | tạo `{id, label, icon, mount(root, ctx)}` rồi thêm vào mảng `pages` ở `main.js` |
 | Thu thập dữ liệu | bản ghi đã ở `store.rec` (cùng định dạng tệp xuất). Việc gửi lên máy chủ chưa có, phải có đồng ý của người dùng |
@@ -77,6 +77,21 @@ Lệnh cho phép (danh sách trắng): `ecu_connect`, `ecu_disconnect`, `ecu_can
 2. Thiết bị trả `hello`. Web gửi `sub` rồi `ping`. Thiết bị **chủ động đẩy** `live` theo `hz`, không chờ hỏi từng lần (bớt một vòng trễ).
 3. Web ping mỗi 2 giây, hiển thị độ trễ trung vị. Không nhận gì trong 3 giây thì báo "mất tín hiệu" và làm mờ số.
 
+### Phần bổ sung (web 0.4)
+**Bắt tay và quyền.** `hi` có thể kèm `key` (mã ghép nối) và `codec`. `hello` thêm `name` (`MotoECU-XXXX`), `codecs`, `scale`, `auth` và chỉ với máy có quyền: `key` (trang lưu riêng, không đưa vào bản ghi). Đường không được tin (Bluetooth, WiFi nhà) muốn gửi lệnh hay đổi cấu hình phải có mã; thiếu thì nhận `err need_key`, sai nhận `bad_key`, sai 8 lần khóa 30 giây.
+
+**Khung số liệu nhị phân (`codec: "bin1"`)**, xen được với các dòng JSON (byte đầu `0xFF` không bao giờ mở đầu một dòng chữ):
+```
+FF | loại=1 | dài u8 | ts u32 | n u16 | q u16 | ok u32 | cand u32 | int16 cho mỗi bit ok | CRC-16/CCITT-FALSE (từ loại tới hết dữ liệu)
+```
+Số nguyên = giá trị × `scale[i]`; mọi số đa byte là little-endian. `q` = số ms dữ liệu đã chờ trong thiết bị (cũng có trong `live` dạng JSON).
+
+**Thông điệp mới:** `stat_get` → `stat{heap,heap_min,heap_big,psram,psram_total,uptime,clients}`; `cfg_get`, `cfg_set{ble,wifi:"off|ap|sta",ssid,pass,usb:"serial|net|midi",reboot}` → `cfg{...,ssid,pass_set,ap_ssid,ap_pass,host,ip,key,reboot_needed}` (mật khẩu WiFi nhà không bao giờ được gửi ngược lại).
+
+`sub.hz` là nhịp mong muốn (tối đa 20); thiết bị gửi mỗi số mới, có thể nhanh hơn tới một phần ba để số không phải nằm chờ.
+
+**Ghép nối bằng QR.** Mã là địa chỉ `<trang>#/pair/n=<tên>&k=<mã>[&s=<WiFi>&p=<mật khẩu>][&h=<máy chủ .local hoặc IP>]`; phần sau `#` không được gửi lên máy chủ, trang đọc xong thì xóa khỏi thanh địa chỉ.
+
 ## 4. Các đường truyền
 
 | Id | Trình duyệt | Ghi chú |
@@ -85,6 +100,8 @@ Lệnh cho phép (danh sách trắng): `ecu_connect`, `ecu_disconnect`, `ecu_can
 | `ble` | Chrome (Android, máy tính), **Bluefy trên iPhone** | Dịch vụ kiểu Nordic UART: service `6e400001-b5a3-f393-e0a9-e50e24dcca9e`, ghi vào `…0002…`, thiết bị notify trên `…0003…`. Tên quảng bá bắt đầu bằng `MotoECU` |
 | `ws` | mọi trình duyệt | Chỉ chạy khi trang do **chính thiết bị phát** (http) hoặc `localhost`; trang HTTPS bị chặn nội dung hỗn hợp |
 | `webusb` | Chrome Android | Thử nghiệm, chưa kiểm chứng. Hỏng nếu Android đã chiếm giao diện CDC |
+| `midi` | Chrome/Edge | USB MIDI, SysEx `F0 7D <7 byte thành 8> F7`; thiết bị phải ở chế độ USB `midi` |
+| (USB mạng) | mọi trình duyệt | chế độ USB `net`: mở `http://192.168.7.1/`, trang trên thiết bị nối bằng `ws` |
 | `sim` | mọi trình duyệt | Thiết bị ảo nói đúng giao thức; banner luôn ghi rõ dữ liệu mô phỏng |
 | `replay` | mọi trình duyệt | Phát lại tệp `.jsonl` do trang xuất |
 
@@ -95,12 +112,20 @@ Lệnh cho phép (danh sách trắng): `ecu_connect`, `ecu_disconnect`, `ecu_can
 * Đăng lên GitHub Pages bằng `.github/workflows/pages.yml` (thư mục `web/`, đường dẫn tương đối nên chạy được dưới `/<tên repo>/`). Có thể chuyển sang Cloudflare Pages sau mà không đổi mã.
 * PWA: lần mở đầu tải và lưu đệm toàn bộ tệp, từ lần sau mở được khi không có mạng.
 
-## 6. Việc firmware còn phải làm (chưa có)
-1. Phát `hello/live/link/dtc` và nhận `hi/sub/ping/cmd` trên USB CDC; log gỡ lỗi phải **tách** khỏi dữ liệu (dòng không bắt đầu bằng `{`).
-2. Thêm BLE (NimBLE) với dịch vụ như bảng trên.
-3. WiFi + WebSocket phục vụ trang nhúng, **mặc định tắt**; sau khi thêm phải chạy lại bài thử K-line (B2) vì có thể lệch thời gian.
-4. Phân vùng flash đổi để chứa trang web (LittleFS).
-5. Nối lệnh vào `EcuService::postConnect/postDisconnect/postCancel/postRefreshDtc` và dữ liệu từ `EcuService::latest()` (`ui::Data` → mảng `v`, `valid` → `ok`, `candidate` → `cand`).
+## 6. Phía firmware
+| Phần | Tệp |
+|---|---|
+| Giao thức (C++ thuần, chạy được trên PC) | `src/link/link_server.*`, `bin_frame.*`, `json_min.*` |
+| Điều phối các đường, lệnh `:` | `src/net/net_service.*` |
+| USB serial/JTAG, console chung | `src/net/console.*` |
+| BLE (NimBLE) | `src/net/ble_nus.*` |
+| WiFi, máy chủ web, WebSocket | `src/net/wifi_net.*`, `web_server.*` |
+| USB mạng và MIDI (TinyUSB) | `src/net/usb_gadget.*`, `usb_ncm.*`, `tinyusb_ncm.c` (mã TinyUSB, MIT) |
+| Trang web nhúng | `tools/web_pack/pack.py` → `src/web/web_assets.h` (tự sinh, không đưa vào git) |
+
+Kiểm thử đầu-cuối trang web ↔ mã C++ của thiết bị: `make -C tools/pc_tests build/device_native && node tools/web_tests/e2e_link.mjs`.
+Bộ tạo QR (`js/core/qr.js`) đối chiếu với zxing-cpp: `node tools/web_tests/qr_dump.mjs | python3 tools/web_tests/qr_check.py`.
+`web/vendor/jsqr.js` là jsQR 1.4.0 (Apache-2.0), chỉ tải khi trình duyệt không có `BarcodeDetector`.
 
 ## 7. Chưa kiểm chứng
-Web Serial trên Android Chrome, WebUSB với ESP32-S3, Bluefy trên iPhone, độ trễ BLE trên iPhone, tốc độ thực tế qua từng đường. Cần thiết bị thật.
+Mọi đường truyền trên phần cứng: Web Serial, BLE (Android, Bluefy), WiFi, USB mạng (đặc biệt trên iPhone), MIDI, WebUSB; độ trễ thật; camera quét QR trên điện thoại thật.

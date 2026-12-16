@@ -33,3 +33,8 @@ jobs:
         with:
           node-version: 22
       - run: node tools/web_tests/web_tests.mjs
+      # "Thiết bị" C++ dựng trên PC nói chuyện thật với trang web và công cụ DevLink
+      - run: make build/device_native
+        working-directory: tools/pc_tests
+      - run: node tools/web_tests/e2e_link.mjs
+      - run: node --test tools/web_tests/e2e_devlink.mjs

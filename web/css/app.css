@@ -302,6 +302,26 @@ details.dtc-item[open] summary::after { content: "⌃"; }
 .qr { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; overflow-wrap: anywhere; }
 .qr img { border-radius: var(--r-sm); background: #fff; }
 
+/* ---- ghép nối, mã QR, độ trễ ---- */
+.way { justify-content: flex-start; gap: 14px; min-height: 58px; border-radius: var(--r); text-align: left; }
+.way span { display: flex; flex-direction: column; line-height: 1.3; }
+.way small { font-weight: 500; opacity: .8; }
+.small-btn { min-height: 34px; padding: 0 14px; font-size: 13px; }
+.copyrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 6px 0; }
+.copyrow code { flex: 1; font-family: var(--mono); font-weight: 650; overflow-wrap: anywhere; }
+.qrrow { display: flex; flex-wrap: wrap; gap: 16px; justify-content: center; }
+.qrfig { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; max-width: 210px; }
+.qrfig .qrcode { width: 190px; height: 190px; border-radius: var(--r-sm); background: #fff; }
+.qrfig figcaption { display: flex; flex-direction: column; }
+.scan-video { display: block; width: 100%; max-height: 50vh; object-fit: cover; border-radius: var(--r); background: #000; margin-bottom: 10px; }
+.lag-grid { display: grid; gap: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 10px; }
+@media (min-width: 640px) { .lag-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.scrollx { overflow-x: auto; }
+.lag-table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.lag-table th, .lag-table td { padding: 8px 10px; text-align: right; white-space: nowrap; border-top: 1px solid var(--line); }
+.lag-table th { color: var(--muted); border-top: 0; }
+.lag-table th:first-child, .lag-table td:first-child { text-align: left; }
+
 /* ---- điện thoại xoay ngang ---- */
 @media (orientation: landscape) and (max-height: 520px) {
   :root { --top-h: 46px; }

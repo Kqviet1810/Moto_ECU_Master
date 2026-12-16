@@ -55,6 +55,7 @@ export class WebSerialTransport extends Transport {
   }
 
   async write(bytes) { await this.writer.write(bytes); }
+  reopenOptions() { return { reuse: true }; }
 
   async close() {
     const was = this.opened;

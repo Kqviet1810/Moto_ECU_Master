@@ -1,4 +1,5 @@
 // report.js - dựng nội dung báo cáo chẩn đoán (dữ liệu thuần); phần vẽ ra màn hình/ảnh nằm ở ui/report.js.
+import { isSimData } from './protocol.js';
 import { metricInfo, fmt, unitOf, level } from './metrics.js';
 import { genYears } from './library.js';
 
@@ -58,7 +59,7 @@ export function buildReport({ now = Date.now(), vehicle = null, model = null, ge
   return {
     title: 'Báo cáo chẩn đoán xe máy',
     date: fmtDateTime(now),
-    simulated: !!hello?.sim,
+    simulated: isSimData(hello, link),
     sections,
     footer: 'Tạo bằng Moto ECU Master. Thiết bị chỉ đọc dữ liệu, không ghi hay xóa gì trong ECU.',
   };

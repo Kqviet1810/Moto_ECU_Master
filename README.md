@@ -13,3 +13,5 @@ Thiết bị đọc/ghi ECU xe máy Honda & Yamaha: ESP32-S3-WROOM-1-N4R2 + TFT 
 
 Arduino IDE: Board *ESP32S3 Dev Module*, USB CDC On Boot = Enabled, Flash 4 MB, PSRAM = QSPI.
 Firmware chưa biên dịch/thử trên phần cứng thật.
+
+Liên lạc với trang web và điện thoại: [docs/14_ket_noi_va_ram.md](docs/14_ket_noi_va_ram.md) · nạp/đọc không dây: [docs/13_devlink.md](docs/13_devlink.md).

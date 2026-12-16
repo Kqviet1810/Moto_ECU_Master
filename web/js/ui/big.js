@@ -1,4 +1,5 @@
 // big.js - chế độ số lớn: 1 đến 4 con số chiếm cả màn hình, đọc được từ xa khi đứng cạnh xe.
+import { isSimData } from '../core/protocol.js';
 import { h, fill } from './dom.js';
 import { metricInfo, level, fmt, unitOf } from '../core/metrics.js';
 import { TILE_IDS } from '../core/layout.js';
@@ -43,7 +44,7 @@ export const bigPage = {
         c.unit.textContent = unitOf(c.id, F) + (x?.ok && x.cand ? ' · chưa kiểm chứng' : '');
       }
       const on = session.state === 'ready';
-      status.hidden = on && !store.hello?.sim;
+      status.hidden = on && !isSimData(store.hello, store.link);
       status.textContent = !on ? (session.state === 'stalled' ? 'Mất tín hiệu, số đang là số cũ' : 'Chưa kết nối') : 'Dữ liệu mô phỏng';
       grid.classList.toggle('stale', !on);
     }

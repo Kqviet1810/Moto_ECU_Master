@@ -1,5 +1,5 @@
 // sw.js - mở được khi không có mạng. Ưu tiên tải bản mới; quá 2,5 giây hoặc mất mạng thì dùng bản đã lưu.
-const VERSION = 'moto-web-v3';
+const VERSION = 'moto-web-v4';
 const FILES = [
   './',
   'index.html',
@@ -7,10 +7,13 @@ const FILES = [
   'css/app.css',
   'js/core/alarm.js',
   'js/core/emitter.js',
+  'js/core/latency.js',
   'js/core/layout.js',
   'js/core/library.js',
   'js/core/metrics.js',
+  'js/core/pairing.js',
   'js/core/protocol.js',
+  'js/core/qr.js',
   'js/core/report.js',
   'js/core/session.js',
   'js/main.js',
@@ -20,6 +23,7 @@ const FILES = [
   'js/store/vehicles.js',
   'js/transports/base.js',
   'js/transports/index.js',
+  'js/transports/midi.js',
   'js/transports/replay.js',
   'js/transports/sim.js',
   'js/transports/webbluetooth.js',
@@ -30,16 +34,21 @@ const FILES = [
   'js/ui/chart.js',
   'js/ui/chartdraw.js',
   'js/ui/connect.js',
+  'js/ui/device.js',
   'js/ui/dom.js',
   'js/ui/dtc.js',
   'js/ui/ecu.js',
   'js/ui/history.js',
   'js/ui/install.js',
   'js/ui/kb.js',
+  'js/ui/lag.js',
   'js/ui/library.js',
   'js/ui/live.js',
   'js/ui/log.js',
+  'js/ui/pair.js',
+  'js/ui/qrview.js',
   'js/ui/report.js',
+  'js/ui/scan.js',
   'js/ui/settings.js',
   'js/ui/sheet.js',
   'js/ui/sound.js',
@@ -54,6 +63,7 @@ const FILES = [
   'icons/icon.svg',
   'icons/mark.svg',
   'icons/qr.svg',
+  'vendor/jsqr.js',
 ];
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES).catch(() => { }))); });
 self.addEventListener('activate', (e) => {

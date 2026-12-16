@@ -551,7 +551,7 @@ static void t_power_button() {
     for (; t < 700; t += 10) b.update(false, t);
     int ev = 0;
     for (uint32_t u = t; u < t + 800; u += 10) ev += b.update(true, u) != PB::NONE;
-    for (uint32_t u = t + 800; u < t + 1000; u += 10) ev += b.update(false, u) != PB::NONE;
+    for (uint32_t u = t + 800; u < t + 1000; u += 10) { PB::Event e = b.update(false, u); ev += e == PB::LONG_PRESS || e == PB::SHUTDOWN; }
     CHECK(ev == 0);
   }
   { // dội phím: nhả rất ngắn trong lúc giữ không làm mất lần giữ

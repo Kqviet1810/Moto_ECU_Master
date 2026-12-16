@@ -2,7 +2,7 @@
 // SimDevice là phía "thiết bị" (chạy được cả trong Node để kiểm thử); SimTransport nối nó vào phiên như một đường truyền.
 // Dữ liệu là MÔ PHỎNG (hello.sim = true): giao diện luôn hiện banner nói rõ, KHÔNG phải xe thật.
 import { Transport } from './base.js';
-import { LineJsonCodec, PROTO_VERSION, DEFAULT_METRICS, CMDS } from '../core/protocol.js';
+import { LineJsonCodec, PROTO_VERSION, DEFAULT_METRICS, DEFAULT_SCALE, CMDS, encodeLiveBin } from '../core/protocol.js';
 
 const SCENARIOS = {
   normal:   { label: 'Chạy bình thường', dtc: [], overheat: false },
@@ -18,7 +18,8 @@ export class SimDevice {
     this.send = send; this.scn = SCENARIOS[scenario] || SCENARIOS.normal; this.now = now;
     this.t0 = t0 ?? now(); this.seq = 0; this.hz = 10; this.timer = null; this.timeouts = [];
     this.link = { state: 'idle', stage: 'none', attempt: 0, attempt_max: 8, tables: [0, 0], frames: 0, reconn: 0 };
-    this.dtcRead = false;
+    this.dtcRead = false; this.bin = false;
+    this.cfg = { ble: true, wifi: 'off', usb: 'serial', ssid: '', pass_set: false };
     this.codec = new LineJsonCodec();
     this.decoder = this.codec.createDecoder();
   }
@@ -29,11 +30,24 @@ export class SimDevice {
   _handle(m) {
     switch (m.t) {
       case 'hi':
-        this.emit({ t: 'hello', proto: PROTO_VERSION, dev: 'MotoECU-SIM', fw: 'sim-0.1', codec: 'jsonl', sim: true,
-                    metrics: DEFAULT_METRICS, caps: ['live', 'link', 'dtc'], hz_max: 20, uptime: this.ms() });
+        this.bin = m.codec === 'bin1';
+        this.emit({ t: 'hello', proto: PROTO_VERSION, dev: 'MotoECU-SIM', name: 'MotoECU-SIM', fw: 'sim-0.4', codec: this.bin ? 'bin1' : 'jsonl', codecs: ['jsonl', 'bin1'], sim: true,
+                    metrics: DEFAULT_METRICS, scale: DEFAULT_SCALE, caps: ['live', 'link', 'dtc', 'stat', 'cfg'], hz_max: 20, uptime: this.ms(), auth: true });
         this._link();
         break;
-      case 'sub': this._setRate(Math.max(1, Math.min(20, +m.hz || 10))); break;
+      case 'sub':
+        if (m.codec) this.bin = m.codec === 'bin1';
+        this._setRate(Math.max(1, Math.min(20, +m.hz || this.hz)));
+        break;
+      case 'cfg_set': {
+        for (const k of ['ble', 'wifi', 'usb', 'ssid']) if (m[k] !== undefined) this.cfg[k] = m[k];
+        if (m.pass !== undefined) this.cfg.pass_set = !!m.pass;
+        this.cfg.changed = true;
+        this._cfg();
+        break;
+      }
+      case 'cfg_get': this._cfg(); break;
+      case 'stat_get': this.emit({ t: 'stat', heap: 0, heap_min: 0, heap_big: 0, psram: 0, psram_total: 0, uptime: Math.round(this.ms() / 1000), clients: 1 }); break;
       case 'ping': this.emit({ t: 'pong', id: m.id, dts: this.ms() }); break;
       case 'cmd': this._cmd(m); break;
       default: break;   // loại lạ: bỏ qua
@@ -44,6 +58,10 @@ export class SimDevice {
     if (m.c === 'ecu_connect') this._probe();
     else if (m.c === 'ecu_disconnect' || m.c === 'ecu_cancel') { this._clear(); this.link.state = 'idle'; this.link.stage = 'none'; this.dtcRead = false; this._link(); }
     else if (m.c === 'dtc_read') { this.dtcRead = true; this._dtc(); }
+  }
+  _cfg() {
+    const { changed, ...c } = this.cfg;
+    this.emit({ t: 'cfg', ...c, ap_ssid: 'MotoECU-SIM', ap_pass: 'moPhong2345', host: 'motoecu-sim.local', ip: '', key: 'MOPHONG2', reboot_needed: !!changed });
   }
   _clear() { this.timeouts.forEach(clearTimeout); this.timeouts = []; }
   _probe() {
@@ -92,7 +110,8 @@ export class SimDevice {
       1.4 + thr * 3.4, 10 + (rpm / 8000) * 24, this.scn.dtc.length,
     ].map((x) => Math.round(x * 100) / 100);
     // o2 (bit 5), inj (8), ign (9) giả làm "ứng viên" để thử cách giao diện gắn nhãn.
-    this.emit({ t: 'live', ts: this.ms(), n: this.seq, v, ok: 0x7ff, cand: (1 << 5) | (1 << 8) | (1 << 9) });
+    const frame = { t: 'live', ts: this.ms(), n: this.seq, v, ok: 0x7ff, cand: (1 << 5) | (1 << 8) | (1 << 9) };
+    if (this.bin) this.send(encodeLiveBin(frame, DEFAULT_SCALE)); else this.emit(frame);
   }
   stop() { clearInterval(this.timer); this._clear(); this.timer = null; }
 }

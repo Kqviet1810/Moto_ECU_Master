@@ -4,7 +4,7 @@ import { METRICS, LIMIT_METRICS, metricInfo } from '../core/metrics.js';
 import { unlockSound, beep, buzz } from './sound.js';
 import { canPrompt, installed, promptInstall, howTo, onInstallChange } from './install.js';
 
-export const WEB_VERSION = 'web/0.3';
+export const WEB_VERSION = 'web/0.4';
 const PUBLIC_URL = 'https://kqviet1810.github.io/Moto_ECU_Master/';
 
 // Mỗi chỉ số hiện đúng loại ngưỡng có ý nghĩa với nó.
@@ -77,6 +77,10 @@ export const settingsPage = {
           limitsBox,
           h('button', { class: 'btn', style: 'margin-top:12px', onclick: () => { store.set('limits', {}); paintLimits(); } }, 'Về ngưỡng mặc định'))),
       h('div', { class: 'stack' },
+        h('div', { class: 'card stack' }, h('h2', { class: 'h' }, 'Thiết bị và đường truyền'),
+          h('a', { class: 'btn block', href: '#/pair' }, icon('link'), 'Ghép nối bằng mã QR'),
+          h('a', { class: 'btn block', href: '#/device' }, icon('chip'), 'WiFi, Bluetooth, USB của thiết bị'),
+          h('a', { class: 'btn block', href: '#/lag' }, icon('wave'), 'Đo độ trễ')),
         h('div', { class: 'card' }, h('h2', { class: 'h' }, 'Cài lên điện thoại'), installBox),
         h('div', { class: 'card' }, h('h2', { class: 'h' }, 'Truyền dữ liệu'),
           rowOf('Tần số cập nhật', 'Cao hơn thì mượt hơn, tốn pin hơn', seg('hz', [[5, '5 Hz'], [10, '10 Hz'], [20, '20 Hz']]))),
@@ -85,7 +89,7 @@ export const settingsPage = {
           h('a', { class: 'btn', style: 'margin-top:10px', href: '#/history' }, 'Mở Lịch sử')),
         h('div', { class: 'card' }, h('h2', { class: 'h' }, 'Phiên bản'),
           h('dl', { class: 'kv' },
-            h('dt', null, 'Trang web'), h('dd', null, WEB_VERSION), h('dt', null, 'Giao thức'), h('dd', null, 'v1 (JSON theo dòng)'),
+            h('dt', null, 'Trang web'), h('dd', null, WEB_VERSION), h('dt', null, 'Giao thức'), h('dd', null, 'v1 (nhị phân hoặc JSON)'),
             h('dt', null, 'Thiết bị'), h('dd', null, store.hello ? `${store.hello.dev} ${store.hello.fw}` : '-'),
             h('dt', null, 'Đường truyền'), h('dd', null, session.name || '-'))),
         h('div', { class: 'hint' }, 'Dữ liệu chỉ nằm trên máy này. Chưa có chức năng gửi lên máy chủ.'))));

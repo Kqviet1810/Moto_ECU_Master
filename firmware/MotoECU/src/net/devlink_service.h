@@ -1,0 +1,21 @@
+// devlink_service.h - DevLink trên ESP32: máy chủ TCP cổng 3333 (docs/13_devlink.md) + lưới an toàn khi nạp qua mạng.
+#pragma once
+#include <Arduino.h>
+
+namespace moto {
+
+// Gọi ĐẦU TIÊN trong setup() (ngay sau khi giữ nguồn): nếu firmware vừa nạp qua mạng cứ khởi động lại liên tục
+// thì tự quay về bản trước.
+void devBootCheck();
+// Gọi đều đặn trong loop(): chạy ổn 30 s thì xác nhận bản đang chạy là tốt.
+void devHealthTick();
+
+struct DevHooks {
+  void (*flashStart)();   // ngắt ECU, báo người dùng trước khi ghi flash (chạy trong luồng DevLink)
+  const char* fw;
+  bool usbNet;            // card mạng USB đã chạy (để DevLink chạy được cả khi tắt WiFi)
+};
+void devlinkStart(const DevHooks& h);   // không làm gì nếu DevLink đang tắt hoặc chưa có đường mạng nào
+bool devlinkRunning();
+
+}  // namespace moto

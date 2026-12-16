@@ -3,3 +3,5 @@
 # VS Code: chỉ chia sẻ danh sách extension, các file còn lại chứa đường dẫn riêng của máy
 .vscode/*
 !.vscode/extensions.json
+# Trang web đóng gói cho firmware (tools/web_pack/pack.py tự sinh)
+firmware/MotoECU/src/web/

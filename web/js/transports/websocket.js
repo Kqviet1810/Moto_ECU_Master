@@ -38,7 +38,7 @@ export class WebSocketTransport extends Transport {
       const ws = new WebSocket(url);
       ws.binaryType = 'arraybuffer';
       const to = setTimeout(() => { try { ws.close(); } catch { } reject(new Error('Hết thời gian chờ nối')); }, 6000);
-      ws.onopen = () => { clearTimeout(to); this.ws = ws; this.opened = true; this.name = new URL(url).host; resolve(); };
+      ws.onopen = () => { clearTimeout(to); this.ws = ws; this.url = url; this.opened = true; this.name = new URL(url).host; resolve(); };
       ws.onerror = () => { clearTimeout(to); reject(new Error('Không nối được ' + url)); };
       ws.onmessage = (e) => {
         if (typeof e.data === 'string') this.emit('data', e.data.endsWith('\n') ? e.data : e.data + '\n');
@@ -49,6 +49,7 @@ export class WebSocketTransport extends Transport {
   }
 
   async write(bytes) { this.ws.send(new TextDecoder().decode(bytes)); }
+  reopenOptions() { return { url: this.url }; }
   async close() {
     const was = this.opened; this.opened = false;
     try { this.ws?.close(); } catch { }

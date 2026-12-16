@@ -10,6 +10,13 @@ import { historyPage } from './ui/history.js';
 import { bigPage } from './ui/big.js';
 import { reportPage } from './ui/report.js';
 import { connectPage } from './ui/connect.js';
+import { pairPage, DEVICE_HOSTED } from './ui/pair.js';
+import { devicePage } from './ui/device.js';
+import { lagPage } from './ui/lag.js';
+import { openSheet, closeSheet, onSheetClose } from './ui/sheet.js';
+import { parsePairing, saveDevice } from './core/pairing.js';
+import { isSimData } from './core/protocol.js';
+import { WebSocketTransport } from './transports/websocket.js';
 import { settingsPage } from './ui/settings.js';
 import { transportById } from './transports/index.js';
 import { Recorder } from './store/sessions.js';
@@ -48,7 +55,10 @@ store.on('live', (f) => {
 });
 
 // Trang hiện trên thanh tab theo thứ tự; trang hidden chỉ vào bằng liên kết. Thêm trang mới = thêm vào mảng này.
-const pages = [livePage, chartPage, dtcPage, ecuPage, historyPage, connectPage, settingsPage, bigPage, reportPage];
+const pages = [livePage, chartPage, dtcPage, ecuPage, historyPage, connectPage, settingsPage, bigPage, reportPage, pairPage, devicePage, lagPage];
+// Đọc mã ghép nối trên địa chỉ (quét QR) trước khi trang Ghép nối xóa nó khỏi thanh địa chỉ.
+const scanned = parsePairing(location.href);
+if (scanned) saveDevice(scanned);
 const view = document.getElementById('view');
 const tabs = document.getElementById('tabs');
 
@@ -89,7 +99,7 @@ function route() {
   if (unmount) { try { unmount(); } catch (e) { console.error(e); } }
   clear(view); view.scrollTop = 0;
   current = key;
-  ctx.args = parts.slice(1).map(decodeURIComponent);
+  ctx.args = parts.slice(1).map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
   unmount = page.mount(view, ctx);
   tabs.querySelectorAll('.tab').forEach((x) => { if (x.dataset.id === page.id) x.setAttribute('aria-current', 'page'); else x.removeAttribute('aria-current'); });
 }
@@ -99,7 +109,7 @@ window.addEventListener('hashchange', route);
 const chipLink = document.getElementById('chip-link'), chipEcu = document.getElementById('chip-ecu'), banner = document.getElementById('banner');
 chipLink.onclick = () => ctx.go('connect');
 chipEcu.onclick = () => ctx.go('ecu');
-const SHORT = { serial: 'USB', webusb: 'USB', ble: 'BLE', ws: 'WiFi', sim: 'Mô phỏng', replay: 'Phát lại' };
+const SHORT = { serial: 'USB', webusb: 'USB', ble: 'BLE', ws: 'WiFi', midi: 'MIDI', sim: 'Mô phỏng', replay: 'Phát lại' };
 function paintStatus() {
   const s = session.state, dot = chipLink.querySelector('.dot'), txt = chipLink.querySelector('.chip-text');
   const map = { idle: ['', 'Chưa nối'], connecting: ['warn blink', 'Đang nối...'], handshake: ['warn blink', 'Bắt tay...'],
@@ -116,14 +126,32 @@ function paintStatus() {
   }
   // Banner: dữ liệu phát lại hay mô phỏng luôn phải nói rõ; mất tín hiệu cũng vậy.
   if (session.transportId === 'replay' && on) { banner.hidden = false; banner.className = ''; banner.textContent = store.hello?.sim ? 'Đang phát lại dữ liệu mô phỏng' : 'Đang phát lại dữ liệu đã lưu, không phải số trực tiếp'; }
-  else if (store.hello?.sim && on) { banner.hidden = false; banner.className = ''; banner.textContent = 'Dữ liệu mô phỏng, không phải xe thật'; }
+  else if (isSimData(store.hello, store.link) && on) { banner.hidden = false; banner.className = ''; banner.textContent = store.hello?.sim ? 'Dữ liệu mô phỏng, không phải xe thật' : 'ECU mô phỏng trong thiết bị, không phải xe thật'; }
   else if (s === 'stalled') { banner.hidden = false; banner.className = 'bad'; banner.textContent = 'Không nhận được dữ liệu từ thiết bị. Số liệu đang hiển thị là số cũ.'; }
+  else if (session.retrying) { banner.hidden = false; banner.className = 'bad'; banner.textContent = 'Đã mất kết nối, đang tự nối lại...'; }
   else if (s === 'closed') { banner.hidden = false; banner.className = 'bad'; banner.textContent = 'Đã mất kết nối với thiết bị. Chạm vào góc phải trên để nối lại.'; }
   else banner.hidden = true;
 }
 session.on('state', paintStatus); session.on('rtt', paintStatus); store.on('link', paintStatus); store.on('hello', paintStatus);
 
-session.on('hello', () => { if (!location.hash || location.hash === '#/connect') ctx.go('live'); });
+session.on('hello', () => { if (!location.hash || location.hash === '#/connect' || location.hash.startsWith('#/pair')) ctx.go('live'); });
+session.on('retry', (n) => { if (n === 0) ctx.toast('Không nối lại được. Chạm góc phải trên để chọn lại.', true); paintStatus(); });
+
+// Thiết bị đòi mã ghép nối (chưa quét QR trên máy này, hoặc mã đã đổi).
+let asking = false;
+session.on('needkey', (bad) => {
+  if (asking) return;
+  asking = true;
+  const input = h('input', { type: 'text', autocapitalize: 'characters', autocomplete: 'off', spellcheck: 'false', maxlength: '20', placeholder: '8 ký tự' });
+  const ok = () => { const v = input.value.trim().toUpperCase(); if (v) { session.enterKey(v); closeSheet(); } };
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') ok(); });
+  openSheet('Mã ghép nối',
+    h('div', { class: 'hint' }, bad ? 'Mã vừa dùng không đúng. Xem mã trên màn hình thiết bị (nhấn nhanh nút nguồn) hoặc dòng [PAIR] trên Serial.' : 'Nhập mã in dưới mã QR trên màn hình thiết bị để điều khiển ECU. Chưa nhập thì vẫn xem được số liệu.'),
+    h('label', { class: 'field', style: 'margin-top:12px' }, h('span', { class: 'dim small' }, 'Mã'), input),
+    h('button', { class: 'btn primary block', style: 'margin-top:12px', onclick: ok }, 'Xác nhận'));
+  onSheetClose(() => { asking = false; });
+  input.focus();
+});
 session.on('closed', (why) => { if (session.transportId === 'replay') ctx.toast('Đã phát lại hết'); else ctx.toast('Mất kết nối' + (why ? ': ' + why : ''), true); });
 session.on('warn', (w) => ctx.toast(w, true));
 
@@ -145,6 +173,10 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 }
 
 route(); paintStatus();
+// Trang do chính thiết bị phát: nối luôn, không phải bấm gì.
+if (DEVICE_HOSTED && !new URLSearchParams(location.search).has('demo')) {
+  ctx.connect(WebSocketTransport, { url: WebSocketTransport.defaultUrl(), key: scanned?.key });
+}
 window.moto = { session, store, ctx, vehicles, recorder, transportById };   // tiện gỡ lỗi trong console
 
 // ---- chế độ demo: mở trang với ?demo (hoặc ?demo=fault|overheat) để tự nối thiết bị ảo và ECU ảo, không cần board ----

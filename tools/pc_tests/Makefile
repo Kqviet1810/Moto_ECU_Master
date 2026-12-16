@@ -3,11 +3,12 @@
 #   make test       chạy unit test C++ và bộ giả lập ECU độc lập (Python)
 SRC := ../../firmware/MotoECU/src
 CORE := $(wildcard $(SRC)/core/*.cpp) $(wildcard $(SRC)/protocol/honda/*.cpp) $(wildcard $(SRC)/profiles/*.cpp) \
-        $(wildcard $(SRC)/decode/*.cpp) $(wildcard $(SRC)/discovery/*.cpp) $(wildcard $(SRC)/transport/*.cpp) $(wildcard $(SRC)/services/*.cpp)
+        $(wildcard $(SRC)/decode/*.cpp) $(wildcard $(SRC)/discovery/*.cpp) $(wildcard $(SRC)/transport/*.cpp) $(wildcard $(SRC)/services/*.cpp) \
+        $(wildcard $(SRC)/link/*.cpp) $(wildcard $(SRC)/dev/*.cpp)
 CXX ?= g++
 CXXFLAGS := -std=c++11 -Wall -Wextra -Werror -O1 -I$(SRC)
 
-all: build/dut_runner build/unit_tests
+all: build/dut_runner build/unit_tests build/link_tests build/device_native
 
 build:
 	mkdir -p build
@@ -18,8 +19,15 @@ build/dut_runner: dut_runner.cpp $(CORE) | build
 build/unit_tests: unit_tests.cpp $(CORE) | build
 	$(CXX) $(CXXFLAGS) $< $(CORE) -o $@
 
+build/link_tests: link_tests.cpp $(CORE) | build
+	$(CXX) $(CXXFLAGS) $< $(CORE) -o $@
+
+build/device_native: device_native.cpp $(CORE) | build
+	$(CXX) $(CXXFLAGS) -D_DEFAULT_SOURCE $< $(CORE) -o $@
+
 test: all
 	./build/unit_tests
+	./build/link_tests
 	python3 ../ecu_sim/run_tests.py --dut ./build/dut_runner $(ARGS)
 
 clean:

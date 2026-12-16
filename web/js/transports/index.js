@@ -4,6 +4,7 @@ import { WebBluetoothTransport } from './webbluetooth.js';
 import { WebSocketTransport } from './websocket.js';
 import { WebUsbTransport } from './webusb.js';
 import { SimTransport } from './sim.js';
+import { MidiTransport } from './midi.js';
 import { ReplayTransport } from './replay.js';
 
 const registry = [];
@@ -12,4 +13,4 @@ export function transports() { return registry.slice(); }
 export function transportById(id) { return registry.find((c) => c.id === id); }
 
 // Thứ tự = thứ tự hiện trên màn hình Kết nối.
-[WebSerialTransport, WebBluetoothTransport, WebSocketTransport, WebUsbTransport, SimTransport, ReplayTransport].forEach(registerTransport);
+[WebSerialTransport, WebBluetoothTransport, WebSocketTransport, WebUsbTransport, MidiTransport, SimTransport, ReplayTransport].forEach(registerTransport);

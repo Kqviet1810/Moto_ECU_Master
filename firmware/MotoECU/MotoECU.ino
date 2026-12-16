@@ -25,6 +25,7 @@
   đèn nền=15 (mức CAO = sáng, qua Q7 AO3402).
 */
 #include <Arduino.h>
+#include <new>
 #include <Preferences.h>
 #include <LittleFS.h>
 
@@ -40,6 +41,13 @@
 #include "src/transport/kline_bench.h"
 #include "src/services/power_button.h"
 #include "src/services/power_monitor.h"
+#include "src/net/console.h"
+#include "src/net/net_service.h"
+#include "src/net/devlink_service.h"
+#include "src/net/usb_gadget.h"
+
+using moto::console;   // in ra USB-C, đồng thời giữ lại cho DevLink đọc qua WiFi
+static const char* const kFwVersion = "fw-0.4.0";
 
 // ------------------------------------------------------------------------------------------------
 // Cấu hình phần cứng cho LovyanGFX
@@ -121,7 +129,8 @@ class LGFX : public lgfx::LGFX_Device {
 static LGFX lcd;
 static lgfx::LGFX_Sprite canvas(&lcd);  // bộ đệm 480x320 trong PSRAM
 static bool useCanvas = false;
-static ui::App app;
+// Đối tượng giao diện (~43 KB, chủ yếu là lịch sử đồ thị) nằm ở PSRAM để chừa RAM trong cho WiFi/Bluetooth.
+static ui::App* app = nullptr;
 static ui::Data data;
 static Preferences prefs;
 static uint16_t calData[8];
@@ -140,6 +149,9 @@ static moto::EcuService* g_svc = nullptr;
 static SemaphoreHandle_t g_mtx = nullptr;
 static bool g_fsOk = false;
 static bool g_ecuWanted = false;   // UI đã yêu cầu kết nối (và chưa tắt)
+static volatile bool g_ecuHold = false;   // người dùng (web) hoặc lượt nạp qua mạng đã chủ động ngắt → không tự kết nối lại
+static QueueHandle_t g_webCmds = nullptr;
+static uint32_t g_qrSince = 0;     // đang hiện màn hình ghép nối (0 = không)
 static PowerButton g_pwrBtn(1500);   // giữ SW1 1,5 s rồi nhả → tắt nguồn
 static PowerMonitor g_pm;
 static PowerStatus g_ps;
@@ -158,7 +170,7 @@ static bool g_logToFile = false, g_logErr = false;
 static bool logBegin(void*, bool toFile) {
   g_logToFile = toFile;
   g_logErr = false;
-  if (!toFile) { Serial.println("----- BEGIN MOTOECU RAWLOG -----"); return true; }
+  if (!toFile) { console().println("----- BEGIN MOTOECU RAWLOG -----"); return true; }
   if (!g_fsOk) return false;
   if (LittleFS.exists("/rawlog.txt")) {
     LittleFS.remove("/rawlog_prev.txt");
@@ -169,10 +181,10 @@ static bool logBegin(void*, bool toFile) {
 }
 static void logLine(void*, const char* text) {
   if (g_logToFile) { if (g_logFile.println(text) == 0) g_logErr = true; }
-  else Serial.println(text);
+  else console().println(text);
 }
 static bool logEnd(void*) {
-  if (!g_logToFile) { Serial.println("----- END MOTOECU RAWLOG -----"); return true; }
+  if (!g_logToFile) { console().println("----- END MOTOECU RAWLOG -----"); return true; }
   g_logFile.close();
   return !g_logErr;
 }
@@ -196,7 +208,8 @@ static void startEcuService() {
   moto::LogIo io;
   io.begin = logBegin; io.line = logLine; io.end = logEnd;
   g_svc->setLogIo(io);
-  xTaskCreatePinnedToCore(ecuTask, "ecu", 8192, nullptr, 2, nullptr, 0);   // lõi 0; UI chạy ở lõi 1
+  // Lõi 1, trên loop(): WiFi/Bluetooth chạy ở lõi 0 nên không chen vào nhịp đo của K-line.
+  xTaskCreatePinnedToCore(ecuTask, "ecu", 8192, nullptr, 3, nullptr, 1);
 }
 
 #ifdef HEADLESS
@@ -207,19 +220,18 @@ static void headlessKey(int c);   // định nghĩa phía dưới
 // Tự kiểm bàn KLineTransport (docs/06 mục 4). Hai bước để tránh chạy nhầm khi K đang nối xe: gõ 'b' → đọc cảnh báo → gõ 'y' trong 15 s.
 static uint32_t g_benchArmedAt = 0;
 static void pollSerialCommands(const ui::LinkInfo& link) {
-  while (Serial.available()) {
-    int c = Serial.read();
+  for (int c; (c = moto::netReadKey()) >= 0;) {   // dòng web '{...}' và lệnh ':...' đã được lớp liên lạc tách riêng
     if (c == 'b') {
       g_benchArmedAt = millis() ? millis() : 1;
-      Serial.println("[BENCH] CANH BAO: chi chay khi day K KHONG noi vao xe, L9637D co 12 V. Go 'y' trong 15 s de chay, ky tu khac de huy.");
+      console().println("[BENCH] CANH BAO: chi chay khi day K KHONG noi vao xe, L9637D co 12 V. Go 'y' trong 15 s de chay, ky tu khac de huy.");
     } else if (c == 'y' && g_benchArmedAt && millis() - g_benchArmedAt < 15000) {
       g_benchArmedAt = 0;
       bool busy = link.present && !link.simulated &&
                   (link.state == ui::LS_PROBING || link.state == ui::LS_CONNECTED || link.state == ui::LS_LOST);
-      if (busy) { Serial.println("[BENCH] tu choi: dang co phien ECU that. Bam Huy / bat DEMO truoc."); continue; }
+      if (busy) { console().println("[BENCH] tu choi: dang co phien ECU that. Bam Huy / bat DEMO truoc."); continue; }
       g_benchBusy = true;
       g_svc->postCancel();
-      moto::klineBench(g_kline, Serial);
+      moto::klineBench(g_kline, console());
       g_kline.release();
       g_benchBusy = false;
     } else if (c != '\r' && c != '\n') {
@@ -234,34 +246,124 @@ static void pollSerialCommands(const ui::LinkInfo& link) {
 
 static void requestConnect() {
   moto::ProbeConfig pc;
-  pc.hintYear = app.cfg.hintYear;
-  pc.sweepAll = app.cfg.techMode != 0;
-  uint8_t backend = app.cfg.realKline ? 1 : 0;
+  pc.hintYear = app->cfg.hintYear;
+  pc.sweepAll = app->cfg.techMode != 0;
+  uint8_t backend = app->cfg.realKline ? 1 : 0;
   if (backend == 1 && g_benchBusy) return;   // đang tự kiểm bàn trên cùng UART
   g_svc->postConnect(pc, backend);
   g_ecuWanted = true;
+  g_ecuHold = false;
+}
+
+// Lệnh từ trang web: gọi từ luồng liên lạc nên chỉ xếp hàng, loop() mới thực hiện.
+static void onWebCommand(moto::link::EcuCmd c) {
+  uint8_t v = (uint8_t)c;
+  xQueueSend(g_webCmds, &v, 0);
+}
+static void webCommandTick() {
+  uint8_t v;
+  while (xQueueReceive(g_webCmds, &v, 0) == pdTRUE) {
+    switch ((moto::link::EcuCmd)v) {
+      case moto::link::ECU_CONNECT_SIM:
+      case moto::link::ECU_CONNECT_KLINE:
+        if (g_ecuWanted) { g_svc->postDisconnect(); g_ecuWanted = false; }
+        app->cfg.demo = 0;
+        app->cfg.realKline = v == moto::link::ECU_CONNECT_KLINE ? 1 : 0;
+        requestConnect();
+        app->forceFull();
+        break;
+      case moto::link::ECU_DISCONNECT:
+        g_svc->postDisconnect();
+        g_ecuWanted = false;
+        g_ecuHold = true;
+        break;
+      case moto::link::ECU_CANCEL: g_svc->postCancel(); break;
+      case moto::link::ECU_DTC: g_svc->postRefreshDtc(); break;
+    }
+  }
+}
+// Sắp ghi firmware mới qua mạng: ngắt ECU trước.
+static void onOtaStart() {
+  g_ecuHold = true;
+  g_svc->postCancel();
+  g_svc->postDisconnect();
+  g_ecuWanted = false;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Màn hình ghép nối: mã QR để điện thoại quét là vào trang (chứa mã ghép nối nên chỉ hiện khi bấm nút)
+// ------------------------------------------------------------------------------------------------
+static void qrPanel(const char* text, int x, int y, int w, const char* title) {
+  lcd.qrcode(text, x, y, w, 1);
+  lcd.setTextDatum(lgfx::textdatum_t::top_center);
+  lcd.drawString(title, x + w / 2, y + w + 6);
+}
+static void showPairScreen() {
+  char wifi[96], local[120], pub[220];
+  moto::netWifiQr(wifi, sizeof wifi);
+  moto::netLocalUrl(local, sizeof local);
+  moto::netPairUrl(pub, sizeof pub);
+  lcd.fillScreen(TFT_WHITE);
+  lcd.setTextColor(TFT_BLACK, TFT_WHITE);
+  lcd.setTextSize(2);
+  lcd.setTextDatum(lgfx::textdatum_t::top_center);
+  lcd.drawString("QUET MA DE KET NOI", 240, 12);
+  if (wifi[0] && local[0]) {
+    qrPanel(wifi, 22, 46, 206, "1. Vao WiFi");
+    qrPanel(local, 252, 46, 206, "2. Mo trang");
+  } else if (local[0]) {
+    qrPanel(local, 22, 46, 206, "Cung mang WiFi");
+    qrPanel(pub, 252, 46, 206, "Bluetooth / USB");
+  } else {
+    qrPanel(pub, 134, 46, 212, "Bluetooth / USB");
+  }
+  lcd.setTextDatum(lgfx::textdatum_t::bottom_center);
+  lcd.drawString(moto::netIdentText(), 240, 314);
+  lcd.setTextDatum(lgfx::textdatum_t::top_left);
+  lcd.setTextSize(1);
+}
+static void togglePairScreen(uint32_t now) {
+  if (g_qrSince) {
+    g_qrSince = 0;
+    app->forceFull();
+    return;
+  }
+  g_qrSince = now ? now : 1;
+  char url[220];
+  moto::netPairUrl(url, sizeof url);
+  console().printf("[PAIR] %s\n", url);
+  showPairScreen();
+}
+// Giữ nút BOOT (SW2) 2 s khi máy đang chạy → bật/tắt WiFi do thiết bị phát.
+static void bootButtonTick(uint32_t now) {
+  static uint32_t since = 0;
+  static bool fired = false;
+  if (digitalRead(PIN_BTN_BOOT) != LOW) { since = 0; fired = false; return; }
+  if (!since) since = now ? now : 1;
+  else if (!fired && now - since >= 2000) { fired = true; moto::netToggleAp(); }
 }
 
 #ifdef HEADLESS
 // Chế độ không màn hình (env "headless"): điều khiển và xem trạng thái qua Serial thay cho cảm ứng.
 static void headlessKey(int c) {
-  if (c == 'd') app.cfg.demo = 1;
+  if (c == 'd') app->cfg.demo = 1;
   else if (c == 'm' || c == 'k') {
     if (g_ecuWanted) { g_svc->postDisconnect(); g_ecuWanted = false; }   // loop() sẽ tự kết nối lại với nguồn mới
-    app.cfg.demo = 0;
-    app.cfg.realKline = (c == 'k') ? 1 : 0;
+    g_ecuHold = false;
+    app->cfg.demo = 0;
+    app->cfg.realKline = (c == 'k') ? 1 : 0;
   } else {
-    Serial.println("[HEADLESS] d = DEMO | m = ECU mo phong | k = K-line that | b roi y = tu kiem K-line");
+    console().println("[HEADLESS] d = DEMO | m = ECU mo phong | k = K-line that | b roi y = tu kiem K-line | :help = lenh ket noi");
     return;
   }
-  Serial.printf("[HEADLESS] nguon: %s\n", app.cfg.demo ? "DEMO" : app.cfg.realKline ? "K-LINE THAT" : "ECU MO PHONG");
+  console().printf("[HEADLESS] nguon: %s\n", app->cfg.demo ? "DEMO" : app->cfg.realKline ? "K-LINE THAT" : "ECU MO PHONG");
 }
 static void headlessReport(const ui::LinkInfo& link, uint32_t now) {
   static uint32_t last = 0;
   if (now - last < 2000) return;
   last = now;
-  Serial.printf("[HEADLESS] vbat=%.2f ext=%d demo=%d kline=%d state=%u stage=%u fail=%u rpm=%.0f ect=%.0f batt=%.1f layout=%s\n",
-                g_ps.vbat, g_ps.inputPresent, app.cfg.demo, app.cfg.realKline, link.state, link.stage, link.fail,
+  console().printf("[HEADLESS] vbat=%.2f ext=%d demo=%d kline=%d state=%u stage=%u fail=%u rpm=%.0f ect=%.0f batt=%.1f layout=%s\n",
+                g_ps.vbat, g_ps.inputPresent, app->cfg.demo, app->cfg.realKline, link.state, link.stage, link.fail,
                 data.valid[ui::M_RPM] ? data.v[ui::M_RPM] : -1.0f, data.valid[ui::M_ECT] ? data.v[ui::M_ECT] : -1.0f,
                 data.valid[ui::M_BATT] ? data.v[ui::M_BATT] : -1.0f, link.layoutId[0] ? link.layoutId : "-");
 }
@@ -272,22 +374,23 @@ static void headlessReport(const ui::LinkInfo& link, uint32_t now) {
 // ------------------------------------------------------------------------------------------------
 static void saveConfig();   // định nghĩa phía dưới
 static void powerOff(const char* why) {
-  Serial.printf("[PWR] tat nguon (%s)\n", why);
+  console().printf("[PWR] tat nguon (%s)\n", why);
   if (g_svc) g_svc->postDisconnect();
   saveConfig();
   lcd.setBrightness(0);
-  Serial.flush();
+  console().flush();
   delay(100);
   digitalWrite(PIN_PWR_HOLD, LOW);   // nhả G37: Q14 tắt → Q4 tắt → bộ hạ áp 3,3 V mất EN
   delay(4000);                        // C13/R19 xả EN trong ~1 s; còn sống sau 4 s = có đường giữ nguồn khác
   digitalWrite(PIN_PWR_HOLD, HIGH);
   g_pwrBtn.reset();
   g_lowBatCount = 0;
-  Serial.println("[PWR] VAN CON NGUON sau 4 s: kiem tra nut SW1 co bi ket, hoac nguon vao giu bo han ha ap");
+  console().println("[PWR] VAN CON NGUON sau 4 s: kiem tra nut SW1 co bi ket, hoac nguon vao giu bo han ha ap");
 }
 static void powerTick(uint32_t now) {
   PowerButton::Event e = g_pwrBtn.update(digitalRead(PIN_PWR_BTN) == LOW, now);
-  if (e == PowerButton::LONG_PRESS) Serial.println("[PWR] da giu du lau: nha nut SW1 de tat nguon");
+  if (e == PowerButton::SHORT_PRESS) togglePairScreen(now);
+  else if (e == PowerButton::LONG_PRESS) console().println("[PWR] da giu du lau: nha nut SW1 de tat nguon");
   else if (e == PowerButton::SHUTDOWN) powerOff("nut SW1");
   static uint32_t lastPm = 0;
   if (now - lastPm < 2000) return;
@@ -301,15 +404,15 @@ static void powerTick(uint32_t now) {
 // Lưu / nạp
 // ------------------------------------------------------------------------------------------------
 static void loadConfig() {
-  app.cfg.defaults();
+  app->cfg.defaults();
   prefs.begin("motoecu_ui", true);
-  if (prefs.getBytesLength("cfg") == sizeof(ui::Config)) prefs.getBytes("cfg", &app.cfg, sizeof(ui::Config));
+  if (prefs.getBytesLength("cfg") == sizeof(ui::Config)) prefs.getBytes("cfg", &app->cfg, sizeof(ui::Config));
   prefs.end();
-  app.sanitize();
+  app->sanitize();
 }
 static void saveConfig() {
   prefs.begin("motoecu_ui", false);
-  prefs.putBytes("cfg", &app.cfg, sizeof(ui::Config));
+  prefs.putBytes("cfg", &app->cfg, sizeof(ui::Config));
   prefs.end();
 }
 static bool loadCalibration() {
@@ -327,7 +430,7 @@ static void saveCalibration() {
 
 static void applyBrightness() {
   // 10..100 % → 25..255. Q7 là MOSFET đóng/ngắt nên PWM 12 kHz điều chỉnh độ sáng bình thường.
-  lcd.setBrightness((uint8_t)(25 + (app.cfg.brightness - 10) * 230 / 90));
+  lcd.setBrightness((uint8_t)(25 + (app->cfg.brightness - 10) * 230 / 90));
 }
 
 static void runCalibration() {
@@ -347,8 +450,8 @@ static void runCalibration() {
 static void pushDirty() {
   if (!useCanvas) return;  // vẽ thẳng ra panel rồi, không cần đẩy
   lcd.startWrite();
-  for (int i = 0; i < app.dirtyCount(); i++) {
-    ui::Rect r = app.dirty(i);
+  for (int i = 0; i < app->dirtyCount(); i++) {
+    ui::Rect r = app->dirty(i);
     lcd.setClipRect(r.x, r.y, r.w, r.h);
     canvas.pushSprite(&lcd, 0, 0);
   }
@@ -362,7 +465,9 @@ void setup() {
   // nếu không nhả nút là mất 3,3 V và ESP32 reset. [CẦN KIỂM trên board: mức cao = giữ nguồn]
   pinMode(PIN_PWR_HOLD, OUTPUT);
   digitalWrite(PIN_PWR_HOLD, HIGH);
-  Serial.begin(115200);
+  moto::devBootCheck();          // firmware nạp qua mạng mà khởi động lỗi liên tục → tự quay về bản trước
+  moto::netConsoleBegin();
+  pinMode(PIN_BTN_BOOT, INPUT_PULLUP);
   pinMode(PIN_PWR_BTN, INPUT);   // SW1 (R30 10k lên 3V3 ngoài): LOW = đang nhấn
   g_pm.begin();
   pinMode(9, OUTPUT);   // SD CS: giữ ở mức cao để thẻ SD không chiếm đường MISO dùng chung với cảm ứng
@@ -372,8 +477,22 @@ void setup() {
   lcd.setBrightness(0);
   lcd.fillScreen(TFT_BLACK);
 
+  void* mem = ps_malloc(sizeof(ui::App));
+  if (!mem) mem = malloc(sizeof(ui::App));
+  memset(mem, 0, sizeof(ui::App));   // như biến tĩnh: mọi trường bắt đầu từ 0 trước khi khởi tạo
+  app = new (mem) ui::App();
   loadConfig();
   applyBrightness();
+
+  g_fsOk = LittleFS.begin(true);   // true = tự định dạng lần đầu; dùng cho nhật ký thô
+  console().printf("[FS] LittleFS: %s\n", g_fsOk ? "OK" : "LOI (khong luu duoc log vao flash)");
+  startEcuService();
+  // Liên lạc khởi động TRƯỚC hiệu chuẩn cảm ứng: kể cả khi giao diện kẹt, vẫn nạp lại được qua mạng.
+  g_webCmds = xQueueCreate(6, 1);
+  moto::NetHooks nh = {g_svc, onWebCommand, kFwVersion};
+  moto::netBegin(nh);
+  moto::DevHooks dh = {onOtaStart, kFwVersion, moto::usbNetIp() != 0};
+  moto::devlinkStart(dh);
 
 #ifndef HEADLESS
   if (loadCalibration()) {
@@ -386,13 +505,9 @@ void setup() {
   canvas.setColorDepth(16);
   canvas.setPsram(true);
   useCanvas = (canvas.createSprite(ui::SCR_W, ui::SCR_H) != nullptr);
-  Serial.printf("[UI] back-buffer PSRAM: %s (PSRAM free %u)\n", useCanvas ? "OK" : "KHONG CO -> ve thang",
+  console().printf("[UI] back-buffer PSRAM: %s (PSRAM free %u)\n", useCanvas ? "OK" : "KHONG CO -> ve thang",
                 (unsigned)ESP.getFreePsram());
-  app.begin(useCanvas ? (lgfx::LovyanGFX*)&canvas : (lgfx::LovyanGFX*)&lcd, millis());
-
-  g_fsOk = LittleFS.begin(true);   // true = tự định dạng lần đầu; dùng cho nhật ký thô
-  Serial.printf("[FS] LittleFS: %s\n", g_fsOk ? "OK" : "LOI (khong luu duoc log vao flash)");
-  startEcuService();
+  app->begin(useCanvas ? (lgfx::LovyanGFX*)&canvas : (lgfx::LovyanGFX*)&lcd, millis());
 }
 
 void loop() {
@@ -409,21 +524,32 @@ void loop() {
   bool t = lcd.getTouch(&tx, &ty);
 #endif
   if (t) { lx = tx; ly = ty; }
+  if (g_qrSince) {
+    // Đang hiện mã QR: chạm hoặc quá 60 s thì đóng; lần chạm đó không lọt xuống giao diện.
+    static bool wait = false;
+    if (t) wait = true;
+    else if (wait || now - g_qrSince > 60000) { wait = false; togglePairScreen(now); }
+    t = false;
+  }
   down = t;
-  app.touch(down, lx, ly, now);
+  app->touch(down, lx, ly, now);
   powerTick(now);
+  bootButtonTick(now);
+  webCommandTick();
+  moto::devHealthTick();
 
-  if (now - lastFrame < 20) return;  // ~50 khung/s tối đa
+  if (now - lastFrame < 20) { delay(1); return; }  // ~50 khung/s tối đa
   lastFrame = now;
 
   // --- dữ liệu ---
   static ui::LinkInfo link;
-  if (app.cfg.demo) {
+  if (app->cfg.demo) {
     if (g_ecuWanted) { g_svc->postDisconnect(); g_ecuWanted = false; }   // bật DEMO → bỏ phiên ECU
+    g_ecuHold = false;
     ui::demoFill(data, now / 1000.0f);
     link.clear();                                                       // present=false: trang Kết nối hiện "chưa kết nối"
   } else {
-    if (!g_ecuWanted) requestConnect();                                 // tắt DEMO → tự dò ECU một lần
+    if (!g_ecuWanted && !g_ecuHold) requestConnect();                   // tắt DEMO → tự dò ECU một lần
     g_svc->latest(data, link);
   }
 #if FEATURE_KLINE_BENCH
@@ -432,12 +558,12 @@ void loop() {
 #ifdef HEADLESS
   headlessReport(link, now);
 #endif
-  app.feed(data);
-  app.feedLink(link);
-  app.tick(now);
+  app->feed(data);
+  app->feedLink(link);
+  app->tick(now);
 
   // --- yêu cầu từ trang Kết nối ECU ---
-  for (ui::App::LinkReq r = app.takeLinkRequest(); r != ui::App::LR_NONE; r = app.takeLinkRequest()) {
+  for (ui::App::LinkReq r = app->takeLinkRequest(); r != ui::App::LR_NONE; r = app->takeLinkRequest()) {
     switch (r) {
       case ui::App::LR_CONNECT: requestConnect(); break;
       case ui::App::LR_CANCEL: g_svc->postCancel(); break;
@@ -450,21 +576,22 @@ void loop() {
     }
   }
   switch (g_svc->takeLogResult()) {
-    case moto::LOGR_SAVED: app.setLinkToast(ui::App::TOAST_LOG_SAVED); break;
-    case moto::LOGR_FAILED: app.setLinkToast(ui::App::TOAST_LOG_FAIL); break;
-    case moto::LOGR_DUMPED: app.setLinkToast(ui::App::TOAST_LOG_SENT); break;
+    case moto::LOGR_SAVED: app->setLinkToast(ui::App::TOAST_LOG_SAVED); break;
+    case moto::LOGR_FAILED: app->setLinkToast(ui::App::TOAST_LOG_FAIL); break;
+    case moto::LOGR_DUMPED: app->setLinkToast(ui::App::TOAST_LOG_SENT); break;
     default: break;
   }
 
   // --- yêu cầu khác từ giao diện ---
-  if (app.takeBrightnessChanged()) applyBrightness();
-  if (app.takeCalibrateRequest()) {
+  if (app->takeBrightnessChanged()) applyBrightness();
+  if (app->takeCalibrateRequest()) {
     runCalibration();
-    app.forceFull();
+    app->forceFull();
   }
-  if (app.takeSaveRequest(now)) saveConfig();
+  if (app->takeSaveRequest(now)) saveConfig();
 
   // --- vẽ ---
-  app.render();
+  if (g_qrSince) return;          // màn hình ghép nối đang che
+  app->render();
   pushDirty();
 }
