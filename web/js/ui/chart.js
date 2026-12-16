@@ -1,8 +1,8 @@
 // chart.js - biểu đồ cuộn theo thời gian, chạm để đọc giá trị tại một thời điểm, kèm bảng thấp/trung bình/cao.
 import { h, fill } from './dom.js';
 import { metricInfo, fmt, unitOf } from '../core/metrics.js';
+import { COLORS, drawSeries, timeAt } from './chartdraw.js';
 
-const COLORS = ['#2f6fed', '#e8590c', '#12996a', '#9c36b5', '#d6336c'];
 const MAX_LINES = 5;
 const SPANS = [30, 60, 300];
 
@@ -53,46 +53,22 @@ export const chartPage = {
     }
     drawLegend(); drawTable();
 
-    const setCursor = (e) => { const r = canvas.getBoundingClientRect(); const f = (e.clientX - r.left - 6) / (r.width - 12); cursor = tEnd() - span + Math.max(0, Math.min(1, f)) * span; drawTable(); };
+    const setCursor = (e) => { cursor = timeAt(canvas, e.clientX, tEnd() - span, tEnd()); drawTable(); };
     canvas.addEventListener('pointerdown', setCursor);
     canvas.addEventListener('pointermove', setCursor);
     canvas.addEventListener('pointerleave', () => { cursor = null; drawTable(); });
 
-    const g = canvas.getContext('2d');
     let raf = 0, alive = true, lastTable = 0;
-    const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
     function frame(ts) {
       if (!alive) return;
       raf = requestAnimationFrame(frame);
-      const dpr = window.devicePixelRatio || 1, W = canvas.clientWidth, H = canvas.clientHeight;
-      if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) { canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr); }
-      g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-      const padL = 6, padR = 6, padT = 10, padB = 22, pw = W - padL - padR, ph = H - padT - padB;
       const end = tEnd(), t0 = end - span;
-      g.strokeStyle = css('--line'); g.fillStyle = css('--dim'); g.lineWidth = 1; g.font = '600 11px system-ui';
-      for (let i = 0; i <= 4; i++) { const y = Math.round(padT + ph * i / 4) + .5; g.beginPath(); g.moveTo(padL, y); g.lineTo(W - padR, y); g.stroke(); }
-      for (let i = 0; i <= 3; i++) {
-        g.textAlign = i === 0 ? 'left' : i === 3 ? 'right' : 'center';
-        g.fillText(i === 3 ? 'bây giờ' : '-' + Math.round(span * (1 - i / 3)) + ' s', padL + pw * i / 3, H - 7);
-      }
-      sel.forEach((id, ci) => {
-        const ring = store.hist[id]; if (!ring) return;
-        const m = metricInfo(id), color = COLORS[ci % COLORS.length];
-        const pts = [];
-        ring.each((t, v) => { if (t >= t0 - 1 && t <= end) pts.push([padL + (t - t0) / span * pw, padT + ph * (1 - Math.max(0, Math.min(1, (v - m.min) / (m.max - m.min)))), t]); });
-        if (!pts.length) return;
-        const path = new Path2D();
-        pts.forEach(([x, y, t], i) => { if (!i || t - pts[i - 1][2] > 1.5) path.moveTo(x, y); else path.lineTo(x, y); });
-        if (sel.length === 1) {
-          const area = new Path2D(path); area.lineTo(pts[pts.length - 1][0], padT + ph); area.lineTo(pts[0][0], padT + ph); area.closePath();
-          g.globalAlpha = .12; g.fillStyle = color; g.fill(area); g.globalAlpha = 1;
-        }
-        g.strokeStyle = color; g.lineWidth = 2.2; g.lineJoin = 'round'; g.lineCap = 'round'; g.stroke(path);
+      const series = sel.map((id, ci) => {
+        const m = metricInfo(id), points = [];
+        store.hist[id]?.each((t, v) => { if (t >= t0 - 1 && t <= end) points.push([t, v]); });
+        return { points, min: m.min, max: m.max, color: COLORS[ci % COLORS.length] };
       });
-      if (cursor != null && cursor >= t0) {
-        const x = padL + (cursor - t0) / span * pw;
-        g.strokeStyle = css('--muted'); g.lineWidth = 1; g.setLineDash([4, 4]); g.beginPath(); g.moveTo(x, padT); g.lineTo(x, padT + ph); g.stroke(); g.setLineDash([]);
-      }
+      drawSeries(canvas, { series, t0, t1: end, cursor, labels: [0, 1, 2, 3].map((i) => (i === 3 ? 'bây giờ' : '-' + Math.round(span * (1 - i / 3)) + ' s')) });
       if (ts - lastTable > 500) { lastTable = ts; drawTable(); }
     }
     raf = requestAnimationFrame(frame);

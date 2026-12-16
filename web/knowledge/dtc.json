@@ -1,4 +1,34 @@
 {
-  "_note": "Kho kiến thức mã lỗi. Khóa là mã dạng 'chính-phụ' đúng như ECU trả về (ví dụ \"12-1\"). Chỉ thêm mục đã được đối chiếu với tài liệu hoặc xe thật; mục chưa chắc thì để trống để giao diện nói thẳng là chưa có mô tả.",
-  "codes": {}
+  "_note": "Mã lỗi PGM-FI Honda. Khóa là 'chính-phụ' đúng như ECU trả về. Tên mã theo bảng chung của Honda (thư viện eculib/HondaECU), đối chiếu với mục lục mã lỗi trong sách sửa chữa. 'effect' là phản ứng ghi trong sách của một dòng Honda khác (CBF190), chỉ để tham khảo.",
+  "sources": {
+    "eculib": { "title": "eculib/HondaECU: bảng mã lỗi", "url": "https://github.com/Pongmi04/eculib/blob/master/eculib/honda.py" },
+    "sm": { "title": "Sách sửa chữa Honda CBF190: mục lục mã lỗi PGM-FI", "url": "https://www.pieces-honda.ca/thumbs/pdf_url/img/sav/SAV_CBF190WH_G/2500_2500/0089.pdf" },
+    "ab125": { "title": "Thử thật trên Air Blade 125 2023 (quangvd917/ab125-kline)", "url": "https://github.com/quangvd917/ab125-kline/blob/main/docs/protocol.md" }
+  },
+  "codes": {
+    "1-1":  { "name": "Cảm biến áp suất đường nạp (MAP): điện áp thấp", "effect": "Động cơ vẫn chạy được", "src": ["eculib", "sm"] },
+    "1-2":  { "name": "Cảm biến áp suất đường nạp (MAP): điện áp cao", "effect": "Động cơ vẫn chạy được", "src": ["eculib", "sm"] },
+    "2-1":  { "name": "Cảm biến MAP hoạt động bất thường", "src": ["eculib"] },
+    "7-1":  { "name": "Cảm biến nhiệt độ động cơ: điện áp thấp", "effect": "Khó khởi động khi máy nguội", "src": ["eculib", "sm"] },
+    "7-2":  { "name": "Cảm biến nhiệt độ động cơ: điện áp cao", "effect": "Khó khởi động khi máy nguội", "src": ["eculib", "sm"] },
+    "8-1":  { "name": "Cảm biến vị trí bướm ga (TP): điện áp thấp", "effect": "Tăng tốc kém", "src": ["eculib", "sm", "ab125"] },
+    "8-2":  { "name": "Cảm biến vị trí bướm ga (TP): điện áp cao", "effect": "Tăng tốc kém", "src": ["eculib", "sm"] },
+    "9-1":  { "name": "Cảm biến nhiệt độ khí nạp (IAT): điện áp thấp", "effect": "Động cơ vẫn chạy được", "src": ["eculib", "sm"] },
+    "9-2":  { "name": "Cảm biến nhiệt độ khí nạp (IAT): điện áp cao", "effect": "Động cơ vẫn chạy được", "src": ["eculib", "sm"] },
+    "11-1": { "name": "Cảm biến tốc độ: không có tín hiệu", "src": ["eculib"] },
+    "12-1": { "name": "Mạch kim phun bị lỗi", "effect": "Động cơ không nổ; kim phun, bơm xăng và đánh lửa bị ngắt", "src": ["eculib", "sm"] },
+    "18-1": { "name": "Cảm biến trục cam: không có tín hiệu", "src": ["eculib"] },
+    "19-1": { "name": "Cảm biến trục khuỷu: không có tín hiệu", "src": ["eculib"] },
+    "21-1": { "name": "Cảm biến oxy bị lỗi", "effect": "Động cơ vẫn chạy được", "src": ["eculib", "sm"] },
+    "23-1": { "name": "Bộ sấy cảm biến oxy bị lỗi", "src": ["eculib"] },
+    "29-1": { "name": "Mạch van điều khiển cầm chừng (IACV) bị lỗi", "effect": "Dễ chết máy, khó khởi động, cầm chừng không đều", "src": ["eculib", "sm"] },
+    "33-2": { "name": "Bộ nhớ EEPROM trong ECU bị lỗi", "effect": "Dễ chết máy, khó khởi động; không lưu và không xóa được mã lỗi", "src": ["eculib", "sm"] },
+    "54-1": { "name": "Cảm biến nghiêng đổ: điện áp thấp", "effect": "Động cơ vẫn chạy; chức năng tự tắt máy khi đổ không hoạt động", "src": ["eculib", "sm"] },
+    "54-2": { "name": "Cảm biến nghiêng đổ: điện áp cao", "effect": "Động cơ vẫn chạy; chức năng tự tắt máy khi đổ không hoạt động", "src": ["eculib", "sm"] },
+    "86-1": { "name": "Lỗi truyền thông nối tiếp", "src": ["eculib"] }
+  },
+  "models": {
+    "vision": { "7-1": "Vision làm mát bằng không khí nên mã 7 ứng với cảm biến nhiệt độ dầu (EOT).", "7-2": "Vision làm mát bằng không khí nên mã 7 ứng với cảm biến nhiệt độ dầu (EOT)." },
+    "ab": { "7-1": "Air Blade làm mát bằng dung dịch: đây là cảm biến nhiệt độ nước làm mát (ECT).", "7-2": "Air Blade làm mát bằng dung dịch: đây là cảm biến nhiệt độ nước làm mát (ECT)." }
+  }
 }

@@ -6,7 +6,14 @@ import { Session } from '../../web/js/core/session.js';
 import { Store } from '../../web/js/store/store.js';
 import { SimTransport, SimDevice } from '../../web/js/transports/sim.js';
 import { ReplayTransport } from '../../web/js/transports/replay.js';
-import { level, fmt } from '../../web/js/core/metrics.js';
+import { level, fmt, setLimits, metricInfo } from '../../web/js/core/metrics.js';
+import { AlarmMonitor } from '../../web/js/core/alarm.js';
+import { TILE_IDS, normalizeLayout, visibleTiles, moveTile } from '../../web/js/core/layout.js';
+import { CONF, PROTOCOL, gensFor, findByEcm, normEcm, yearsOf } from '../../web/js/core/library.js';
+import { buildReport } from '../../web/js/core/report.js';
+import { Recorder, MemoryBackend, sessionToJsonl, sessionToCsv, series } from '../../web/js/store/sessions.js';
+import { Vehicles } from '../../web/js/store/vehicles.js';
+import fs from 'node:fs';
 
 let pass = 0, fail = 0;
 const tests = [];
@@ -72,7 +79,7 @@ test('luồng ECU: dò -> nối -> có số liệu, đọc mã lỗi', async () 
   assert.ok(st.latest.rpm.v > 1000 && st.latest.rpm.v < 9000);
   assert.equal(st.latest.o2.cand, true); assert.equal(st.latest.rpm.cand, false);   // ứng viên được gắn cờ
   await until(() => st.dtc?.read);
-  assert.deepEqual(st.dtc.cur, ['12-1', '21-1']); assert.deepEqual(st.dtc.sto, ['13-1']);
+  assert.deepEqual(st.dtc.cur, ['12-1', '21-1']); assert.deepEqual(st.dtc.sto, ['8-1']);
   assert.ok(st.hist.rpm.len > 0);
   await s.disconnect();
 });
@@ -118,6 +125,140 @@ test('SimDevice chạy độc lập, bỏ qua loại thông điệp lạ', () =>
   const out = []; const dev = new SimDevice((x) => out.push(JSON.parse(x)));
   dev.receive('{"t":"tuong_lai","x":1}\n{"t":"hi","proto":1}\n');
   assert.equal(out[0].t, 'hello'); dev.stop();
+});
+
+const WEB = new URL('../../web/', import.meta.url);
+const readText = (p) => fs.readFileSync(new URL(p, WEB), 'utf8');
+const readJson = (p) => JSON.parse(readText(p));
+
+test('ngưỡng người dùng: đè được, tắt được, trả về mặc định', () => {
+  setLimits({ ect: { warnFrom: 95 }, batt: { warnBelow: null, badBelow: null } });
+  assert.equal(level('ect', 96), 'warn'); assert.equal(level('batt', 10), 'ok');
+  assert.equal(metricInfo('ect').badFrom, 115);
+  setLimits({});
+  assert.equal(level('ect', 96), 'ok'); assert.equal(level('batt', 10), 'bad');
+});
+test('báo động: phải giữ đủ lâu, nhắc lại khi nguy hiểm, tự xóa khi bình thường', () => {
+  const a = new AlarmMonitor({ hold: 800, rearm: 3000, repeat: 4000 });
+  assert.equal(a.update({ ect: 'warn' }, 0), null);
+  assert.equal(a.update({ ect: 'ok' }, 400), null);                 // vọt ngắn: bỏ qua
+  assert.equal(a.update({ ect: 'warn' }, 1000), null);
+  assert.deepEqual(a.update({ ect: 'warn' }, 1900), { level: 'warn', ids: ['ect'] });
+  assert.equal(a.update({ ect: 'warn' }, 9000), null);              // mức cảnh báo chỉ kêu một lần
+  a.update({ ect: 'bad' }, 10000);
+  assert.equal(a.update({ ect: 'bad' }, 10900).level, 'bad');
+  assert.equal(a.update({ ect: 'bad' }, 12000), null);
+  assert.equal(a.update({ ect: 'bad' }, 15000).level, 'bad');       // nhắc lại
+  a.update({ ect: 'ok' }, 16000); a.update({ ect: 'ok' }, 19500);
+  a.update({ ect: 'warn' }, 20000);
+  assert.equal(a.update({ ect: 'warn' }, 21000).level, 'warn');     // đã xóa nên báo lại
+});
+test('bố cục: dữ liệu hỏng vẫn ra bố cục đủ ô; kéo đổi chỗ; không lặp ô trên đồng hồ', () => {
+  const l = normalizeLayout({ gauge: 'xx', order: ['batt', 'batt', 'khong_co'], wide: ['ect'] });
+  assert.equal(l.gauge, 'rpm'); assert.equal(l.order[0], 'batt'); assert.equal(l.order.length, TILE_IDS.length);
+  assert.ok(!visibleTiles(l).includes('rpm')); assert.ok(!visibleTiles(l).includes('speed'));
+  assert.deepEqual(moveTile(l, 'ect', 'batt').order.slice(0, 2), ['ect', 'batt']);
+  assert.ok(visibleTiles(normalizeLayout({ gauge: 'ect', hidden: [] })).includes('rpm'));
+});
+test('thư viện xe: nguồn, mã ECM, năm và bố cục đều nhất quán', () => {
+  const db = readJson('knowledge/vehicles.json');
+  const srcs = [];
+  const seen = new Set();
+  for (const g of db.generations) {
+    assert.ok(db.models.some((m) => m.id === g.model), g.id);
+    assert.ok(g.to == null || g.to >= g.from, g.id);
+    assert.ok(PROTOCOL[g.protocol.status], g.id);
+    g.milestones.forEach((x) => srcs.push(...x.src)); g.engines.forEach((x) => srcs.push(...x.src));
+    g.service.forEach((x) => srcs.push(...x[2])); srcs.push(...(g.protocol.src || []));
+    for (const id of g.protocol.layouts || []) assert.ok(db.layouts[id], id);
+    for (const e of g.ecus) {
+      assert.ok(CONF[e.conf], e.part); assert.ok(e.src.length, 'ECU phải có nguồn: ' + e.part);
+      srcs.push(...e.src);
+      if (e.ecmId != null) { assert.equal(normEcm(e.ecmId), e.ecmId, e.part); assert.ok(!seen.has(e.ecmId), 'trùng ' + e.ecmId); seen.add(e.ecmId); }
+    }
+  }
+  Object.values(db.layouts).forEach((l) => srcs.push(...l.src)); db.guides.forEach((x) => srcs.push(...x.src));
+  for (const id of srcs) assert.ok(db.sources[id], 'thiếu nguồn ' + id);
+  for (const s of Object.values(db.sources)) { assert.match(s.url, /^https?:\/\//); assert.ok(CONF[s.kind], s.kind); }
+  assert.equal(findByEcm(db, '01 03 FD 11 01').ecu.part, 'K2CA-V11-V01');
+  assert.equal(findByEcm(db, '39 10 K0 5 0'), null);
+  assert.deepEqual(gensFor(db, 'vision', 2020).map((g) => g.id), ['vs2', 'vs3']);
+  assert.equal(yearsOf(db, 'ab', 2026).at(-1), 2007);
+});
+test('thư viện xe: bố cục AB2023 và ECM ID khớp với firmware', () => {
+  const db = readJson('knowledge/vehicles.json');
+  const cpp = fs.readFileSync(new URL('../firmware/MotoECU/src/profiles/profile_db.cpp', WEB), 'utf8');
+  const block = cpp.match(/kAb2023\[\] = \{([\s\S]*?)\};/)[1];
+  const fw = [...block.matchAll(/SGN_\w+,\s*(\d+),\s*(\d+),[^}]*?CONF_(\w+)/g)].map((m) => ({ off: +m[1], len: +m[2], conf: m[3].toLowerCase() }));
+  const rows = db.layouts.ab2023_t17.rows.map(([b, , , conf]) => { const d = b.match(/\d+/g).map(Number); return { off: d[0], len: (d[1] ?? d[0]) - d[0] + 1, conf }; });
+  assert.deepEqual(rows, fw);
+  for (const m of cpp.matchAll(/\{\{(0x01, 0x0[34][^}]*)\},[^"]*"[^"]*",\s*"(K2C[\w-]+)/g)) {
+    const id = m[1].split(',').map((x) => x.trim().slice(2)).join('').toUpperCase();
+    assert.equal(findByEcm(db, id).ecu.part, m[2]);
+  }
+});
+test('mã lỗi: mọi mục có tên và nguồn', () => {
+  const k = readJson('knowledge/dtc.json');
+  for (const [c, x] of Object.entries(k.codes)) {
+    assert.match(c, /^\d{1,3}-\d$/); assert.ok(x.name, c); assert.ok(x.src.length, c);
+    for (const s of x.src) assert.ok(k.sources[s], s);
+  }
+});
+test('phiên đo: tự lưu khi ECU gửi số liệu, đóng phiên khi ngắt, phát lại được', async () => {
+  const backend = new MemoryBackend();
+  const s = new Session(), st = new Store(); st.attach(s);
+  const rec = new Recorder(backend, { flushMs: 200 });
+  rec.attach(s, { vehicle: () => ({ id: 'v1', name: 'Xe thử', model: 'ab', year: 2023 }) });
+  await s.connect(SimTransport, { scenario: 'fault' });
+  await until(() => s.state === 'ready');
+  await wait(300);
+  assert.equal((await rec.list()).length, 0);                      // chưa nối ECU thì không lưu
+  await s.command('ecu_connect'); await until(() => st.link?.state === 'connected', 5000);
+  await wait(1500);
+  await s.command('ecu_disconnect'); await until(() => !rec.cur);
+  await rec.idle();
+  const [meta] = await rec.list();
+  const rows = await rec.rows(meta.id);
+  assert.equal(rows.length, meta.count); assert.ok(meta.count >= 10);
+  assert.equal(meta.sim, true); assert.equal(meta.vehicle.name, 'Xe thử'); assert.deepEqual(meta.dtc.cur, ['12-1', '21-1']);
+  assert.ok(meta.stats.rpm.hi >= meta.stats.rpm.lo); assert.ok(meta.ecm);
+  assert.equal(series(meta, rows, 'rpm').length, rows.length);
+  assert.equal(sessionToCsv(meta, rows).trim().split('\n').length, rows.length + 1);
+  await s.disconnect();
+
+  const s2 = new Session(), st2 = new Store(); st2.attach(s2);
+  const rec2 = new Recorder(backend); rec2.attach(s2);
+  let live = 0; s2.on('live', () => live++);
+  await s2.connect(ReplayTransport, { text: sessionToJsonl(meta, rows), name: 'x', speed: 20 });
+  await until(() => s2.state === 'closed', 5000);
+  assert.equal(live, rows.length);
+  assert.equal((await rec2.list()).length, 1);                     // phát lại không tạo phiên mới
+  await rec2.remove(meta.id);
+  assert.equal((await rec2.list()).length, 0); assert.equal((await backend.rows(meta.id)).length, 0);
+});
+test('hồ sơ xe: thêm, chọn, sửa, xóa và còn lại sau khi mở lại', () => {
+  const mem = new Map(), storage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) };
+  const v = new Vehicles(storage);
+  const a = v.save({ name: 'A', model: 'ab', year: 2023 }), b = v.save({ name: 'B', model: 'vision', year: 2021 });
+  assert.equal(v.active().id, a.id);
+  v.setActive(b.id); v.save({ ...a, name: 'A2' });
+  const again = new Vehicles(storage);
+  assert.equal(again.list.length, 2); assert.equal(again.active().name, 'B'); assert.equal(again.list[0].name, 'A2');
+  again.remove(b.id); assert.equal(again.active().id, a.id);
+});
+test('báo cáo: ghi rõ dữ liệu mô phỏng, mã lỗi và giá trị chưa kiểm chứng', () => {
+  const rep = buildReport({
+    hello: { sim: true, dev: 'x', fw: '1' }, link: { state: 'connected' }, dtc: { read: true, cur: ['12-1'], sto: [] },
+    latest: { o2: { ok: true, v: 0.5, cand: true }, batt: { ok: true, v: 10.5 } }, metrics: ['o2', 'batt'], kb: readJson('knowledge/dtc.json'), note: 'thử',
+  });
+  const flat = JSON.stringify(rep);
+  assert.equal(rep.simulated, true);
+  assert.match(flat, /Mạch kim phun/); assert.match(flat, /chưa kiểm chứng/); assert.match(flat, /nguy hiểm/); assert.match(flat, /Chưa chọn hồ sơ xe/);
+});
+test('chạy offline: sw.js tải sẵn đủ mọi tệp của trang', () => {
+  const sw = readText('sw.js');
+  const walk = (d) => fs.readdirSync(new URL(d + '/', WEB), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(d + '/' + e.name) : [d + '/' + e.name]));
+  for (const f of ['js', 'css', 'knowledge', 'icons'].flatMap(walk)) assert.ok(sw.includes(`'${f}'`), 'sw.js thiếu ' + f);
 });
 
 for (const [name, fn] of tests) {

@@ -1,0 +1,14 @@
+{
+  "_note": "Giải thích từng chỉ số: nó là gì và nhìn vào để làm gì. Đây là kiến thức chung về động cơ phun xăng; con số riêng của từng đời xe nằm trong vehicles.json.",
+  "rpm":   { "what": "Số vòng quay của trục khuỷu trong một phút.", "watch": "Khi máy nóng và không ga, vòng tua nên đứng đều ở mức cầm chừng. Sách Air Blade và Vision ghi 1.700 ± 100 vòng/phút." },
+  "ect":   { "what": "Nhiệt độ động cơ do cảm biến báo về ECU. Xe làm mát bằng dung dịch đo nước làm mát; xe làm mát bằng không khí đo dầu.", "watch": "Tăng dần khi khởi động nguội rồi ổn định. Tăng liên tục khi dừng lâu là dấu hiệu cần kiểm tra hệ thống làm mát." },
+  "iat":   { "what": "Nhiệt độ không khí đi vào động cơ. ECU dùng nó để hiệu chỉnh lượng xăng.", "watch": "Máy nguội để lâu thì số này gần bằng nhiệt độ ngoài trời. Lệch xa là nên kiểm tra cảm biến." },
+  "tps":   { "what": "Độ mở bướm ga, theo tay ga của bạn.", "watch": "Buông ga phải về mức thấp nhất, vặn từ từ thì tăng đều, không nhảy giật." },
+  "map":   { "what": "Áp suất trong đường nạp sau bướm ga, phản ánh tải của động cơ.", "watch": "Thấp khi không ga, tăng khi mở ga. Cao bất thường ở cầm chừng có thể do hở đường nạp." },
+  "o2":    { "what": "Điện áp từ cảm biến oxy trên đường xả, cho biết hòa khí đang đậm hay nhạt.", "watch": "Khi máy nóng và cảm biến làm việc bình thường, điện áp dao động qua lại giữa thấp và cao." },
+  "batt":  { "what": "Điện áp nguồn mà ECU đo được.", "watch": "Máy tắt cho biết tình trạng bình; máy nổ cho biết bộ sạc có đang nạp hay không. Ngưỡng cảnh báo trong Cài đặt là mặc định của trang này, bạn chỉnh được." },
+  "speed": { "what": "Tốc độ xe theo cảm biến tốc độ.", "watch": "So với đồng hồ xe để biết ECU có nhận đúng tín hiệu." },
+  "inj":   { "what": "Thời gian kim phun mở trong mỗi chu kỳ.", "watch": "Dài hơn khi mở ga hoặc máy còn nguội." },
+  "ign":   { "what": "Góc đánh lửa sớm so với điểm chết trên.", "watch": "ECU tự thay đổi theo vòng tua và tải." },
+  "dtc":   { "what": "Số mã lỗi đang hoạt động trong ECU.", "watch": "Khác 0 thì mở trang Mã lỗi để xem chi tiết." }
+}

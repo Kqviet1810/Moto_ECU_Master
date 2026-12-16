@@ -14,8 +14,15 @@ export const METRICS = {
   dtc:   { name: 'Số mã lỗi',         short: 'DTC',   unit: '',          min: 0,   max: 10,    dec: 0 },
 };
 
+// Ngưỡng do người dùng chỉnh trong Cài đặt; null = tắt ngưỡng đó.
+let limits = {};
+export const LIMIT_METRICS = ['ect', 'batt', 'rpm', 'speed', 'iat'];
+export function setLimits(o) { limits = o || {}; }
+
 export function metricInfo(id) {
-  return METRICS[id] || { name: id, short: id.toUpperCase(), unit: '', min: 0, max: 100, dec: 1 };
+  const base = METRICS[id] || { name: id, short: id.toUpperCase(), unit: '', min: 0, max: 100, dec: 1 };
+  const o = limits[id];
+  return o ? { ...base, ...o } : base;
 }
 
 export function level(id, v) {

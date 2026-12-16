@@ -6,7 +6,7 @@ import { LineJsonCodec, PROTO_VERSION, DEFAULT_METRICS, CMDS } from '../core/pro
 
 const SCENARIOS = {
   normal:   { label: 'Chạy bình thường', dtc: [], overheat: false },
-  fault:    { label: 'Có mã lỗi',        dtc: ['12-1', '21-1'], sto: ['13-1'], overheat: false },
+  fault:    { label: 'Có mã lỗi',        dtc: ['12-1', '21-1'], sto: ['8-1'], overheat: false },
   overheat: { label: 'Quá nhiệt',        dtc: ['7-1'], overheat: true },
 };
 export const SIM_SCENARIOS = Object.fromEntries(Object.entries(SCENARIOS).map(([k, v]) => [k, v.label]));

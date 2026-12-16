@@ -6,22 +6,54 @@ import { livePage, STATE } from './ui/live.js';
 import { chartPage } from './ui/chart.js';
 import { dtcPage } from './ui/dtc.js';
 import { ecuPage } from './ui/ecu.js';
-import { logPage } from './ui/log.js';
+import { historyPage } from './ui/history.js';
+import { bigPage } from './ui/big.js';
+import { reportPage } from './ui/report.js';
 import { connectPage } from './ui/connect.js';
 import { settingsPage } from './ui/settings.js';
 import { transportById } from './transports/index.js';
+import { Recorder } from './store/sessions.js';
+import { openBackend } from './store/idb.js';
+import { Vehicles } from './store/vehicles.js';
+import { AlarmMonitor } from './core/alarm.js';
+import { level } from './core/metrics.js';
+import { unlockSound, beep, buzz } from './ui/sound.js';
+import './ui/install.js';
 
 const session = new Session();
 const store = new Store();
 store.attach(session);
+const vehicles = new Vehicles();
+const recorder = new Recorder(await openBackend());
+recorder.enabled = store.settings.autoSave;
+recorder.attach(session, { vehicle: () => vehicles.active() });
+recorder.on('error', (e) => store.log('err', 'Không lưu được phiên đo: ' + (e?.message || e)));
+store.on('settings', (k, v) => { if (k === 'autoSave') { if (!v) recorder.end(); recorder.enabled = v; } });
+window.addEventListener('pagehide', () => recorder.flush());
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') recorder.flush(); });
+
+// ---- báo động khi vượt ngưỡng ----
+const alarm = new AlarmMonitor();
+window.addEventListener('pointerdown', () => { if (store.settings.sound) unlockSound(); }, { capture: true });
+session.on('link', (x) => { if (x.state !== 'connected') alarm.reset(); });
+session.on('state', (s) => { if (s !== 'ready') alarm.reset(); });
+store.on('live', (f) => {
+  if (session.transportId === 'replay') return;
+  const levels = {};
+  for (const [id, x] of Object.entries(f.values)) if (id !== 'dtc') levels[id] = x.ok ? level(id, x.v) : 'none';
+  const ev = alarm.update(levels, performance.now());
+  if (!ev) return;
+  if (store.settings.sound) beep(ev.level);
+  if (store.settings.vibrate) buzz(ev.level);
+});
 
 // Trang hiện trên thanh tab theo thứ tự; trang hidden chỉ vào bằng liên kết. Thêm trang mới = thêm vào mảng này.
-const pages = [livePage, chartPage, dtcPage, ecuPage, logPage, connectPage, settingsPage];
+const pages = [livePage, chartPage, dtcPage, ecuPage, historyPage, connectPage, settingsPage, bigPage, reportPage];
 const view = document.getElementById('view');
 const tabs = document.getElementById('tabs');
 
 const ctx = {
-  session, store,
+  session, store, vehicles, recorder, args: [],
   go: (id) => { location.hash = '#/' + id; },
   toast(msg, bad = false) {
     const el = document.getElementById('toast'); el.textContent = msg; el.className = 'show' + (bad ? ' bad' : '');
@@ -49,14 +81,17 @@ document.getElementById('btn-settings').append(icon('gear'));
 // ---- định tuyến ----
 let current = null, unmount = null;
 function route() {
-  const id = (location.hash.match(/^#\/([a-z]+)/) || [])[1] || (session.state === 'ready' ? 'live' : 'connect');
+  const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
+  const id = parts[0] || (session.state === 'ready' ? 'live' : 'connect');
   const page = pages.find((p) => p.id === id) || livePage;
-  if (current === page) return;
+  const key = [page.id, ...parts.slice(1)].join('/');
+  if (current === key) return;
   if (unmount) { try { unmount(); } catch (e) { console.error(e); } }
   clear(view); view.scrollTop = 0;
-  current = page;
+  current = key;
+  ctx.args = parts.slice(1).map(decodeURIComponent);
   unmount = page.mount(view, ctx);
-  tabs.querySelectorAll('.tab').forEach((a) => { if (a.dataset.id === page.id) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  tabs.querySelectorAll('.tab').forEach((x) => { if (x.dataset.id === page.id) x.setAttribute('aria-current', 'page'); else x.removeAttribute('aria-current'); });
 }
 window.addEventListener('hashchange', route);
 
@@ -79,8 +114,9 @@ function paintStatus() {
     chipEcu.querySelector('.dot').className = 'dot ' + (st === 'connected' ? 'good' : st === 'probing' ? 'warn blink' : st === 'idle' ? '' : 'bad');
     chipEcu.querySelector('.chip-text').textContent = 'ECU';   // chấm màu đã nói trạng thái
   }
-  // Banner: nguồn mô phỏng luôn phải nói rõ; mất tín hiệu cũng vậy.
-  if (store.hello?.sim && on) { banner.hidden = false; banner.className = ''; banner.textContent = 'Dữ liệu mô phỏng, không phải xe thật'; }
+  // Banner: dữ liệu phát lại hay mô phỏng luôn phải nói rõ; mất tín hiệu cũng vậy.
+  if (session.transportId === 'replay' && on) { banner.hidden = false; banner.className = ''; banner.textContent = store.hello?.sim ? 'Đang phát lại dữ liệu mô phỏng' : 'Đang phát lại dữ liệu đã lưu, không phải số trực tiếp'; }
+  else if (store.hello?.sim && on) { banner.hidden = false; banner.className = ''; banner.textContent = 'Dữ liệu mô phỏng, không phải xe thật'; }
   else if (s === 'stalled') { banner.hidden = false; banner.className = 'bad'; banner.textContent = 'Không nhận được dữ liệu từ thiết bị. Số liệu đang hiển thị là số cũ.'; }
   else if (s === 'closed') { banner.hidden = false; banner.className = 'bad'; banner.textContent = 'Đã mất kết nối với thiết bị. Chạm vào góc phải trên để nối lại.'; }
   else banner.hidden = true;
@@ -88,7 +124,7 @@ function paintStatus() {
 session.on('state', paintStatus); session.on('rtt', paintStatus); store.on('link', paintStatus); store.on('hello', paintStatus);
 
 session.on('hello', () => { if (!location.hash || location.hash === '#/connect') ctx.go('live'); });
-session.on('closed', (why) => { ctx.toast('Mất kết nối' + (why ? ': ' + why : ''), true); });
+session.on('closed', (why) => { if (session.transportId === 'replay') ctx.toast('Đã phát lại hết'); else ctx.toast('Mất kết nối' + (why ? ': ' + why : ''), true); });
 session.on('warn', (w) => ctx.toast(w, true));
 
 // ---- giữ sáng màn hình khi đang nối ----
@@ -109,7 +145,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 }
 
 route(); paintStatus();
-window.moto = { session, store, ctx, transportById };   // tiện gỡ lỗi trong console
+window.moto = { session, store, ctx, vehicles, recorder, transportById };   // tiện gỡ lỗi trong console
 
 // ---- chế độ demo: mở trang với ?demo (hoặc ?demo=fault|overheat) để tự nối thiết bị ảo và ECU ảo, không cần board ----
 const demo = new URLSearchParams(location.search).get('demo');

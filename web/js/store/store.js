@@ -1,12 +1,15 @@
 // store.js - trạng thái dùng chung: giá trị mới nhất, lịch sử cho biểu đồ, nhật ký, bản ghi để xuất, cài đặt.
 import { Emitter } from '../core/emitter.js';
 import { DEFAULT_METRICS } from '../core/protocol.js';
+import { setLimits } from '../core/metrics.js';
+import { normalizeLayout } from '../core/layout.js';
 
 const HIST_CAP = 6000;      // 10 phút ở 10 Hz
 const LOG_CAP = 600;
 const REC_CAP = 40000;
 
-const DEFAULTS = { fahrenheit: false, hz: 10, wakeLock: true, theme: 'light', chart: ['rpm', 'tps', 'ect'], chartSpan: 60 };
+const DEFAULTS = { fahrenheit: false, hz: 10, wakeLock: true, theme: 'light', chart: ['rpm', 'tps', 'ect'], chartSpan: 60,
+  layout: null, big: ['rpm', 'ect', 'batt', 'speed'], limits: {}, sound: true, vibrate: true, autoSave: true };
 
 class Ring {
   constructor(n) { this.t = new Float64Array(n); this.v = new Float32Array(n); this.n = n; this.head = 0; this.len = 0; }
@@ -27,10 +30,12 @@ export class Store extends Emitter {
     this.logs = []; this.rec = [];
     this.recording = true;
     this.settings = { ...DEFAULTS, ...this._load() };
+    this.settings.layout = normalizeLayout(this.settings.layout);
+    setLimits(this.settings.limits);
     this._resetHist();
   }
   _load() { try { return JSON.parse(localStorage.getItem('moto.settings.v2') || '{}'); } catch { return {}; } }
-  set(k, v) { this.settings[k] = v; try { localStorage.setItem('moto.settings.v2', JSON.stringify(this.settings)); } catch { } this.emit('settings', k, v); }
+  set(k, v) { this.settings[k] = v; if (k === 'limits') setLimits(v); try { localStorage.setItem('moto.settings.v2', JSON.stringify(this.settings)); } catch { } this.emit('settings', k, v); }
 
   _resetHist() { this.hist = {}; this.range = {}; this.metrics.forEach((id) => { this.hist[id] = new Ring(HIST_CAP); }); }
 

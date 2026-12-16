@@ -41,6 +41,9 @@ Những điều chưa kiểm chứng: Web Serial trên Android Chrome, WebUSB v�
 
 ### Thứ tự người dùng chốt: làm web trước, giao thức sau
 - Web 0.2 (2026-12-16): làm lại giao diện theo góp ý (nền sáng, bo tròn, đồng hồ cung, ô chỉ số có đồ thị nhỏ). Chờ người dùng góp ý tiếp.
+- **Web 0.3** (2026-12-16): chỉnh bố cục trang Số liệu; chế độ số lớn; tự lưu phiên đo (IndexedDB) kèm mở lại, phát lại, xuất; ngưỡng cảnh báo chỉnh được có tiếng và rung; báo cáo cho thợ (in PDF, ảnh); hồ sơ xe; thư viện đời xe và ECU cho Air Blade và Vision; giải thích chỉ số và mã lỗi; icon cài ứng dụng và mã QR. Kiểm thử Node 22 mục.
+  Dữ liệu ở `web/knowledge/`: mỗi mục có nguồn và mức tin cậy, **không điền đoán**. Còn thiếu: ECM ID của Air Blade 2024–2026, mã ECU Vision 2025–2026, nhiều thông số đời trước 2019, một số mốc thời gian chưa gắn đường dẫn nguồn, và **chỉ bố cục bảng 0x17 của AB125 2023 là đã kiểm trên xe thật**. Sửa `ab2023_t17` trong firmware thì sửa cả `vehicles.json` (có kiểm thử đối chiếu).
+  Thêm tệp vào `web/` thì phải thêm vào danh sách `FILES` trong `sw.js` (có kiểm thử nhắc).
 - Dàn ý mở rộng giao thức đã trình, **chưa được duyệt**, làm sau:
   A firmware phát giao thức qua USB Serial → B gửi ngay khi ECU trả lời, ưu tiên RPM/TPS, khung nhị phân, trang đo trễ → C BLE + WebUSB → D WiFi phát / nối hotspot điện thoại / WiFi nhà → E USB mạng (NCM, để iPhone dùng cáp) + USB MIDI → F relay, HID, ESP-NOW, WebRTC.
   Đợt E cần nâng Arduino core lên 3.x; NCM trên iPhone chưa kiểm chứng. Câu hỏi còn mở: iPhone cổng USB-C hay Lightning; có cần thêm giao thức phía xe không.

@@ -1,0 +1,285 @@
+{
+  "_note": "Thư viện đời xe và ECU. Mỗi mục có nguồn (src) và mức tin cậy (conf): official = tài liệu Honda; tested = đã thử trên xe thật; thirdparty = cửa hàng phụ tùng, thợ, công cụ bên thứ ba; unclear = nguồn mâu thuẫn hoặc ghi lỗi. Không điền đoán: thiếu thì ghi vào 'gaps'.",
+  "updated": "2026-12-16",
+  "sources": {
+    "hvn-ab-2022": { "kind": "official", "title": "Honda Việt Nam: giới thiệu Air Blade thế hệ mới 2023 (20/05/2022)", "url": "https://www.honda.com.vn/tin-tuc/xe-may/honda-viet-nam-gioi-thieu-air-blade-the-he-moi-2023-tien-phong-manh-luc" },
+    "hvn-ab-page": { "kind": "official", "title": "Honda Việt Nam: trang sản phẩm Air Blade 160/125", "url": "https://www.honda.com.vn/xe-may/san-pham/air-blade-160125" },
+    "hvn-ab-om22": { "kind": "official", "title": "Sách hướng dẫn sử dụng Air Blade 125/160 (2022)", "url": "https://cdn.honda.com.vn/motorbike-manual/September2025/NC8346r3AExXZtAvFuMG.pdf" },
+    "hvn-ab-om25": { "kind": "official", "title": "Sách hướng dẫn sử dụng Air Blade 125/160 (2025)", "url": "https://cdn.honda.com.vn/motorbike-manual/November2025/yGA1ooMcYBDaX4NEkfnH.pdf" },
+    "honda-ab-pc": { "kind": "official", "title": "Honda: danh mục phụ tùng Air Blade 125/160 (bản thị trường Philippines, 2022)", "url": "http://2rom-prd-data.hondamotopub.com/pc/HPI/AirBlade160/2023/AirBlade160_13K2ZP01_0.pdf" },
+    "ab-2019-press": { "kind": "thirdparty", "title": "MotoSaigon: thông cáo Air Blade 150/125 2020 kèm thông số (15/12/2019)", "url": "https://motosaigon.vn/honda-ra-mat-air-blade-150-125-2020-abs-kem-gia-ban.html" },
+    "hvn-vision-2020": { "kind": "official", "title": "Honda Việt Nam: giới thiệu Vision hoàn toàn mới (12/2020)", "url": "https://www.honda.com.vn/tin-tuc/xe-may/honda-viet-nam-gioi-thieu-honda-vision-hoan-toan-moi-song-vui-cuc-dinh" },
+    "hvn-vision-page": { "kind": "official", "title": "Honda Việt Nam: trang sản phẩm Vision", "url": "https://www.honda.com.vn/xe-may/san-pham/vision" },
+    "hvn-vision-om23": { "kind": "official", "title": "Sách hướng dẫn sử dụng Vision 2023", "url": "https://2rom-prd-data.hondamotopub.com/om/HVN/Vision%20110/2023/Vision_4FK2CB10_0.pdf" },
+    "phattien-vision": { "kind": "thirdparty", "title": "Phát Tiến: Honda Vision qua các đời 2011–2026", "url": "https://phattien.com/honda-vision-qua-cac-doi.html/" },
+    "autoshop": { "kind": "thirdparty", "title": "AutoShopVN: danh sách ECU hỗ trợ của công cụ SmartFi2/SmartTool2 (mã ECU, ECM ID)", "url": "https://autoshopvn.com/public/public/download/SMARTFI%202_SMARTTOOL%202/SMT2_SMFi2_REMAP.pdf" },
+    "sooko": { "kind": "thirdparty", "title": "Sooko: danh sách ECU Honda của công cụ HDiag Pro (Việt Nam)", "url": "https://www.sooko.io/web.php/blog/hdiag-pro-remap-ecm-honda" },
+    "bikestudio": { "kind": "thirdparty", "title": "BikeStudio: tra cứu mã ECU Honda", "url": "https://bikestudio.io/ecu/m/honda-vision-110" },
+    "tientaifi": { "kind": "thirdparty", "title": "Tiến Tài Fi: danh mục ECM Honda", "url": "https://tientaifi.com/ecm-honda/ecm-vision-2019-k44p/" },
+    "ptnkch-k3a": { "kind": "thirdparty", "title": "Phụ tùng nhập khẩu chính hãng: ECM Air Blade 125 4 van", "url": "https://phutungnhapkhauchinhhang.com/tu-khoa/30400k3av01/" },
+    "ab125-kline": { "kind": "tested", "title": "quangvd917/ab125-kline: giao thức K-line đã thử trên Air Blade 125 2023", "url": "https://github.com/quangvd917/ab125-kline/blob/main/docs/protocol.md" },
+    "otohui": { "kind": "community", "title": "OTO-HUI: cách gọi mã lỗi FI xe tay ga Honda", "url": "https://oto-hui.com/threads/cach-goi-ma-loi-fi-cua-mot-so-dong-xe-tay-ga-honda.58156/post-214484" },
+    "ab5-om": {"kind":"thirdparty","title":"Notice-Facile: sách hướng dẫn Air Blade 125/150 (2020), bản sao","url":"https://www.notice-facile.com/vi/manual/3124626/honda+air-blade-125"},
+    "erase-ref": {"kind":"thirdparty","title":"Motorcycle & Powersports News: đầu nối SCS của Honda (cách đọc và xóa mã)","url":"https://www.motorcyclepowersportsnews.com/honda-service-check-short-service-connector"},
+    "firmware": { "kind": "community", "title": "Hồ sơ ECU trong firmware của dự án này", "url": "https://github.com/Kqviet1810/Moto_ECU_Master/blob/setup-platformio/firmware/MotoECU/src/profiles/profile_db.cpp" }
+  },
+  "models": [
+    { "id": "ab", "maker": "Honda", "name": "Air Blade", "note": "Tay ga làm mát bằng dung dịch. Ra mắt tại Việt Nam tháng 4/2007." },
+    { "id": "vision", "maker": "Honda", "name": "Vision", "note": "Tay ga 110 làm mát bằng không khí. Ra mắt tại Việt Nam tháng 9/2011." }
+  ],
+  "generations": [
+    {
+      "id": "ab1", "model": "ab", "name": "Đời đầu 110 cc", "from": 2007, "to": 2011,
+      "summary": "Air Blade 108 cc đầu tiên. Ban đầu dùng chế hòa khí, từ 2009 có thêm phun xăng điện tử PGM-FI.",
+      "identify": ["Bản chế hòa khí (2007–2008) không có ECU phun xăng để đọc dữ liệu.", "Bản PGM-FI có từ 2009.", "Mã khung thường được thợ nhắc đến: JF18E (2007 – đầu 2009), JF27E (2009 – đầu 2012)."],
+      "milestones": [
+        { "date": "04/2007", "text": "Ra mắt Air Blade tại Việt Nam, động cơ 108 cc chế hòa khí, làm mát bằng dung dịch", "src": ["hvn-ab-2022"] },
+        { "date": "2009", "text": "Thêm phiên bản phun xăng điện tử PGM-FI", "src": [] }
+      ],
+      "engines": [ { "name": "110 cc", "specs": [["Dung tích", "108 cc"], ["Làm mát", "Dung dịch"]], "src": [] } ],
+      "ecus": [
+        { "part": "38770-KVG-V21", "ecmId": "0100681101", "years": "2008–2010", "engine": "110 FI", "maker": "Keihin", "conf": "thirdparty", "src": ["autoshop"] },
+        { "part": "38770-KVG-A31", "ecmId": "01009A0D01", "years": "2008–2010", "engine": "110 FI (bản Thái Lan)", "maker": "Keihin", "conf": "thirdparty", "src": ["autoshop"], "note": "Xe nhập Thái, không phải bản Việt Nam." }
+      ],
+      "service": [],
+      "protocol": { "status": "unknown", "text": "Chưa có bản ghi K-line nào của đời này. Thiết bị sẽ dò bằng hồ sơ Honda chung." },
+      "gaps": ["Thông số công suất, bugi, cầm chừng của đời này chưa tra được từ nguồn đáng tin.", "Chưa có bố cục dữ liệu K-line được xác nhận."]
+    },
+    {
+      "id": "ab2", "model": "ab", "name": "110 FI đèn pha đôi", "from": 2011, "to": 2012,
+      "summary": "Thiết kế mới với đèn pha đôi, động cơ 110 cc phun xăng điện tử.",
+      "identify": ["Đèn pha đôi.", "ECU mã KVG-V4x."],
+      "milestones": [ { "date": "04/2011", "text": "Thiết kế mới, đèn pha đôi, 110 cc PGM-FI", "src": [] } ],
+      "engines": [ { "name": "110 cc", "specs": [["Dung tích", "108 cc"], ["Làm mát", "Dung dịch"], ["Nhiên liệu", "PGM-FI"]], "src": [] } ],
+      "ecus": [
+        { "part": "38770-KVG-V41", "ecmId": "0100F91102", "years": "2011–2013", "engine": "110 FI", "maker": "Keihin", "conf": "thirdparty", "src": ["autoshop"] },
+        { "part": "38770-KVG-V42", "ecmId": "0100F91103", "years": "2011–2013", "engine": "110 FI", "maker": "Keihin", "conf": "thirdparty", "src": ["autoshop", "bikestudio"] }
+      ],
+      "service": [],
+      "protocol": { "status": "unknown", "text": "Chưa có bản ghi K-line nào của đời này. Thiết bị sẽ dò bằng hồ sơ Honda chung." },
+      "gaps": ["Thông số chi tiết và dữ liệu bảo dưỡng chưa tra được.", "Chưa có bố cục dữ liệu K-line được xác nhận."]
+    },
+    {
+      "id": "ab3", "model": "ab", "name": "125 eSP đầu tiên (K27)", "from": 2012, "to": 2015,
+      "summary": "Chuyển sang động cơ 125 cc eSP, có ngắt động cơ tạm thời (Idling Stop) và đề tích hợp ACG.",
+      "identify": ["Có công tắc Idling Stop.", "ECU mã K27.", "Mã khung thường được thợ nhắc đến: JF46E (2012–2014)."],
+      "milestones": [
+        { "date": "12/2012", "text": "Air Blade 125 eSP, Idling Stop, đề ACG", "src": [] },
+        { "date": "2013–2014", "text": "Đổi màu và tem", "src": [] }
+      ],
+      "engines": [ { "name": "125 cc", "specs": [["Dung tích", "125 cc eSP"], ["Làm mát", "Dung dịch"], ["Nhiên liệu", "PGM-FI"]], "src": [] } ],
+      "ecus": [
+        { "part": "K27A-V01-V01", "ecmId": "0101411102", "years": "2013–2014", "engine": "125", "maker": "Shindengen", "conf": "thirdparty", "src": ["autoshop", "tientaifi"] },
+        { "part": "K27G-V51-V01", "ecmId": "0101AB1103", "years": "2015", "engine": "125", "maker": "Shindengen", "conf": "thirdparty", "src": ["autoshop"], "note": "Một cửa hàng ghi K27G cho đời 2013–2014." }
+      ],
+      "service": [],
+      "protocol": { "status": "unknown", "text": "Chưa có bản ghi K-line nào của đời này. Thiết bị sẽ dò bằng hồ sơ Honda chung." },
+      "gaps": ["Công suất, mô-men và dữ liệu bảo dưỡng bản Việt Nam chưa tra được từ nguồn chính hãng.", "Chưa có bố cục dữ liệu K-line được xác nhận."]
+    },
+    {
+      "id": "ab4", "model": "ab", "name": "125 đèn LED (K66)", "from": 2015, "to": 2019,
+      "summary": "Thiết kế gọn hơn, đèn pha LED. Về sau có thêm bản khóa thông minh Smart Key.",
+      "identify": ["Đèn pha LED.", "ECU mã K66.", "Mã khung thường được thợ nhắc đến: JF63E (2015–2018)."],
+      "milestones": [
+        { "date": "27/11/2015", "text": "Thiết kế mới, đèn pha LED (bán dưới tên Air Blade 2016)", "src": [] },
+        { "date": "khoảng 2018", "text": "Có bản Smart Key", "src": [] }
+      ],
+      "engines": [ { "name": "125 cc", "specs": [["Dung tích", "124,8 cc"], ["Công suất tối đa", "8,4 kW / 8.500 vòng/phút"], ["Mô-men cực đại", "11,26 Nm / 5.000 vòng/phút"], ["Làm mát", "Dung dịch"]], "src": [] } ],
+      "ecus": [
+        { "part": "K66A-V01-V01", "ecmId": "0102001101", "years": "2018", "engine": "125", "maker": "Shindengen", "conf": "thirdparty", "src": ["autoshop", "sooko"] },
+        { "part": "K66G-VE1-V01", "ecmId": "0103011101", "years": "2018", "engine": "125", "maker": "Shindengen", "conf": "thirdparty", "src": ["autoshop", "sooko"] },
+        { "part": "K66G-VG1-V01", "ecmId": "0103001101", "years": "2019", "engine": "125", "key": "smart", "maker": "Shindengen", "conf": "thirdparty", "src": ["autoshop"] }
+      ],
+      "service": [],
+      "protocol": { "status": "unknown", "text": "Chưa có bản ghi K-line nào của đời này. Thiết bị sẽ dò bằng hồ sơ Honda chung." },
+      "gaps": ["Thông số ghi ở trên lấy từ nguồn phụ, chưa đối chiếu sách Honda.", "Chưa có bố cục dữ liệu K-line được xác nhận."]
+    },
+    {
+      "id": "ab5", "model": "ab", "name": "125 và 150 (K1G, K1F)", "from": 2019, "to": 2022,
+      "summary": "Thế hệ thứ 5: thiết kế mới, thêm bản 150 cc có ABS bánh trước, Smart Key.",
+      "identify": ["Có bản 150 cc.", "ECU mã K1G (125) hoặc K1F (150)."],
+      "milestones": [ { "date": "15/12/2019", "text": "Ra mắt thế hệ thứ 5, AB125 và AB150, bán từ 21/12/2019", "src": ["ab-2019-press", "hvn-ab-2022"] } ],
+      "engines": [
+        { "name": "125 cc", "specs": [["Dung tích", "124,9 cc"], ["Đường kính × hành trình", "52,4 × 57,9 mm"], ["Tỷ số nén", "11,0:1"], ["Công suất tối đa", "8,4 kW / 8.500 vòng/phút"], ["Mô-men cực đại", "11,68 Nm / 5.000 vòng/phút"], ["Dầu máy", "0,8 L thay dầu, 0,9 L rã máy"], ["Bình xăng", "4,4 L"], ["Khối lượng", "111 kg"]], "src": ["ab-2019-press"] },
+        { "name": "150 cc", "specs": [["Dung tích", "149,3 cc"], ["Đường kính × hành trình", "57,3 × 57,9 mm"], ["Tỷ số nén", "10,6:1"], ["Công suất tối đa", "9,6 kW / 8.500 vòng/phút"], ["Mô-men cực đại", "13,3 Nm / 5.000 vòng/phút"], ["Dầu máy", "0,8 L thay dầu, 0,9 L rã máy"], ["Bình xăng", "4,4 L"], ["Khối lượng", "113 kg"]], "src": ["ab-2019-press"] }
+      ],
+      "ecus": [
+        { "part": "K1GA-V01-V01", "ecmId": "01038B1101", "years": "2020", "engine": "125", "maker": "Shindengen", "conf": "thirdparty", "src": ["autoshop"], "also": ["30400-K1G-V01"] },
+        { "part": "K1FA-V01", "ecmId": null, "years": "2020", "engine": "150", "maker": "Shindengen", "conf": "unclear", "src": ["autoshop", "sooko", "bikestudio"], "also": ["30400-K1FA-V01", "30400-K1FA-V02"], "note": "ECM ID trong nguồn bị thiếu số nên không ghi." }
+      ],
+      "service": [
+        ["Bugi", "CPR7EA-9 (NGK) hoặc U22EPR9 (DENSO), khe hở 0,8–0,9 mm", ["ab5-om"]],
+        ["Cầm chừng", "1.700 ± 100 vòng/phút (không chỉnh tay)", ["ab5-om"]],
+        ["Bình điện", "GTZ6V / WTZ6V, 12 V – 5 Ah", ["ab5-om"]],
+        ["Dung dịch làm mát", "0,45 L", ["ab5-om"]]
+      ],
+      "protocol": { "status": "unknown", "text": "Chưa có bản ghi K-line nào của đời này. Thiết bị sẽ dò bằng hồ sơ Honda chung." },
+      "gaps": ["Số liệu bảo dưỡng lấy từ bản sao sách hướng dẫn trên trang bên thứ ba, nên đối chiếu lại với sách theo xe.", "Chưa có bố cục dữ liệu K-line được xác nhận."]
+    },
+    {
+      "id": "ab6", "model": "ab", "name": "125 và 160 eSP+ 4 van (K3A, K2Z)", "from": 2022, "to": null,
+      "summary": "Thế hệ thứ 6: động cơ eSP+ 4 van, thêm bản 160 cc. AB125 2023 là xe đã được thử đọc K-line thật.",
+      "identify": ["Cổng USB trong hộc đồ, Smart Key trên mọi bản.", "ECU mã K3A (125) hoặc K2Z (160)."],
+      "milestones": [
+        { "date": "20/05/2022", "text": "Ra mắt AB125 và AB160 eSP+ 4 van, bán từ 31/05/2022", "src": ["hvn-ab-2022"] },
+        { "date": "01/06/2024", "text": "Air Blade 2025: phiên bản và màu mới", "src": [] },
+        { "date": "11/2025", "text": "Air Blade 2026: chỉnh thiết kế, bản Tiêu chuẩn, Đặc biệt, Thể thao", "src": [] }
+      ],
+      "engines": [
+        { "name": "125 cc", "specs": [["Dung tích", "124,8 cc"], ["Đường kính × hành trình", "53,5 × 55,5 mm"], ["Tỷ số nén", "11,5:1"], ["Công suất tối đa", "8,75 kW / 8.500 vòng/phút"], ["Mô-men cực đại", "11,3 Nm / 6.500 vòng/phút"], ["Làm mát", "Dung dịch"], ["Dầu máy", "0,8 L thay dầu, 0,9 L rã máy"], ["Bình xăng", "4,4 L"], ["Khối lượng", "110–113 kg"]], "src": ["hvn-ab-page", "hvn-ab-om22"] },
+        { "name": "160 cc", "specs": [["Dung tích", "156,9 cc"], ["Đường kính × hành trình", "60,0 × 55,5 mm"], ["Tỷ số nén", "12,0:1"], ["Công suất tối đa", "11,2 kW / 8.000 vòng/phút"], ["Mô-men cực đại", "14,6 Nm / 6.500 (2022); 14,8 Nm / 6.000 (2026)"], ["Làm mát", "Dung dịch"], ["Bình xăng", "4,4 L"], ["Khối lượng", "113–114 kg"], ["Phanh", "ABS bánh trước"]], "src": ["hvn-ab-page", "hvn-ab-om22"] }
+      ],
+      "ecus": [
+        { "part": "30400-K3A-V01", "ecmId": null, "years": "2022–", "engine": "125", "conf": "official", "src": ["honda-ab-pc", "ptnkch-k3a"], "note": "Mã phụ tùng theo danh mục bản Philippines." },
+        { "part": "30400-K2Z-V01", "ecmId": null, "years": "2022–", "engine": "160", "conf": "official", "src": ["honda-ab-pc"], "note": "Mã phụ tùng theo danh mục bản Philippines." },
+        { "part": "K3AA-V01-V01", "ecmId": "0104701101", "years": "2022", "engine": "125", "key": "smart", "maker": "Shindengen", "conf": "thirdparty", "src": ["autoshop"], "note": "Một trang khác xếp K3A vào AB160; danh mục Honda xác nhận K3A là bản 125." },
+        { "part": "K3AA-V01-V11", "ecmId": "0104701111", "years": "2022", "engine": "125", "maker": "Shindengen", "conf": "unclear", "src": ["autoshop"] },
+        { "part": "K2ZA-V01-V11", "ecmId": "01046F1111", "years": "2022", "engine": "160", "maker": "Shindengen", "conf": "thirdparty", "src": ["autoshop", "bikestudio"] }
+      ],
+      "service": [
+        ["Bugi", "LMAR8L-9 (NGK), khe hở 0,8–0,9 mm", ["honda-ab-pc", "hvn-ab-om22"]],
+        ["Cầm chừng", "1.700 ± 100 vòng/phút", ["hvn-ab-om22"]],
+        ["Cầu chì (bản 2025)", "Chính 20 A; phụ 15 A, 10 A, 5 A", ["hvn-ab-om25"]],
+        ["Xăng", "Không chì, RON 91–92 trở lên tùy phiên bản", ["hvn-ab-om22"]]
+      ],
+      "protocol": { "status": "tested", "text": "AB125 2023: bảng 0x17 đã được giải mã và đối chiếu trên xe thật. AB160 và các năm khác chưa được thử.", "layouts": ["ab2023_t17"], "src": ["ab125-kline", "firmware"] },
+      "gaps": ["Chưa tìm được ECM ID cho Air Blade 2024–2026.", "Chưa thử đọc trên AB160."]
+    },
+    {
+      "id": "vs1", "model": "vision", "name": "Đời đầu PGM-FI (KZL)", "from": 2011, "to": 2014,
+      "summary": "Vision đầu tiên tại Việt Nam, 108 cc làm mát bằng không khí, phun xăng điện tử từ đầu.",
+      "identify": ["ECU mã KZL."],
+      "milestones": [
+        { "date": "09/2011", "text": "Vision ra mắt tại Việt Nam", "src": ["phattien-vision"] },
+        { "date": "25/04/2013", "text": "Bản 2013: thêm kiểm soát hơi xăng EVAPO, lốp không săm, phanh kết hợp", "src": ["phattien-vision"] }
+      ],
+      "engines": [ { "name": "110 cc", "specs": [["Dung tích", "108 cc"], ["Làm mát", "Không khí"], ["Nhiên liệu", "PGM-FI"]], "src": ["phattien-vision"] } ],
+      "ecus": [
+        { "part": "38770-KZL-E12", "ecmId": "0101021101", "years": "2011", "engine": "110", "maker": "Keihin", "conf": "thirdparty", "src": ["autoshop"] },
+        { "part": "38770-KZL-E13", "ecmId": "0101021102", "years": "2011", "engine": "110", "maker": "Keihin", "conf": "thirdparty", "src": ["autoshop"] },
+        { "part": "38770-KZL-E71", "ecmId": "0101621101", "years": "2012", "engine": "110", "maker": "Keihin", "conf": "thirdparty", "src": ["autoshop"] }
+      ],
+      "service": [
+        ["Bugi (sách thị trường châu Âu)", "CPR8EA-9 (NGK) hoặc U24EPR9 (DENSO)", []],
+        ["Cầm chừng (sách thị trường châu Âu)", "1.700 ± 100 vòng/phút", []]
+      ],
+      "protocol": { "status": "unknown", "text": "Chưa có bản ghi K-line nào của đời này. Thiết bị sẽ dò bằng hồ sơ Honda chung." },
+      "gaps": ["Số liệu bảo dưỡng là của bản châu Âu, chưa đối chiếu bản Việt Nam.", "Chưa có bố cục dữ liệu K-line được xác nhận."]
+    },
+    {
+      "id": "vs2", "model": "vision", "name": "eSP 110 (K44)", "from": 2014, "to": 2020,
+      "summary": "Động cơ eSP, có Idling Stop và đề ACG, nhẹ hơn đời trước. Từ 2018 có bản Smart Key.",
+      "identify": ["Có công tắc Idling Stop.", "ECU mã K44.", "Từ 10/2018 bản Cao cấp và Đặc biệt có Smart Key."],
+      "milestones": [
+        { "date": "09/10/2014", "text": "Vision hoàn toàn mới, động cơ eSP 110, Idling Stop", "src": ["phattien-vision"] },
+        { "date": "29/09/2018", "text": "Smart Key trên bản Cao cấp và Đặc biệt", "src": ["phattien-vision"] }
+      ],
+      "engines": [ { "name": "110 cc", "specs": [["Dung tích", "110 cc eSP"], ["Làm mát", "Không khí"], ["Nhiên liệu", "PGM-FI"]], "src": ["phattien-vision"] } ],
+      "ecus": [
+        { "part": "K44F-V01-V01", "ecmId": "0101651101", "years": "2016–2017", "engine": "110", "maker": "Shindengen", "conf": "thirdparty", "src": ["autoshop", "tientaifi", "bikestudio"], "also": ["30400-K44F-V01"] },
+        { "part": "K44P-V91-V01", "ecmId": "0103101101", "years": "2019", "engine": "110", "maker": "Shindengen", "conf": "thirdparty", "src": ["autoshop", "sooko"], "also": ["30400-K44P-V91"] },
+        { "part": "K44P-V81-V01", "ecmId": "01031D1101", "years": "2019", "engine": "110", "key": "none", "maker": "Shindengen", "conf": "thirdparty", "src": ["autoshop"] }
+      ],
+      "service": [],
+      "protocol": { "status": "unknown", "text": "Chưa có bản ghi K-line nào của đời này. Thiết bị sẽ dò bằng hồ sơ Honda chung." },
+      "gaps": ["Công suất, bugi và dung tích dầu bản Việt Nam của đời này chưa tra được từ nguồn chính hãng.", "Chưa có bố cục dữ liệu K-line được xác nhận."]
+    },
+    {
+      "id": "vs3", "model": "vision", "name": "Khung eSAF (K2C: K2CA)", "from": 2020, "to": 2022,
+      "summary": "Thế hệ mới với khung eSAF, đồng hồ LED, thêm bản Cá tính. Smart Key trên mọi bản trừ Tiêu chuẩn.",
+      "identify": ["Đồng hồ có màn LED.", "ECU mã K2CA."],
+      "milestones": [ { "date": "12/12/2020", "text": "Ra mắt thế hệ mới, bán từ 23/12/2020", "src": ["hvn-vision-2020"] } ],
+      "engines": [ { "name": "110 cc", "specs": [["Dung tích", "110 cc eSP cải tiến"], ["Làm mát", "Không khí"], ["Nhiên liệu", "PGM-FI"]], "src": ["hvn-vision-2020"] } ],
+      "ecus": [
+        { "part": "K2CA-V11-V01", "ecmId": "0103FD1101", "years": "2021", "engine": "110", "key": "smart", "maker": "Shindengen", "conf": "thirdparty", "src": ["autoshop", "firmware"] },
+        { "part": "K2CA-V01", "ecmId": "0103FC1101", "years": "2021", "engine": "110", "key": "none", "maker": "Shindengen", "conf": "thirdparty", "src": ["autoshop"] },
+        { "part": "K2CA-V31-V01", "ecmId": null, "years": "2021", "engine": "110", "key": "smart", "maker": "Shindengen", "conf": "unclear", "src": ["autoshop"], "note": "ECM ID trong nguồn bị ghi lỗi nên không ghi." }
+      ],
+      "service": [],
+      "protocol": { "status": "hypothesis", "text": "Thiết bị có sẵn hồ sơ K2CA, nhưng bố cục dữ liệu mới là giả thuyết từ tài liệu, chưa đối chiếu trên xe thật.", "layouts": ["k2c_t17", "k2c_t11"], "src": ["firmware"] },
+      "gaps": ["Cần một bản ghi K-line từ xe K2CA thật để xác nhận bố cục.", "Thông số riêng của đời 2021 chưa tra được."]
+    },
+    {
+      "id": "vs4", "model": "vision", "name": "Đời 2023 trở đi (K2CF, K2CJ)", "from": 2022, "to": null,
+      "summary": "Thêm bản Thể thao (bánh trước 16 inch), cổng USB. Từ 2025 dùng USB-C.",
+      "identify": ["Có cổng USB ở hộc trước.", "Bản Thể thao bánh trước 16 inch, yên 785 mm.", "ECU mã K2CF (2023) hoặc K2CJ (2024)."],
+      "milestones": [
+        { "date": "30/11/2022", "text": "Vision 2023, thêm bản Thể thao, bán từ 13/12/2022", "src": ["phattien-vision"] },
+        { "date": "21/11/2024", "text": "Vision 2025: cổng USB-C, màu mới", "src": ["phattien-vision"] },
+        { "date": "13/12/2025", "text": "Vision 2026: bốn bản Tiêu chuẩn, Cao cấp, Đặc biệt, Thể thao", "src": ["phattien-vision"] }
+      ],
+      "engines": [ { "name": "110 cc", "specs": [["Dung tích", "109,5 cc"], ["Đường kính × hành trình", "47,0 × 63,1 mm"], ["Tỷ số nén", "10,0:1"], ["Công suất tối đa", "6,59 kW / 7.500 vòng/phút"], ["Mô-men cực đại", "9,29 Nm / 6.000 vòng/phút"], ["Làm mát", "Không khí"], ["Dầu máy", "0,7 L thay dầu, 0,8 L rã máy"], ["Bình xăng", "4,8 L"], ["Mức tiêu thụ", "1,82 L/100 km"], ["Khối lượng", "93–94 kg (Thể thao 98 kg)"], ["Chiều dài cơ sở", "1.255 mm (Thể thao 1.277 mm)"], ["Lốp trước / sau", "80/90-14 và 90/90-14 (Thể thao trước 80/90-16)"]], "src": ["hvn-vision-page"] } ],
+      "ecus": [
+        { "part": "K2CF-VA1-V01", "ecmId": "0104DF1101", "years": "2023", "engine": "110", "key": "smart", "maker": "Shindengen", "conf": "thirdparty", "src": ["autoshop", "firmware"] },
+        { "part": "K2CF-V91-V01", "ecmId": "0104DE1101", "years": "2023", "engine": "110", "key": "none", "maker": "Shindengen", "conf": "thirdparty", "src": ["autoshop"] },
+        { "part": "K2CJ-VK1-V11", "ecmId": "0105631111", "years": "2024", "engine": "110", "key": "smart", "maker": "Shindengen", "conf": "thirdparty", "src": ["autoshop"] },
+        { "part": "K2CJ-WJ1-V11", "ecmId": "0105621111", "years": "2024", "engine": "110", "key": "none", "maker": "Shindengen", "conf": "thirdparty", "src": ["autoshop"] }
+      ],
+      "service": [
+        ["Bugi", "MR7C-9N (NGK), khe hở 0,80–0,90 mm", ["hvn-vision-om23"]],
+        ["Cầm chừng", "1.700 ± 100 vòng/phút", ["hvn-vision-om23"]],
+        ["Đèn lỗi PGM-FI", "Sáng khi hệ thống khí thải có vấn đề; nhấp nháy khi phát hiện bỏ máy", ["hvn-vision-om23"]]
+      ],
+      "protocol": { "status": "hypothesis", "text": "Thiết bị có sẵn hồ sơ K2CF/K2CJ, nhưng bố cục dữ liệu mới là giả thuyết, chưa đối chiếu trên xe thật.", "layouts": ["k2c_t17", "ab2023_t17"], "src": ["firmware"] },
+      "gaps": ["Chưa tìm được mã ECU cho Vision 2025–2026.", "Cần một bản ghi K-line từ xe thật để xác nhận bố cục."]
+    }
+  ],
+  "layouts": {
+    "ab2023_t17": {
+      "name": "Air Blade 125 2023, bảng 0x17", "status": "tested", "src": ["ab125-kline", "firmware"],
+      "rows": [
+        ["d0–d1", "Vòng tua", "giá trị 16 bit, vòng/phút", "confirmed"],
+        ["d2", "Điện áp cảm biến bướm ga", "×5/256 V", "confirmed"],
+        ["d3", "Độ mở bướm ga", "×0,5 %", "candidate"],
+        ["d7", "Nhiệt độ khí nạp", "−40 °C", "confirmed"],
+        ["d9", "Nhiệt độ nước làm mát", "−40 °C", "confirmed"],
+        ["d10", "Điện áp bình", "×0,1 V", "confirmed"],
+        ["d15", "Tốc độ xe", "km/h", "confirmed"]
+      ]
+    },
+    "k2c_t17": {
+      "name": "K2C, bảng 0x17 (giả thuyết)", "status": "hypothesis", "src": ["firmware"],
+      "rows": [
+        ["d0–d1", "Vòng tua", "giá trị 16 bit", "candidate"],
+        ["d2", "Điện áp cảm biến bướm ga", "×5/255 V", "candidate"],
+        ["d3", "Độ mở bướm ga", "×0,5 %", "candidate"],
+        ["d5", "Nhiệt độ động cơ", "−40 °C", "candidate"],
+        ["d7", "Nhiệt độ khí nạp", "−40 °C", "candidate"],
+        ["d9", "Áp suất đường nạp", "kPa", "candidate"],
+        ["d10", "Điện áp bình", "×0,1 V", "candidate"],
+        ["d11–d12", "Thời gian phun", "×0,004 ms", "candidate"],
+        ["d13", "Góc đánh lửa", "×0,5 − 64 °", "candidate"],
+        ["d14", "Tốc độ xe", "km/h", "candidate"]
+      ]
+    },
+    "k2c_t11": {
+      "name": "K2C, bảng 0x11 (giả thuyết)", "status": "hypothesis", "src": ["firmware"],
+      "rows": [
+        ["d0–d1", "Vòng tua", "giá trị 16 bit", "candidate"],
+        ["d5", "Nhiệt độ động cơ", "−40 °C", "candidate"],
+        ["d7", "Nhiệt độ khí nạp", "−40 °C", "candidate"],
+        ["d9", "Áp suất đường nạp", "kPa", "candidate"],
+        ["d10", "Điện áp bình", "×0,1 V", "candidate"],
+        ["d11", "Tốc độ xe", "km/h", "candidate"],
+        ["d12–d13", "Thời gian phun", "×0,004 ms", "candidate"],
+        ["d14", "Góc đánh lửa", "×0,5 − 64 °", "candidate"]
+      ]
+    }
+  },
+  "guides": [
+    {
+      "id": "kline", "title": "Đường truyền K-line", "src": ["ab125-kline", "firmware"],
+      "rows": [["Tốc độ", "10400 baud, 8N1"], ["Đánh thức ECU", "Nghỉ ≥ 300 ms, kéo thấp 70 ms, thả 120–130 ms"], ["Khung tin", "[đầu khung] [độ dài] [dữ liệu] [kiểm tra]; phía máy đọc dùng 0x72, ECU trả 0x02"], ["Tổng kiểm tra", "(0x100 − tổng các byte) & 0xFF"], ["Quyền của thiết bị này", "Chỉ đọc. Không ghi, không xóa gì trong ECU."]]
+    },
+    {
+      "id": "blink", "title": "Đọc mã lỗi bằng đèn FI (không cần thiết bị)", "src": ["otohui"],
+      "steps": ["Tắt khóa điện.", "Nối tắt hai chân của giắc chẩn đoán (Air Blade: dây Nâu và dây Xanh lá/đen). Đời xe khác phải tra đúng màu dây theo sách sửa chữa.", "Bật khóa điện, không đề máy.", "Đếm số lần đèn FI nháy: một lần nháy dài = 10, một lần nháy ngắn = 1. Nhiều mã thì nháy lần lượt từ số nhỏ.", "Đèn sáng liên tục, không nháy, nghĩa là không có mã lỗi đã lưu."],
+      "warn": "Nối nhầm chân có thể làm hỏng ECU. Nếu không chắc vị trí giắc, hãy nhờ thợ."
+    },
+    {
+      "id": "erase", "title": "Xóa mã lỗi theo cách thủ công (làm trên xe, không qua thiết bị)", "src": ["erase-ref"],
+      "steps": ["Tắt khóa điện và nối tắt giắc chẩn đoán như khi đọc mã.", "Bật khóa điện, rồi tháo dây nối tắt.", "Khi đèn FI sáng (khoảng 5 giây), nối tắt lại ngay trong lúc đèn còn sáng.", "Đèn tắt rồi bắt đầu nháy là đã xóa. Tháo bình điện không xóa được mã."],
+      "warn": "Ghi lại mã lỗi trước khi xóa và sửa nguyên nhân trước. Thiết bị này không tự xóa mã."
+    }
+  ]
+}
