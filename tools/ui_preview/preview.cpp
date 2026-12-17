@@ -80,7 +80,7 @@ int main(int argc, char** argv) {
 
   Sim s;
   s.app.cfg.defaults();
-  s.app.begin(spr, 0);
+  s.app.begin(spr, 0, ui::App::P_DASH);
   // chạy vài giây để có lịch sử
   float t = 0;
   for (int i = 0; i < 40 * 30; i++) { t = i * 0.025f; s.now = (uint32_t)(t * 1000); s.frame(t); }

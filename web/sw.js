@@ -1,5 +1,5 @@
 // sw.js - mở được khi không có mạng. Ưu tiên tải bản mới; quá 2,5 giây hoặc mất mạng thì dùng bản đã lưu.
-const VERSION = 'moto-web-v4';
+const VERSION = 'moto-web-v5';
 const FILES = [
   './',
   'index.html',

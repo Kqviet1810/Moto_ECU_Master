@@ -8,6 +8,7 @@ const SCENARIOS = {
   normal:   { label: 'Chạy bình thường', dtc: [], overheat: false },
   fault:    { label: 'Có mã lỗi',        dtc: ['12-1', '21-1'], sto: ['8-1'], overheat: false },
   overheat: { label: 'Quá nhiệt',        dtc: ['7-1'], overheat: true },
+  noecu:    { label: 'ECU không trả lời (để xem màn hình lỗi)', dtc: [], overheat: false, noEcu: true },
 };
 export const SIM_SCENARIOS = Object.fromEntries(Object.entries(SCENARIOS).map(([k, v]) => [k, v.label]));
 
@@ -56,7 +57,7 @@ export class SimDevice {
   _cmd(m) {
     if (!CMDS.includes(m.c)) { this.emit({ t: 'err', code: 'cmd_denied', msg: 'Lệnh không được phép: ' + m.c }); return; }
     if (m.c === 'ecu_connect') this._probe();
-    else if (m.c === 'ecu_disconnect' || m.c === 'ecu_cancel') { this._clear(); this.link.state = 'idle'; this.link.stage = 'none'; this.dtcRead = false; this._link(); }
+    else if (m.c === 'ecu_disconnect' || m.c === 'ecu_cancel') { this._clear(); this.link.state = 'idle'; this.link.stage = 'none'; this.link.wake = ''; this.link.fail = 'none'; this.dtcRead = false; this._link(); }
     else if (m.c === 'dtc_read') { this.dtcRead = true; this._dtc(); }
   }
   _cfg() {
@@ -67,15 +68,20 @@ export class SimDevice {
   _probe() {
     this._clear();
     const L = this.link;
-    L.state = 'probing'; L.attempt = 1; L.tables = [0, 24]; this.dtcRead = false;
-    STAGES.forEach((st, i) => {
-      this.timeouts.push(setTimeout(() => {
-        L.stage = st;
-        if (st === 'tables') L.tables = [12, 24];
-        if (st === 'done') { L.state = 'connected'; L.tables = [24, 24]; L.reconn = 0; this.dtcRead = true; this._dtc(); }
-        this._link();
-      }, 450 * (i + 1)));
-    });
+    L.state = 'probing'; L.stage = 'pre'; L.attempt = 0; L.wake = ''; L.fail = 'none'; L.tables = [0, 24]; this.dtcRead = false;
+    // Dòng thời gian giống thiết bị thật: kiểm tra đường K → thử vài kiểu đánh thức → nhận diện → kiểm kê bảng → chọn bố cục.
+    const steps = [[400, () => { L.stage = 'pre'; }]];
+    const wakes = this.scn.noEcu ? 8 : 2;
+    for (let a = 1; a <= wakes; a++) steps.push([550, () => { L.stage = 'wake'; L.attempt = a; L.wake = 'ABC'[(a - 1) % 3]; }]);
+    if (this.scn.noEcu) steps.push([500, () => { L.state = 'failed'; L.fail = 'noresp'; }]);
+    else {
+      steps.push([450, () => { L.stage = 'identify'; }]);
+      for (let k = 1; k <= 4; k++) steps.push([300, () => { L.stage = 'tables'; L.tables = [k * 6, 24]; }]);
+      steps.push([450, () => { L.stage = 'layout'; }]);
+      steps.push([450, () => { L.stage = 'done'; L.state = 'connected'; L.tables = [24, 24]; L.reconn = 0; this.dtcRead = true; this._dtc(); }]);
+    }
+    let at = 0;
+    for (const [dt, fn] of steps) { at += dt; this.timeouts.push(setTimeout(() => { fn(); this._link(); }, at)); }
     this._link();
   }
   _setRate(hz) {
@@ -85,10 +91,10 @@ export class SimDevice {
   }
   _link() {
     const L = this.link, ok = L.state === 'connected';
-    this.emit({ t: 'link', sim: true, state: L.state, stage: L.stage, fail: 'none', attempt: L.attempt, attempt_max: L.attempt_max,
+    this.emit({ t: 'link', sim: true, state: L.state, stage: L.stage, fail: L.fail || 'none', attempt: L.attempt, attempt_max: L.attempt_max,
                 tables: L.tables, ecm: ok ? '39 10 K0 5 0' : '', ecm_label: ok ? 'SIM-ECM' : '', profile: ok ? 'sim' : '',
                 layout: ok ? 'sim_v1' : '', verdict: ok ? 'confident' : 'none', conf: ok ? 7 : 0, cand: ok ? 3 : 0,
-                frames: L.frames, reconn: L.reconn, wake: ok ? 'A' : '', primary: ok ? 17 : 0 });
+                frames: L.frames, reconn: L.reconn, wake: L.wake || (ok ? 'A' : ''), primary: ok ? 17 : 0 });
   }
   _dtc() {
     this.emit({ t: 'dtc', read: this.dtcRead, cur: this.dtcRead ? this.scn.dtc : [], sto: this.dtcRead ? (this.scn.sto || []) : [] });

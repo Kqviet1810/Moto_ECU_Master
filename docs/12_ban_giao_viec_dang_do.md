@@ -8,15 +8,16 @@ Nhánh làm việc: `setup-platformio` (chưa gộp vào nhánh mặc định `c
 2. Chưa cài gì thì theo `docs/SETUP.md` (WSL Ubuntu-24.04, PlatformIO trong WSL; cần thêm Node 18 trở lên trên Windows).
 3. Kiểm tra mọi thứ còn chạy:
    ```
-   node tools/web_tests/web_tests.mjs                                   # 30 đạt
+   node tools/web_tests/web_tests.mjs                                   # 31 đạt
    # trong WSL, tại thư mục repo:
    make -C tools/pc_tests test                                          # 955 + 777 + 375 đạt
    make -C tools/pc_tests build/device_native
    node tools/web_tests/e2e_link.mjs && node --test tools/web_tests/e2e_devlink.mjs
-   pio run -e esp32s3 -e headless -e hwtest                             # flash ~88%, RAM tĩnh ~97 KB
+   pio run -e esp32s3 -e headless -e hwtest                             # flash ~84% (còn ~308 KB), RAM tĩnh ~104 KB
    ```
 4. Xem trang: `node tools/dev/preview.mjs` rồi mở `http://127.0.0.1:8080/?demo` trong VS Code (Simple Browser).
    Thử trang do thiết bị phát mà không cần board: `node tools/dev/fakedev.mjs 8099 --trusted`.
+   Giao diện màn hình cảm ứng 3,5″ (mã `ui.h` thật chạy trên PC): xem `docs/15_demo_man_hinh.md` (`build_sim.sh native`, rồi `node tools/ui_preview/serve.mjs`, mở `http://127.0.0.1:8090/`).
 
 ## 1. Cách làm việc người dùng đã yêu cầu
 - Trả lời **bằng tiếng Việt**.
@@ -86,6 +87,11 @@ Sau đó: nối K-line thật vào ECU/xe bằng bản `headless` (phím `k`). *
 Đối chiếu datasheet ở `10_doi_chieu_man_hinh.md`. Cần kiểm: chiều và mặt tiếp xúc FPC chân 1, dòng đèn nền (ước 50–77 mA, giới hạn
 90 mA), `invert`/`rgb_order`, SPI 40 MHz (chưa có datasheet ST7796U trong repo). SDO (chân 14) không nối nên không đọc được ID panel;
 tùy chọn nối dây sang G13.
+
+Giao diện trên màn hình đã có thêm (chạy thử bằng demo trên PC, **chưa thử trên board**): màn hình mở đầu với nút BẮT ĐẦU (không còn tự dò ECU),
+chọn xe (mặc định tự nhận diện), trang "Thiết bị và kết nối" 4 tab giống trang web, bàn phím nhập WiFi. Chi tiết và cách chạy: `15_demo_man_hinh.md`.
+Nhãn trong `assets.h` sinh bằng `tools/ui_preview/gen_ui_assets.py` (thêm nhãn mới ở `ui_extra.py`; id nhãn nay là 16 bit vì quá 255 nhãn; nhãn lưu nén DEFLATE, xem `15_demo_man_hinh.md`).
+Khi có màn: kiểm chữ nhỏ (cỡ 12–13) có đọc được không, vùng chạm các ô chip năm/đời xe (cao 30 px) có bấm trúng không, và đổi WiFi → khởi động lại.
 
 ## 6. Phần cứng cần sửa ở bản mạch sau
 - Q10/Q12 (ECU_BOOT/ECU_RST): cực G nối GND trên sơ đồ, chỉ còn diode thân; cần đo rồi sửa.

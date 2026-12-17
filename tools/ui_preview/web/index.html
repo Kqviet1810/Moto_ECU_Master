@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Demo màn hình cảm ứng 3,5″ – Moto ECU Master</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1>Màn hình cảm ứng 3,5″ <span>demo giao diện</span></h1>
+    <p>Chạy <b>nguyên mã giao diện của firmware</b> (ui.h + LovyanGFX, bộ đệm RGB565 480×320) – không vẽ lại bằng tay. Bấm thẳng lên màn hình như trên board.</p>
+  </div>
+  <div class="conn" id="conn"><i></i><span>Đang nối…</span></div>
+</header>
+
+<main>
+  <section class="stage" id="stage">
+    <div class="bezel" id="bezel">
+      <div class="glass" id="glass">
+        <canvas id="lcd" width="480" height="320"></canvas>
+        <div class="pxgrid" id="pxgrid"></div>
+      </div>
+    </div>
+    <div class="caption">YT350S006-DRT · ST7796U · 320×480 xoay thành 480×320 · vùng hiển thị 73,44 × 48,96 mm</div>
+    <div class="toolbar">
+      <div class="seg" id="zoom" role="group" aria-label="Cỡ hiển thị">
+        <button data-z="fit" class="on">Vừa khung</button><button data-z="1">1×</button><button data-z="2">2×</button><button data-z="3">3×</button><button data-z="real" title="Ước lượng theo 96 dpi của trình duyệt; kích thước thật còn phụ thuộc màn hình của bạn">Cỡ thật</button>
+      </div>
+      <label class="chk"><input type="checkbox" id="grid"> Lưới điểm ảnh</label>
+      <button class="btn" id="shot">Chụp PNG 480×320</button>
+      <button class="btn" id="redraw" title="Buộc vẽ lại toàn bộ màn hình (như forceFull)">Vẽ lại</button>
+    </div>
+  </section>
+
+  <aside>
+    <section class="card">
+      <h2>Đang hiển thị</h2>
+      <dl class="kv">
+        <dt>Trang</dt><dd id="s-page">–</dd>
+        <dt>Nguồn dữ liệu</dt><dd id="s-src">–</dd>
+        <dt>Chạm tại</dt><dd id="s-touch">–</dd>
+        <dt>Vẽ lại</dt><dd id="s-fps">–</dd>
+        <dt>Đèn nền</dt><dd id="s-bl" title="Độ sáng được làm tối gần đúng bằng bộ lọc; độ sáng thật của đèn LED chỉ biết khi có màn">–</dd>
+      </dl>
+      <h3>Yêu cầu giao diện gửi cho lõi ECU</h3>
+      <ol class="reqs" id="reqs"><li class="none">chưa có</li></ol>
+    </section>
+
+    <section class="card">
+      <h2>Thử cảnh báo</h2>
+      <p class="hint">Ép giá trị cảm biến để xem màu cảnh báo / báo động (ngưỡng mặc định trong Cài đặt → Cảnh báo).</p>
+      <div id="ov"></div>
+      <h3>Khi bấm “Kết nối” ở trang Kết nối ECU</h3>
+      <div class="seg" id="failmode" role="group">
+        <button data-f="0" class="on">Dò thành công</button><button data-f="1">ECU không trả lời</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Thông số tấm nền <small>theo datasheet</small></h2>
+      <dl class="kv small">
+        <dt>Mã</dt><dd>YT350S006-DRT (EYA), COG ST7796U</dd>
+        <dt>Điểm ảnh</dt><dd>320 × 480, 65 nghìn màu (RGB565)</dd>
+        <dt>Vùng hiển thị</dt><dd>48,96 × 73,44 mm (bước điểm 0,153 mm ≈ 166 PPI)</dd>
+        <dt>Vùng chạm</dt><dd>49,56 × 74,04 mm, điện trở 4 dây (XPT2046)</dd>
+        <dt>Kính ngoài</dt><dd>54,86 × 83,79 mm</dd>
+        <dt>Giao tiếp</dt><dd>SPI 4 dây, 40 MHz</dd>
+      </dl>
+    </section>
+
+    <section class="card">
+      <h2>Độ chính xác</h2>
+      <div class="cols">
+        <div><h3 class="ok">Giống màn thật từng điểm ảnh</h3>
+          <ul><li>Bố cục, phông, chữ tiếng Việt, icon, hình xe</li><li>Màu RGB565 → 8 bit như bộ điều khiển</li><li>Vùng chạm, nhấn giữ, nút tăng giảm tự lặp</li><li>Nhịp vẽ lại từng phần, tối đa 50 khung/s</li></ul></div>
+        <div><h3 class="warn">Chỉ biết khi có màn thật</h3>
+          <ul><li>Màu / gamma / góc nhìn của tấm nền (<code>invert</code>, <code>rgb_order</code>)</li><li>Độ sáng đèn nền thật</li><li>Lệch hiệu chuẩn và độ nhạy cảm ứng điện trở</li><li>Trang Kết nối ECU ở đây là <b>dữ liệu mẫu</b></li></ul></div>
+      </div>
+    </section>
+  </aside>
+</main>
+
+<div class="lost" id="lost" hidden>
+  <div><b>Mất kết nối với máy chủ mô phỏng</b><p id="lost-msg">Chạy lại <code>node tools/ui_preview/serve.mjs</code> rồi tải lại trang.</p><button class="btn" id="retry">Thử lại</button></div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

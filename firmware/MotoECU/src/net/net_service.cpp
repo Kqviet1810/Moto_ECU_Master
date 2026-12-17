@@ -421,6 +421,47 @@ const char* netIdentText() {
   return t;
 }
 
+void netStatus(NetStatus& s) {
+  const DevConfig& c = devConfig();
+  memset(&s, 0, sizeof s);
+  s.ble = c.ble;
+  s.devlink = c.devlink;
+  s.wifi = c.wifi;
+  s.usb = c.usb;
+  s.passSet = c.pass[0] != 0;
+  s.wifiState = wifiState();
+  strlcpy(s.name, c.name, sizeof s.name);
+  strlcpy(s.key, c.key, sizeof s.key);
+  strlcpy(s.ssid, c.ssid, sizeof s.ssid);
+  wifiIpText(s.ip, sizeof s.ip);
+  uint8_t n = (g_serialSlot >= 0) + (g_bleSlot >= 0) + (g_midiSlot >= 0);
+  for (const WsSink& w : g_ws) n += w.fd >= 0;
+  s.clients = n;
+}
+
+bool netApply(const NetChange& n) {
+  DevConfig& c = devConfig();
+  const char* ssid = n.hasSsid ? n.ssid : c.ssid;
+  const char* pass = n.hasPass ? n.pass : c.pass;
+  uint8_t wifi = n.wifi >= 0 ? (uint8_t)n.wifi : c.wifi;
+  if (wifi == link::NW_STA && (!ssid[0] || strlen(pass) < 8)) return false;
+  if (n.ble >= 0) c.ble = n.ble != 0;
+  if (n.wifi >= 0) c.wifi = (uint8_t)n.wifi;
+  if (n.usb >= 0) c.usb = (uint8_t)n.usb;
+  if (n.devlink >= 0) c.devlink = n.devlink != 0;
+  if (n.hasSsid) strlcpy(c.ssid, n.ssid, sizeof c.ssid);
+  if (n.hasPass) strlcpy(c.pass, n.pass, sizeof c.pass);
+  devConfigSave();
+  rebootSoon();
+  return true;
+}
+
+void netNewKey() {
+  devConfigNewKey();
+  console().println("[NET] da doi ma ghep noi, mat khau WiFi thiet bi va ma DevLink");
+  rebootSoon();
+}
+
 void netToggleAp() {
   DevConfig& c = devConfig();
   c.wifi = c.wifi == link::NW_OFF ? link::NW_AP : link::NW_OFF;

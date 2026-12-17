@@ -282,6 +282,53 @@ static void webCommandTick() {
     }
   }
 }
+// Trang "Thiết bị và kết nối" của màn hình: đọc trạng thái từ lớp liên lạc (nửa giây một lần) và áp dụng thay đổi người dùng bấm.
+static void feedNetInfo(uint32_t now) {
+  static uint32_t last = 0;
+  static ui::NetInfo ni;
+  if (last && now - last < 500) return;
+  last = now;
+  moto::NetStatus s;
+  moto::netStatus(s);
+  ni.clear();
+  ni.present = true;
+  ni.ble = s.ble;
+  ni.devlink = s.devlink;
+  ni.wifi = s.wifi;
+  ni.usb = s.usb;
+  ni.wifiState = s.wifiState;
+  ni.clients = s.clients;
+  ni.passSet = s.passSet;
+  strlcpy(ni.name, s.name, sizeof ni.name);
+  strlcpy(ni.key, s.key, sizeof ni.key);
+  strlcpy(ni.ssid, s.ssid, sizeof ni.ssid);
+  strlcpy(ni.ip, s.ip, sizeof ni.ip);
+  strlcpy(ni.fw, kFwVersion, sizeof ni.fw);
+  moto::netPairUrl(ni.pairUrl, sizeof ni.pairUrl);
+  moto::netLocalUrl(ni.localUrl, sizeof ni.localUrl);
+  moto::netWifiQr(ni.wifiQr, sizeof ni.wifiQr);
+  ni.heap = ESP.getFreeHeap();
+  ni.heapMin = ESP.getMinFreeHeap();
+  ni.psram = ESP.getFreePsram();
+  ni.psramTotal = ESP.getPsramSize();
+  ni.uptime = now / 1000;
+  app->feedNet(ni);
+}
+static void netActionsTick() {
+  ui::NetEdit e;
+  if (app->takeNetApply(e)) {
+    moto::NetChange c;
+    memset(&c, 0, sizeof c);
+    c.ble = e.ble; c.wifi = e.wifi; c.usb = e.usb; c.devlink = e.devlink;
+    c.hasSsid = e.hasSsid; c.hasPass = e.hasPass;
+    strlcpy(c.ssid, e.ssid, sizeof c.ssid);
+    strlcpy(c.pass, e.pass, sizeof c.pass);
+    // Lưu xong thì lớp liên lạc tự khởi động lại; không lưu được (dữ liệu không hợp lệ) thì quay về màn hình mở đầu.
+    if (!moto::netApply(c)) app->afterReboot();
+  }
+  if (app->takeNetNewKey()) moto::netNewKey();
+}
+
 // Sắp ghi firmware mới qua mạng: ngắt ECU trước.
 static void onOtaStart() {
   g_ecuHold = true;
@@ -409,6 +456,9 @@ static void loadConfig() {
   if (prefs.getBytesLength("cfg") == sizeof(ui::Config)) prefs.getBytes("cfg", &app->cfg, sizeof(ui::Config));
   prefs.end();
   app->sanitize();
+#ifdef HEADLESS
+  app->cfg.demo = 1;   // không màn hình để nhấn BẮT ĐẦU: khởi động ở DEMO, đổi nguồn bằng phím d / m / k
+#endif
 }
 static void saveConfig() {
   prefs.begin("motoecu_ui", false);
@@ -549,7 +599,10 @@ void loop() {
     ui::demoFill(data, now / 1000.0f);
     link.clear();                                                       // present=false: trang Kết nối hiện "chưa kết nối"
   } else {
-    if (!g_ecuWanted && !g_ecuHold) requestConnect();                   // tắt DEMO → tự dò ECU một lần
+#ifdef HEADLESS
+    if (!g_ecuWanted && !g_ecuHold) requestConnect();                   // không có nút BẮT ĐẦU: phím m / k tự dò
+#endif
+    // Có màn hình: chỉ dò khi người dùng nhấn BẮT ĐẦU (LR_CONNECT) hoặc ra lệnh từ trang web.
     g_svc->latest(data, link);
   }
 #if FEATURE_KLINE_BENCH
@@ -560,6 +613,7 @@ void loop() {
 #endif
   app->feed(data);
   app->feedLink(link);
+  feedNetInfo(now);
   app->tick(now);
 
   // --- yêu cầu từ trang Kết nối ECU ---
@@ -567,6 +621,11 @@ void loop() {
     switch (r) {
       case ui::App::LR_CONNECT: requestConnect(); break;
       case ui::App::LR_CANCEL: g_svc->postCancel(); break;
+      case ui::App::LR_DISCONNECT:
+        g_svc->postDisconnect();
+        g_ecuWanted = false;
+        g_ecuHold = true;
+        break;
       case ui::App::LR_REFRESH_DTC: g_svc->postRefreshDtc(); break;
       case ui::App::LR_CAL_START: g_svc->postCalibration(true); break;
       case ui::App::LR_CAL_STOP: g_svc->postCalibration(false); break;
@@ -575,6 +634,7 @@ void loop() {
       default: break;
     }
   }
+  netActionsTick();
   switch (g_svc->takeLogResult()) {
     case moto::LOGR_SAVED: app->setLinkToast(ui::App::TOAST_LOG_SAVED); break;
     case moto::LOGR_FAILED: app->setLinkToast(ui::App::TOAST_LOG_FAIL); break;

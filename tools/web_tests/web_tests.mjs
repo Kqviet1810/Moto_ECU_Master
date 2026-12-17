@@ -77,6 +77,22 @@ test('thiết bị ảo: chưa nối ECU thì KHÔNG có giá trị nào hợp l
   assert.ok(Object.values(st.latest).every((x) => !x.ok && x.v === null));
   await s.disconnect();
 });
+test('luồng ECU: có các bước dò rõ ràng (đánh thức nhiều lần, bảng tăng dần) và tình huống ECU không trả lời kết thúc bằng lỗi', async () => {
+  const a = await connectSim('normal');
+  const seen = new Set(), wakes = new Set();
+  const poll = setInterval(() => { const L = a.st.link; if (L) { seen.add(L.stage); if (L.wake) wakes.add(L.wake); } }, 20);
+  await a.s.command('ecu_connect', { backend: 'sim' });
+  await until(() => a.st.link?.state === 'connected', 8000);
+  clearInterval(poll); seen.add(a.st.link.stage);
+  for (const k of ['pre', 'wake', 'identify', 'tables', 'layout', 'done']) assert.ok(seen.has(k), 'thiếu bước ' + k);
+  assert.ok(wakes.size >= 2, 'đánh thức nhiều kiểu');
+  await a.s.disconnect();
+  const b = await connectSim('noecu');
+  await b.s.command('ecu_connect', { backend: 'sim' });
+  await until(() => b.st.link?.state === 'failed', 12000);
+  assert.equal(b.st.link.fail, 'noresp'); assert.equal(b.st.link.attempt, 8);
+  await b.s.disconnect();
+});
 test('luồng ECU: dò -> nối -> có số liệu, đọc mã lỗi', async () => {
   const { s, st } = await connectSim('fault');
   await s.command('ecu_connect', { backend: 'sim' });

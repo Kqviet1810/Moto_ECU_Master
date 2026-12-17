@@ -59,7 +59,7 @@ Chế độ `net`/`midi` khởi động lỗi 3 lần liền thì tự về `ser
 | Mục | Trước khi thêm liên lạc | Bây giờ |
 |---|---|---|
 | RAM trong cấp tĩnh (trên 320 KB) | 81,6 KB (24,9%) | 96,7 KB (29,5%) |
-| Flash (khe ứng dụng 1,81 MB) | 0,83 MB (khe cũ 1,25 MB) | 1,68 MB (88%), còn 216 KB |
+| Flash (khe ứng dụng 1,81 MB) | 0,83 MB (khe cũ 1,25 MB) | 1,59 MB (84%), còn 308 KB (sau khi thêm màn hình mở đầu, chọn xe, kết nối, bàn phím và nén nhãn chữ) |
 
 Trang web nén trong flash khoảng 105 KB.
 

@@ -4,7 +4,7 @@
 // Nguyên tắc hiển thị: số liệu có nguồn từ bố cục chưa kiểm trên xe luôn gắn nhãn "ứng viên" (màu vàng); chỉ tô xanh "đã đối chiếu" khi bố cục có mức CONFIRMED (log xe thật).
 
   // ---- nút chữ ----
-  void linkButton(Rect r, uint8_t lbl, Act a, int arg, uint32_t edge, bool enabled) {
+  void linkButton(Rect r, uint16_t lbl, Act a, int arg, uint32_t edge, bool enabled) {
     using namespace draw;
     g_->fillRoundRect(r.x, r.y, r.w, r.h, 5, col::CARD);
     g_->drawRoundRect(r.x, r.y, r.w, r.h, 5, enabled ? edge : col::BORDER);
@@ -21,7 +21,7 @@
     g_->fillCircle(on ? x + 56 - 13 : x + 13, y + 13, 9, on ? col::ON_ACCENT : col::MUTED);
   }
   // hàng "nhãn : giá trị ASCII" – nhãn là mặt nạ, giá trị là chữ ASCII
-  void kvText(int lx, int vx, int y, uint8_t lbl, const char* val, uint32_t vc) {
+  void kvText(int lx, int vx, int y, uint16_t lbl, const char* val, uint32_t vc) {
     using namespace draw;
     labelAt(g_, lbl, lx, y + 1, col::MUTED, col::BG);
     ascii(g_, assets::ASC_M, val, vx, y, vc, col::BG);
@@ -40,7 +40,7 @@
     snprintf(t, sizeof t, "%02d:%02d", cm / 60, cm % 60);
     numR(g_, assets::NUM_S, t, 470, 10, col::MUTED, col::BG);
     g_->drawFastHLine(0, 35, SCR_W, col::BORDER);
-    static const uint8_t TL[LT_COUNT] = {assets::L_LK_T_OVER, assets::L_LK_T_TABLES, assets::L_LK_T_LAYOUT,
+    static const uint16_t TL[LT_COUNT] = {assets::L_LK_T_OVER, assets::L_LK_T_TABLES, assets::L_LK_T_LAYOUT,
                                         assets::L_LK_T_DTC, assets::L_LK_T_ANALYZE};
     for (int i = 0; i < LT_COUNT; i++) {
       Rect r = {(int16_t)(7 + i * 94), 41, 90, 30};
@@ -67,7 +67,7 @@
     const uint8_t st = L.present ? L.state : (uint8_t)LS_IDLE;
 
     // biểu ngữ trạng thái
-    static const uint8_t SL[5] = {assets::L_LS_IDLE, assets::L_LS_PROBING, assets::L_LS_CONN, assets::L_LS_LOST,
+    static const uint16_t SL[5] = {assets::L_LS_IDLE, assets::L_LS_PROBING, assets::L_LS_CONN, assets::L_LS_LOST,
                                   assets::L_LS_FAILED};
     static const uint32_t SC[5] = {col::DIM, col::WARN, col::GOOD, col::WARN, col::BAD};
     g_->fillCircle(22, 91, 6, SC[st]);
@@ -85,13 +85,13 @@
     } else if (st == LS_CONNECTED && L.verdict == LV_NONE) {
       labelAt(g_, assets::L_VD_NONE, 14, 102, col::BAD, col::BG);
     } else if (st == LS_FAILED || st == LS_LOST) {
-      static const uint8_t FL[6] = {assets::L_FR_NORESP, assets::L_FR_STUCK, assets::L_FR_BUSY, assets::L_FR_NORESP,
+      static const uint16_t FL[6] = {assets::L_FR_NORESP, assets::L_FR_STUCK, assets::L_FR_BUSY, assets::L_FR_NORESP,
                                     assets::L_FR_ABORT, assets::L_FR_BLOCK};
       labelAt(g_, FL[L.fail < 6 ? L.fail : 0], 14, 104, col::MUTED, col::BG);
     }
 
     // danh sách giai đoạn
-    static const uint8_t GL[5] = {assets::L_SG_PRE, assets::L_SG_WAKE, assets::L_SG_ID, assets::L_SG_TBL, assets::L_SG_LAYOUT};
+    static const uint16_t GL[5] = {assets::L_SG_PRE, assets::L_SG_WAKE, assets::L_SG_ID, assets::L_SG_TBL, assets::L_SG_LAYOUT};
     for (int i = 0; i < 5; i++) {
       int y = 126 + i * 21, cy = y + 7;
       int stage = i + 1;  // LG_PRE..LG_LAYOUT
@@ -108,11 +108,19 @@
       labelAt(g_, GL[i], 38, y + (14 - label(GL[i]).h) / 2, tc, col::BG);
     }
 
-    // thanh tiến độ
+    // thanh tiến độ (hoặc gợi ý kiểm tra khi dò không được)
+    if (st == LS_FAILED) {
+      static const uint16_t FH[3] = {assets::L_FH_1, assets::L_FH_2, assets::L_FH_3};
+      for (int i = 0; i < 3; i++) {
+        int yy = 232 + i * 15;
+        g_->fillCircle(18, yy + 6, 2, col::WARN);
+        labelAt(g_, FH[i], 28, yy, col::MUTED, col::BG);
+      }
+    } else
     {
       int bx = 14, bw = 218, by = 236;
       float f = 0;
-      uint8_t lbl = 0;
+      uint16_t lbl = 0;
       char s[16] = "";
       if (st == LS_PROBING) {
         if (L.stage == LG_TABLES && L.tblTotal) { f = (float)L.tblDone / L.tblTotal; lbl = assets::L_LK_T_TABLES; snprintf(s, sizeof s, "%u/%u", L.tblDone, L.tblTotal); }
@@ -139,7 +147,7 @@
     y += RS;
     labelAt(g_, assets::L_KV_ECHO, LX, y + 1, col::MUTED, col::BG);
     {
-      uint8_t lb = L.echo == 1 ? assets::L_V_YES : (L.echo == 2 ? assets::L_V_NO : assets::L_V_UNK);
+      uint16_t lb = L.echo == 1 ? assets::L_V_YES : (L.echo == 2 ? assets::L_V_NO : assets::L_V_UNK);
       labelAt(g_, lb, VX, y + 1, col::TEXT, col::BG);
     }
     y += RS;
@@ -175,16 +183,21 @@
 
     // nút
     if (st == LS_PROBING) linkButton({14, 278, 150, 32}, assets::L_BT_CANCEL, A_LCANCEL, 0, col::BAD, true);
-    else
-      linkButton({14, 278, 150, 32}, (st == LS_IDLE && !cfg.demo && L.stage == LG_NONE) || cfg.demo ? assets::L_BT_CONNECT : assets::L_BT_RECONNECT,
+    else if (st == LS_CONNECTED) {
+      linkButton({14, 278, 104, 32}, assets::L_BT_DISC, A_LDISC, 0, col::BAD, true);
+      linkButton({126, 278, 106, 32}, assets::L_BT_SHOWDATA, A_LSHOW, 0, col::ACCENT, true);
+    } else {
+      linkButton({14, 278, 106, 32}, (st == LS_IDLE && !cfg.demo && L.stage == LG_NONE) || cfg.demo ? assets::L_BT_CONNECT : assets::L_BT_RECONNECT,
                  A_LCONNECT, 0, col::ACCENT, true);
+      linkButton({128, 278, 104, 32}, assets::L_BT_HOME, A_LHOME, 0, col::BORDER, true);
+    }
   }
 
   // ---------------------------------------------------------------- Bảng ----------
   void drawLinkTables() {
     using namespace draw;
     const LinkInfo& L = link_;
-    struct Cn { uint8_t lbl; uint16_t n; uint32_t c; };
+    struct Cn { uint16_t lbl; uint16_t n; uint32_t c; };
     const Cn C[4] = {{assets::L_TB_DATA, L.nData, col::GOOD}, {assets::L_TB_EMPTY, L.nEmpty, col::MUTED},
                      {assets::L_TB_SILENT, L.nSilent, col::WARN}, {assets::L_TB_BAD, L.nBad, col::BAD}};
     for (int i = 0; i < 4; i++) {
@@ -241,7 +254,7 @@
     using namespace draw;
     const LinkInfo& L = link_;
     const bool have = L.nRank > 0;
-    uint8_t vl = assets::L_VD_WAIT, note = 0;
+    uint16_t vl = assets::L_VD_WAIT, note = 0;
     uint32_t vc = col::DIM;
     if (have) {
       if (L.verdict == LV_CONFIDENT && L.nConfirmed > 0 && L.nCandidate == 0) { vl = assets::L_VD_VERIF; note = assets::L_VD_NOTE_VERIF; vc = col::GOOD; }
@@ -315,7 +328,7 @@
     using namespace draw;
     const LinkInfo& L = link_;
     const bool live = (L.present && L.state == LS_CONNECTED);
-    uint8_t sl = !live ? assets::L_AN_NEEDCONN : (L.calState == 1 ? assets::L_AN_CAPTURING : (L.calState == 2 ? assets::L_AN_DONE : assets::L_AN_IDLE));
+    uint16_t sl = !live ? assets::L_AN_NEEDCONN : (L.calState == 1 ? assets::L_AN_CAPTURING : (L.calState == 2 ? assets::L_AN_DONE : assets::L_AN_IDLE));
     labelAt(g_, sl, 14, 80, L.calState == 1 ? col::WARN : col::TEXT, col::BG);
     if (L.calState != 0) {
       char s[16];
@@ -354,7 +367,7 @@
       if (bot[0]) asciiC(g_, assets::ASC_S, bot, r.x + r.w / 2, r.y + 22, col::TEXT, bg);
     }
     // chú giải
-    struct Lg { uint8_t lbl; uint32_t c; };
+    struct Lg { uint16_t lbl; uint32_t c; };
     const Lg G[4] = {{assets::L_CL_FOLLOW, mix888(col::GOOD, col::CARD, 0.38f)}, {assets::L_CL_ANTI, mix888(col::WARN, col::CARD, 0.38f)},
                      {assets::L_CL_CONST, col::CARD}, {assets::L_CL_VARY, mix888(col::ACCENT, col::CARD, 0.32f)}};
     int x = 14;
@@ -370,7 +383,7 @@
     linkButton({262, 252, 96, 32}, assets::L_BT_LOGSAVE, A_LLOGSAVE, 0, col::BORDER, true);
     linkButton({364, 252, 102, 32}, assets::L_BT_LOGDUMP, A_LLOGDUMP, 0, col::BORDER, true);
     if (toast_ != TOAST_NONE) {
-      uint8_t tl = toast_ == TOAST_LOG_SAVED ? assets::L_LG_SAVED : (toast_ == TOAST_LOG_FAIL ? assets::L_LG_FAIL : assets::L_LG_SENT);
+      uint16_t tl = toast_ == TOAST_LOG_SAVED ? assets::L_LG_SAVED : (toast_ == TOAST_LOG_FAIL ? assets::L_LG_FAIL : assets::L_LG_SENT);
       labelAt(g_, tl, 262, 292, toast_ == TOAST_LOG_FAIL ? col::BAD : col::GOOD, col::BG);
     }
   }

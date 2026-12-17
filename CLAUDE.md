@@ -2,6 +2,8 @@
 
 Đọc `docs/12_ban_giao_viec_dang_do.md` trước khi làm: trạng thái hiện tại, việc kế tiếp, cách dựng môi trường và yêu cầu của người dùng.
 
+Xem giao diện màn hình cảm ứng khi sửa `firmware/MotoECU/src/ui/`: `docs/15_demo_man_hinh.md`.
+
 Luôn giữ:
 - Trả lời bằng tiếng Việt.
 - Chỉ commit/push khi người dùng yêu cầu; sửa giao diện web thì cho xem trước (`node tools/dev/preview.mjs`), đợi "chốt".

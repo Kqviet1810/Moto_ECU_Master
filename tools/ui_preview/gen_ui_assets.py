@@ -14,13 +14,21 @@ import io
 import math
 import os
 import sys
+import zlib
 
-import cairosvg
+import re
+
+try:
+    import cairosvg
+except ImportError:  # không có cairosvg: dùng lại icon cũ và hình xe đã có trong assets.h (xem reuse_existing)
+    cairosvg = None
 from PIL import Image, ImageDraw, ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import vision_art  # noqa: E402
+import ui_extra  # noqa: E402
+if cairosvg:
+    import vision_art  # noqa: E402
 
 DEFAULT_OUT = os.path.join(HERE, "..", "..", "firmware", "MotoECU", "src", "ui", "assets.h")
 FONT_DIR = os.path.join(HERE, "fonts")
@@ -224,6 +232,9 @@ def build_metric_labels():
     return out
 
 
+ALL_LABELS = LABELS + ui_extra.EXTRA_LABELS + build_metric_labels()
+
+
 # phông số: (id, cỡ chữ px) – Barlow Semi Condensed SemiBold, chữ số đứng, ô cố định (tabular)
 NUM_SIZES = [("S", 20), ("M", 38), ("G", 52), ("L", 72)]
 NUM_CHARS = "0123456789.-:"
@@ -232,7 +243,30 @@ NUM_CHARS = "0123456789.-:"
 ASC_SIZES = [("S", 12, "m"), ("M", 14, "s")]
 ASC_FIRST, ASC_LAST = 0x20, 0x7E
 
-ICONS = ["thermo", "wind", "throttle", "o2", "battery", "speed", "warn", "gear", "back", "bars", "drop", "bolt"]
+CAIRO_ICONS = ["thermo", "wind", "throttle", "o2", "battery", "speed", "warn", "gear", "back", "bars", "drop", "bolt"]  # vẽ bằng SVG
+ICONS = CAIRO_ICONS + ui_extra.EXTRA_ICONS                                                                                  # + icon vẽ bằng Pillow
+
+
+def reuse_existing(path):
+    """Đọc lại icon SVG và hình xe từ assets.h hiện có khi máy không có cairosvg (kết quả giống hệt lần sinh trước)."""
+    txt = open(path, encoding="utf-8").read()
+    icons = {}
+    for name in CAIRO_ICONS:
+        m = re.search(r"ico_%s\[\] PROGMEM = \{([^}]*)\}" % name, txt)
+        if not m:
+            sys.exit("assets.h hiện có không chứa icon %s; cần cài cairosvg để sinh lại" % name)
+        icons[name] = Image.frombytes("L", (ICON, ICON), bytes(int(v) for v in m.group(1).split(",")))
+    m = re.search(r"vision_pixels\[\] PROGMEM = \{([^}]*)\}", txt)
+    wh = re.search(r"VISION_W = (\d+), VISION_H = (\d+)", txt)
+    if not (m and wh):
+        sys.exit("assets.h hiện có không chứa hình xe; cần cài cairosvg để sinh lại")
+    w, h = int(wh.group(1)), int(wh.group(2))
+    px = [int(v, 16) for v in m.group(1).replace("\n", "").split(",") if v.strip()]
+    img = Image.new("RGB", (w, h))
+    for i, v in enumerate(px):
+        r, g, b = (v >> 11) & 31, (v >> 5) & 63, v & 31
+        img.putpixel((i % w, i // w), ((r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2)))
+    return icons, img, px, (w, h)
 
 
 # ----------------------------------------------------------------------------------
@@ -315,13 +349,14 @@ ICON_SVG = {
 
 def make_icons():
     out = {}
-    for name in ICONS:
+    for name in CAIRO_ICONS:
         svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="%d" height="%d" fill="none" '
                'stroke="#fff" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">%s</svg>'
                % (ICON * 4, ICON * 4, ICON_SVG[name]))
         png = cairosvg.svg2png(bytestring=svg.encode())
         im = Image.open(io.BytesIO(png)).convert("RGBA").getchannel("A")
         out[name] = im.resize((ICON, ICON), Image.LANCZOS)
+    out.update(ui_extra.make_extra_icons(ICON))
     return out
 
 
@@ -421,43 +456,69 @@ def main():
     ap.add_argument("--font-dir", help="thư mục chứa Barlow-*.ttf (mặc định: fonts/)")
     ap.add_argument("--out", default=DEFAULT_OUT)
     ap.add_argument("--vision-png")
+    ap.add_argument("--dump-raw", help="ghi toàn bộ nhãn chưa nén (w,h,dữ liệu) ra tệp này để inflate_test.cpp đối chiếu")
     ap.add_argument("--preview-dir", help="lưu ảnh PNG xem thử nhãn/icon/xe vào thư mục này")
     args = ap.parse_args()
 
     fonts = find_fonts(args.font_dir)
+    reused = reuse_existing(args.out) if (not cairosvg and os.path.exists(args.out)) else None
+    if not cairosvg and not reused:
+        sys.exit("cần cairosvg (pip install cairosvg) hoặc assets.h hiện có để lấy lại icon và hình xe")
 
     out = []
     out.append("// SINH TỰ ĐỘNG bởi tools/ui_preview/gen_ui_assets.py – ĐỪNG sửa tay.\n"
                "// Mặt nạ alpha 8 bit (nhãn, icon, phông số) và hình xe Vision RGB565.\n"
                "#pragma once\n#include <stdint.h>\n#ifndef PROGMEM\n#define PROGMEM\n#endif\n\n"
                "namespace assets {\n\n"
-               "struct Mask { uint16_t w, h; const uint8_t* a; };\n\n")
+               "// Nhãn chữ được nén DEFLATE (z > 0: `a` là z byte nén, giải bằng ui::inf::inflateRaw); icon và phông số để thô (z = 0).\n"
+               "struct Mask { uint16_t w, h; const uint8_t* a; uint16_t z; };\n\n")
 
     previews = {}
 
     # nhãn
+    total_raw = total_z = max_px = 0
+    dump = []
     names = []
     tbl = []
-    for ident, lines, px, kind in LABELS + build_metric_labels():
+    for ident, lines, px, kind in ALL_LABELS:
         key, _, trk = kind.partition("+")
         font = ImageFont.truetype(fonts[key], px)
         img = render_lines(lines, font, line_gap=3 if len(lines) > 1 else 0, track=float(trk or 0))
-        data = list(img.tobytes())
-        out.append(c_array("lbl_%s" % ident.lower(), data))
+        raw = img.tobytes()
+        co = zlib.compressobj(9, zlib.DEFLATED, -15, 9)
+        z = co.compress(raw) + co.flush()
+        if len(z) >= len(raw):   # nén không lợi thì để thô
+            z = None
+        total_raw += len(raw)
+        total_z += len(z) if z else len(raw)
+        max_px = max(max_px, len(raw))
+        dump.append((img.width, img.height, raw))
+        out.append(c_array("lbl_%s" % ident.lower(), list(z if z else raw)))
         names.append(ident)
-        tbl.append("  {%d,%d,lbl_%s}" % (img.width, img.height, ident.lower()))
+        tbl.append("  {%d,%d,lbl_%s,%d}" % (img.width, img.height, ident.lower(), len(z) if z else 0))
         previews["lbl_" + ident] = img
-    out.append("enum LabelId : uint8_t {\n  " + ",\n  ".join("L_" + n for n in names) + ",\n  L_COUNT\n};\n")
-    out.append("static const Mask LABELS[] = {\n" + ",\n".join(tbl) + "\n};\n\n")
+    out.append("enum LabelId : uint16_t {\n  " + ",\n  ".join("L_" + n for n in names) + ",\n  L_COUNT\n};\n")
+    out.append("static const Mask LABELS[] = {\n" + ",\n".join(tbl) + "\n};\n")
+    out.append("static const uint16_t LABEL_MAX_BYTES = %d;   // nhãn lớn nhất sau khi giải nén\n\n" % max_px)
+    print("nhãn: %d KB thô -> %d KB nén (%d nhãn)" % (total_raw // 1024, total_z // 1024, len(dump)))
+    if args.dump_raw:
+        with open(args.dump_raw, "wb") as f:
+            import struct
+            for w, h, raw in dump:
+                f.write(struct.pack("<HHI", w, h, len(raw)) + raw)
     # bảng tra theo thông số (thứ tự = enum Metric trong ui.h)
     out.append("static const uint8_t METRIC_COUNT_ASSETS = %d;\n" % len(METRICS))
     for key, prefix in (("CARD2", "M2_"), ("CARD1", "M1_"), ("TITLE", "MT_")):
-        out.append("static const uint8_t METRIC_%s[] = {%s};\n" % (
+        out.append("static const uint16_t METRIC_%s[] = {%s};\n" % (
             key, ",".join("L_" + prefix + m[0] for m in METRICS)))
-    out.append("static const uint8_t METRIC_UNIT[] = {%s};\n" % ",".join("L_UNIT_" + m[4] for m in METRICS))
+    out.append("static const uint16_t METRIC_UNIT[] = {%s};\n" % ",".join("L_UNIT_" + m[4] for m in METRICS))
 
     # icon
-    icons = make_icons()
+    if reused:
+        icons = dict(reused[0])
+        icons.update(ui_extra.make_extra_icons(ICON))
+    else:
+        icons = make_icons()
     tbl = []
     for name in ICONS:
         img = icons[name]
@@ -502,8 +563,11 @@ def main():
         out.append("static const AscFont ASC_%s = {%d,%d,asc_%s_masks};\n\n" % (key, a["h"], a["hexw"], key.lower()))
 
     # xe Vision
-    vimg = make_vision(args.vision_png)
-    px565 = [rgb565(*vimg.getpixel((x, y))) for y in range(vimg.height) for x in range(vimg.width)]
+    if reused:
+        vimg, px565 = reused[1], reused[2]
+    else:
+        vimg = make_vision(args.vision_png)
+        px565 = [rgb565(*vimg.getpixel((x, y))) for y in range(vimg.height) for x in range(vimg.width)]
     out.append(c_array16("vision_pixels", px565))
     out.append("static const uint16_t VISION_W = %d, VISION_H = %d;\n\n" % (vimg.width, vimg.height))
     previews["vision"] = vimg
@@ -524,7 +588,7 @@ def main():
                 big = im.resize((im.width * 3, im.height * 3), Image.NEAREST)
                 big.save(os.path.join(args.preview_dir, k + ".png"))
         # tấm ghép nhãn
-        allv = LABELS + build_metric_labels()
+        allv = ALL_LABELS
         sheet = Image.new("L", (900, 40 * (len(allv) // 2 + 2)), 0)
         y = [4, 4]
         for ident, *_ in allv:

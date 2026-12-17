@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "assets.h"
+#include "inflate.h"
 #include "ecu_data.h"
 
 namespace ui {
@@ -53,9 +54,10 @@ struct Config {
   uint16_t hintYear;       // 0 = tự động; 2015..2026 = gợi ý đời xe cho lần dò sau (chỉ đổi THỨ TỰ thử, không bỏ qua gì)
   uint8_t realKline;       // 0 = ECU mô phỏng trong chip, 1 = K-line thật (UART1 + L9637D) cho lần kết nối sau
   uint8_t techMode;        // 1 = chế độ kỹ thuật: quét bảng 0x00..0xFF ở lần dò sau (vẫn chỉ phát lệnh đọc)
+  uint8_t hintModel;       // 0 = tự nhận diện, 1 = Air Blade, 2 = Vision, 3 = khác (chỉ để ghi nhãn; đời xe mới đổi thứ tự dò)
   Alarm alarm[M_COUNT];
 
-  static constexpr uint8_t VERSION = 5;
+  static constexpr uint8_t VERSION = 6;
   void defaults();
 };
 
@@ -81,7 +83,7 @@ static const MInfo INFO[M_COUNT] = {
 inline void Config::defaults() {
   ver = VERSION;
   brightness = 80;
-  demo = 1;
+  demo = 0;        // luôn tắt khi khởi động: máy chỉ dò ECU khi người dùng nhấn BẮT ĐẦU
   fahrenheit = 0;
   mph = 0;
   const uint8_t s[NSLOT] = {M_ECT, M_TPS, M_IAT, M_O2, M_BATT, M_DTC, M_SPEED};
@@ -93,7 +95,8 @@ inline void Config::defaults() {
   tpsV1 = 4.5f;
   hintYear = 0;
   techMode = 0;
-  realKline = 0;
+  realKline = 1;   // xe thật; ECU mô phỏng chọn ở màn hình mở đầu
+  hintModel = 0;
   for (int i = 0; i < M_COUNT; i++) alarm[i] = {NAN, NAN, NAN, NAN};
   // Ngưỡng mặc định mang tính tham khảo, chỉnh được trong tab "Cảnh báo".
   alarm[M_ECT] = {105, 115, NAN, NAN};
@@ -147,28 +150,34 @@ inline uint32_t mix888(uint32_t fg, uint32_t bg, float a) {
 // Vẽ mặt nạ alpha (nhãn/icon/số) lên nền phẳng màu bg.
 inline void mask(lgfx::LovyanGFX* g, const assets::Mask& m, int x, int y, uint32_t fg, uint32_t bg) {
   static uint16_t buf[4096];
+  static uint8_t unz[assets::LABEL_MAX_BYTES];   // chỗ giải nén nhãn (nhãn lưu nén trong flash)
   if (m.w == 0 || m.h == 0) return;
+  const uint8_t* alpha = m.a;
+  if (m.z) {
+    if (inf::inflateRaw(m.a, m.z, unz, sizeof unz) != (int)m.w * m.h) return;   // dữ liệu hỏng: bỏ qua, không vẽ rác
+    alpha = unz;
+  }
   int rows = 4096 / m.w;
   if (rows < 1) rows = 1;
   for (int r0 = 0; r0 < m.h; r0 += rows) {
     int n = (m.h - r0 < rows) ? (m.h - r0) : rows;
-    const uint8_t* src = m.a + (size_t)r0 * m.w;
+    const uint8_t* src = alpha + (size_t)r0 * m.w;
     for (int i = 0; i < n * m.w; i++) buf[i] = blend565(fg, bg, src[i]);
     g->pushImage(x, y + r0, m.w, n, reinterpret_cast<const lgfx::rgb565_t*>(buf));  // rgb565 "thường" (không đảo byte)
   }
 }
 
-inline const assets::Mask& label(uint8_t id) { return assets::LABELS[id]; }
+inline const assets::Mask& label(uint16_t id) { return assets::LABELS[id]; }
 inline const assets::Mask& icon(uint8_t id) { return assets::ICONS[id]; }
 
-inline void labelAt(lgfx::LovyanGFX* g, uint8_t id, int x, int y, uint32_t fg, uint32_t bg) {
+inline void labelAt(lgfx::LovyanGFX* g, uint16_t id, int x, int y, uint32_t fg, uint32_t bg) {
   mask(g, label(id), x, y, fg, bg);
 }
-inline void labelC(lgfx::LovyanGFX* g, uint8_t id, int cx, int y, uint32_t fg, uint32_t bg) {
+inline void labelC(lgfx::LovyanGFX* g, uint16_t id, int cx, int y, uint32_t fg, uint32_t bg) {
   mask(g, label(id), cx - label(id).w / 2, y, fg, bg);
 }
 // căn giữa cả theo chiều dọc trong hình chữ nhật
-inline void labelIn(lgfx::LovyanGFX* g, uint8_t id, const Rect& r, uint32_t fg, uint32_t bg) {
+inline void labelIn(lgfx::LovyanGFX* g, uint16_t id, const Rect& r, uint32_t fg, uint32_t bg) {
   const assets::Mask& m = label(id);
   mask(g, m, r.x + (r.w - m.w) / 2, r.y + (r.h - m.h) / 2, fg, bg);
 }
@@ -241,25 +250,37 @@ inline void asciiR(lgfx::LovyanGFX* g, const assets::AscFont& f, const char* s, 
 // ------------------------------------------------------------------------------------------------
 class App {
  public:
-  enum Page : uint8_t { P_DASH, P_SET, P_DETAIL, P_LINK };
-  enum Tab : uint8_t { T_GENERAL, T_SLOTS, T_ALARM, T_GAUGE, T_SENSOR, T_COUNT };
+  enum Page : uint8_t { P_DASH, P_SET, P_DETAIL, P_LINK, P_HOME, P_VEH, P_NET, P_KEYS };
+  // T_NET không có nội dung riêng: chạm vào là sang trang Thiết bị và kết nối (P_NET)
+  enum Tab : uint8_t { T_GENERAL, T_SLOTS, T_ALARM, T_GAUGE, T_SENSOR, T_NET, T_COUNT };
+  enum NetTab : uint8_t { NT_LINKS, NT_WIFI, NT_PAIR, NT_INFO, NT_COUNT };
   enum LinkTab : uint8_t { LT_OVER, LT_TABLES, LT_LAYOUT, LT_DTC, LT_ANALYZE, LT_COUNT };
   // Yêu cầu từ trang Kết nối ECU gửi cho file .ino / tác vụ ECU (lấy bằng takeLinkRequest)
-  enum LinkReq : uint8_t { LR_NONE, LR_CONNECT, LR_CANCEL, LR_REFRESH_DTC, LR_CAL_START, LR_CAL_STOP, LR_LOG_SAVE, LR_LOG_DUMP };
+  enum LinkReq : uint8_t { LR_NONE, LR_CONNECT, LR_CANCEL, LR_REFRESH_DTC, LR_CAL_START, LR_CAL_STOP, LR_LOG_SAVE, LR_LOG_DUMP, LR_DISCONNECT };
   // Mã thông báo ngắn hiện ở trang Kết nối ECU (setLinkToast)
   enum Toast : uint8_t { TOAST_NONE, TOAST_LOG_SAVED, TOAST_LOG_FAIL, TOAST_LOG_SENT };
 
   Config cfg;
 
   // ---- vòng đời ----
-  void begin(lgfx::LovyanGFX* target, uint32_t now) {
+  // start = trang đầu tiên: màn hình mở đầu (P_HOME) trên board; công cụ kiểm tra có thể bắt đầu ở P_DASH
+  void begin(lgfx::LovyanGFX* target, uint32_t now, Page start = P_HOME) {
     g_ = target;
     clockBase_ = now;
     nowMs_ = now;
     for (int m = 0; m < M_COUNT; m++)
       for (int i = 0; i < HIST; i++) hist_[m][i] = NAN;
-    gotoPage(P_DASH);
+    sp_ = 0;
+    gotoPage(start);
   }
+  // sau khi thiết bị khởi động lại (mô phỏng): về màn hình mở đầu, giữ cấu hình
+  void afterReboot() {
+    rebooting_ = false;
+    autoDash_ = false;
+    sp_ = 0;
+    gotoPage(P_HOME);
+  }
+  void showRebooting() { rebooting_ = true; needFull_ = true; }
   void setTarget(lgfx::LovyanGFX* t) { g_ = t; }
   void sanitize() {  // gọi sau khi nạp cấu hình từ flash
     if (cfg.ver != Config::VERSION) cfg.defaults();
@@ -273,7 +294,9 @@ class App {
     if (cfg.clockMin >= 1440) cfg.clockMin = 8 * 60;
     if (cfg.hintYear != 0 && (cfg.hintYear < 2015 || cfg.hintYear > 2026)) cfg.hintYear = 0;
     if (cfg.techMode > 1) cfg.techMode = 0;
-    if (cfg.realKline > 1) cfg.realKline = 0;
+    if (cfg.realKline > 1) cfg.realKline = 1;
+    if (cfg.hintModel > 3) cfg.hintModel = 0;
+    cfg.demo = 0;   // DEMO không lưu lại giữa các lần bật máy
   }
 
   // ---- dữ liệu vào ----
@@ -287,7 +310,24 @@ class App {
   }
 
   // thông tin phiên ECU (gọi mỗi vòng cùng với feed); không đổi thì không vẽ lại
-  void feedLink(const LinkInfo& l) { link_ = l; }
+  void feedLink(const LinkInfo& l) {
+    link_ = l;
+    // vừa bấm BẮT ĐẦU: dò xong thì tự sang màn hình số liệu; thất bại hoặc không nhận dạng được bố cục thì ở lại trang Kết nối để đọc lý do
+    if (autoDash_ && page_ == P_LINK && l.present) {
+      if (l.state == LS_CONNECTED && l.verdict != LV_NONE) { autoDash_ = false; sp_ = 0; gotoPage(P_DASH); }
+      else if (l.state == LS_CONNECTED || l.state == LS_FAILED) autoDash_ = false;
+    }
+  }
+  // thông tin liên lạc của thiết bị (gọi vài lần mỗi giây) và các việc người dùng yêu cầu ở trang Thiết bị và kết nối
+  void feedNet(const NetInfo& n) { net_ = n; }
+  const NetInfo& netInfo() const { return net_; }
+  bool takeNetApply(NetEdit& out) {
+    if (!netApplyPending_) return false;
+    netApplyPending_ = false;
+    out = netOut_;
+    return true;
+  }
+  bool takeNetNewKey() { bool r = netNewKeyPending_; netNewKeyPending_ = false; return r; }
   const LinkInfo& linkInfo() const { return link_; }
   // yêu cầu người dùng bấm ở trang Kết nối ECU (hàng đợi nhỏ; LR_NONE nếu trống)
   LinkReq takeLinkRequest() {
@@ -343,14 +383,14 @@ class App {
       pressSlot_ = -1;
       if (page_ == P_DASH) {
         if (phv_) pressSlot_ = (ph_.act == A_SETTINGS) ? -2 : (ph_.act == A_LINK ? -3 : ph_.arg);
-      } else if ((page_ == P_SET || page_ == P_LINK) && phv_) {
+      } else if (page_ != P_DETAIL && !rebooting_ && phv_) {
         act(ph_, x, now);
         if (isRepeat(ph_.act)) repeatAt_ = now + 420;
       }
     } else if (down && prevDown_) {  // đang giữ
       if (page_ == P_DASH) {
         if (phv_ && !ph_.r.contains(x, y)) { phv_ = false; pressSlot_ = -1; }
-      } else if ((page_ == P_SET || page_ == P_LINK) && phv_) {
+      } else if (page_ != P_DETAIL && !rebooting_ && phv_) {
         if (ph_.act == A_BRIGHT) act(ph_, x, now);
         else if (isRepeat(ph_.act) && now >= repeatAt_) { act(ph_, x, now); repeatAt_ = now + 110; }
       }
@@ -369,6 +409,10 @@ class App {
   void render() {
     if (!g_) return;
     nd_ = 0;
+    if (rebooting_) {   // đã bấm Áp dụng: màn hình đứng yên tới khi thiết bị khởi động lại
+      if (needFull_) { needFull_ = false; drawReboot(); addDirty({0, 0, SCR_W, SCR_H}); }
+      return;
+    }
     if (needFull_) {
       needFull_ = false;
       switch (page_) {
@@ -376,7 +420,13 @@ class App {
         case P_SET: drawSettings(); break;
         case P_DETAIL: drawDetail(); break;
         case P_LINK: drawLink(); break;
+        case P_HOME: drawHome(); break;
+        case P_VEH: drawVehicle(); break;
+        case P_NET: drawNet(); break;
+        case P_KEYS: drawKeys(); break;
       }
+      netDrawnSig_ = netSig();
+      homeSig_ = homeSig();
       addDirty({0, 0, SCR_W, SCR_H});
       lastDetailSeq_ = sampleSeq_;
       lastRenderMs_ = nowMs_;
@@ -390,8 +440,16 @@ class App {
       if (page_ == P_DETAIL) live = (sampleSeq_ != lastDetailSeq_) || detailTxtChanged();
       if (page_ == P_SET && tab_ == T_SENSOR) live = sensorTxtChanged();
       if (page_ == P_LINK && nowMs_ - lastRenderMs_ >= 250) live = (memcmp(&link_, &linkDrawn_, sizeof link_) != 0);
+      if (page_ == P_HOME) live = (homeSig() != homeSig_);
+      if (page_ == P_NET) live = (netSig() != netDrawnSig_);
       if (live) {
-        if (page_ == P_DETAIL) drawDetail(); else if (page_ == P_LINK) drawLink(); else drawSettings();
+        if (page_ == P_DETAIL) drawDetail();
+        else if (page_ == P_LINK) drawLink();
+        else if (page_ == P_HOME) drawHome();
+        else if (page_ == P_NET) drawNet();
+        else drawSettings();
+        netDrawnSig_ = netSig();
+        homeSig_ = homeSig();
         addDirty({0, 0, SCR_W, SCR_H});
         lastDetailSeq_ = sampleSeq_;
         lastRenderMs_ = nowMs_;
@@ -409,14 +467,17 @@ class App {
   enum Act : uint8_t {
     A_NONE, A_SETTINGS, A_BACK, A_DETAIL, A_TAB, A_BRIGHT, A_DEMO, A_TEMPU, A_SPEEDU, A_HOUR, A_MIN,
     A_CALIB, A_SLOT, A_AL_SEL, A_AL_ADJ, A_AL_TOGGLE, A_AL_RESET, A_RPMMAX, A_REDLINE, A_TPS0, A_TPS1,
-    A_LINK, A_LTAB, A_LCONNECT, A_LCANCEL, A_LREAD, A_LCAL, A_LLOGSAVE, A_LLOGDUMP, A_YEAR, A_TECH, A_SRC
+    A_LINK, A_LTAB, A_LCONNECT, A_LCANCEL, A_LREAD, A_LCAL, A_LLOGSAVE, A_LLOGDUMP, A_YEAR, A_TECH, A_SRC,
+    A_START, A_DEMOGO, A_VEH_OPEN, A_VEH_AUTO, A_VEH_MODEL, A_VEH_YEAR, A_NET_OPEN, A_NTAB, A_N_BLE, A_N_WIFI, A_N_USB,
+    A_N_DEV, A_N_APPLY, A_N_REVERT, A_N_NEWKEY, A_WF_SSID, A_WF_PASS, A_KEY, A_KEY_BS, A_KEY_SHIFT, A_KEY_SYM, A_KEY_OK,
+    A_KEY_SHOW, A_LDISC, A_LSHOW, A_LHOME
   };
   struct Hit {
     Rect r;
     uint8_t act;
     int16_t arg;
   };
-  static bool isRepeat(uint8_t a) { return a == A_HOUR || a == A_MIN || a == A_AL_ADJ || a == A_REDLINE; }
+  static bool isRepeat(uint8_t a) { return a == A_HOUR || a == A_MIN || a == A_AL_ADJ || a == A_REDLINE || a == A_KEY_BS; }
 
   // ---- trạng thái ----
   lgfx::LovyanGFX* g_ = nullptr;
@@ -441,6 +502,22 @@ class App {
   int nlreq_ = 0;
   Toast toast_ = TOAST_NONE;
   uint32_t toastUntil_ = 0;
+  // điều hướng nhiều tầng (Mở đầu → Cài đặt → Thiết bị → Bàn phím ...): Quay lại về đúng trang trước
+  Page stack_[5];
+  uint8_t sp_ = 0;
+  bool autoDash_ = false, rebooting_ = false, netApplyPending_ = false, netNewKeyPending_ = false, pairConfirm_ = false;
+  NetInfo net_;
+  NetEdit netOut_;
+  uint8_t netTab_ = NT_LINKS;
+  uint32_t netDrawnSig_ = 0, homeSig_ = 0;
+  // bản nháp cấu hình liên lạc (chỉ áp dụng khi bấm "Áp dụng và khởi động lại")
+  int8_t dBle_ = 0, dWifi_ = 0, dUsb_ = 0, dDev_ = 0;
+  bool dSsidSet_ = false, dPassSet_ = false;
+  char dSsid_[33] = "", dPass_[65] = "";
+  // bàn phím trên màn hình
+  char kb_[66] = "";
+  uint8_t kbTarget_ = 0, kbLayer_ = 0;   // 0 = tên WiFi, 1 = mật khẩu; lớp 0 thường / 1 hoa / 2 ký hiệu
+  bool kbShow_ = false;
 
   Hit hits_[64];
   int nh_ = 0;
@@ -473,6 +550,14 @@ class App {
       if (hits_[i].r.contains(x, y)) return &hits_[i];
     return nullptr;
   }
+  void navTo(Page p) {
+    if (sp_ < 5) stack_[sp_++] = page_;
+    gotoPage(p);
+  }
+  void navBack() {
+    Page p = sp_ ? stack_[--sp_] : P_DASH;
+    gotoPage(p);
+  }
   void gotoPage(Page p) {
     page_ = p;
     needFull_ = true;
@@ -491,7 +576,7 @@ class App {
     if (m == M_SPEED && cfg.mph) return v * 0.621371f;
     return v;
   }
-  uint8_t unitLabel(Metric m) const {
+  uint16_t unitLabel(Metric m) const {
     if ((m == M_ECT || m == M_IAT) && cfg.fahrenheit) return assets::L_UNIT_F;
     if (m == M_SPEED && cfg.mph) return assets::L_UNIT_MPH;
     return assets::METRIC_UNIT[m];
@@ -606,7 +691,7 @@ class App {
   // chấm trạng thái + chữ (không dùng viên thuốc)
   void drawStatus(uint8_t st, int x, int cy) {
     using namespace draw;
-    struct C { uint8_t lbl; uint32_t dot, txt; };
+    struct C { uint16_t lbl; uint32_t dot, txt; };
     static const C T[7] = {{assets::L_ST_LOST, col::DIM, col::MUTED},
                            {assets::L_ST_OK, col::GOOD, col::TEXT},
                            {assets::L_ST_DEMO, col::WARN, col::WARN},
@@ -925,13 +1010,13 @@ class App {
     g_->drawFastHLine(0, 35, SCR_W, col::BORDER);
 
     // thanh tab
-    static const uint8_t TL[T_COUNT] = {assets::L_TAB_GENERAL, assets::L_TAB_SLOTS, assets::L_TAB_ALARM,
-                                       assets::L_TAB_GAUGE, assets::L_TAB_SENSOR};
+    static const uint16_t TL[T_COUNT] = {assets::L_TAB_GENERAL, assets::L_TAB_SLOTS, assets::L_TAB_ALARM,
+                                       assets::L_TAB_GAUGE, assets::L_TAB_SENSOR, assets::L_TAB_NET};
     for (int i = 0; i < T_COUNT; i++) {
-      Rect r = {(int16_t)(7 + i * 94), 41, 90, 30};
+      Rect r = {(int16_t)(7 + i * 78), 41, 76, 30};
       bool on = (tab_ == i);
       labelIn(g_, TL[i], r, on ? col::TEXT : col::MUTED, col::BG);
-      if (on) g_->fillRect(r.x + 14, r.y + r.h - 1, r.w - 28, 2, col::ACCENT);
+      if (on) g_->fillRect(r.x + 10, r.y + r.h - 1, r.w - 20, 2, col::ACCENT);
       addHit(r, A_TAB, i);
     }
     g_->drawFastHLine(0, 73, SCR_W, col::BORDER);
@@ -968,7 +1053,7 @@ class App {
     addHit(rb, a, 1);
   }
   void rowLine(int y) { g_->drawFastHLine(14, y, SCR_W - 28, col::TRACK); }
-  void labelRow(uint8_t id, int y, int h = 34) {
+  void labelRow(uint16_t id, int y, int h = 34) {
     draw::labelAt(g_, id, 14, y + (h - draw::label(id).h) / 2, col::TEXT, col::BG);
   }
   // ô giá trị nhỏ giữa hai nút −/+
@@ -1088,7 +1173,7 @@ class App {
       labelC(g_, assets::L_GA_RED, 240, 196, col::DIM, col::BG);
       return;
     }
-    static const uint8_t LB[4] = {assets::L_AL_WARN_HI, assets::L_AL_ALARM_HI, assets::L_AL_WARN_LO,
+    static const uint16_t LB[4] = {assets::L_AL_WARN_HI, assets::L_AL_ALARM_HI, assets::L_AL_WARN_LO,
                                   assets::L_AL_ALARM_LO};
     static const uint32_t LC[4] = {col::WARN, col::BAD, col::WARN, col::BAD};
     Alarm& a = cfg.alarm[m];
@@ -1159,7 +1244,7 @@ class App {
     } else {
       labelAt(g_, assets::L_SN_NEEDLIVE, 100, 136, col::WARN, col::BG);
     }
-    struct B { uint8_t lbl; float v; Act a; };
+    struct B { uint16_t lbl; float v; Act a; };
     B b[2] = {{assets::L_SN_CLOSED, cfg.tpsV0, A_TPS0}, {assets::L_SN_OPEN, cfg.tpsV1, A_TPS1}};
     for (int i = 0; i < 2; i++) {
       Rect r = {14, (int16_t)(178 + i * 52), 300, 42};
@@ -1179,6 +1264,7 @@ class App {
     if (nlreq_ < 4) lreq_[nlreq_++] = (uint8_t)r;
   }
 #include "link_page_body.h"
+#include "home_net_body.h"
 
   // ==================================================================================================
   //  XỬ LÝ HÀNH ĐỘNG
@@ -1199,9 +1285,10 @@ class App {
 
   void act(const Hit& h, int x, uint32_t now) {
     (void)now;
+    if (actNew(h, x)) return;
     switch ((Act)h.act) {
-      case A_SETTINGS: gotoPage(P_SET); tab_ = T_GENERAL; needFull_ = true; break;
-      case A_LINK: gotoPage(P_LINK); ltab_ = LT_OVER; break;
+      case A_SETTINGS: navTo(P_SET); tab_ = T_GENERAL; needFull_ = true; break;
+      case A_LINK: navTo(P_LINK); ltab_ = LT_OVER; break;
       case A_LTAB: ltab_ = (LinkTab)h.arg; needFull_ = true; break;
       case A_LCONNECT:
         if (cfg.demo) { cfg.demo = 0; demoDirty_ = true; markCfg(); }  // bấm Kết nối = muốn dùng ECU: tắt DEMO
@@ -1223,12 +1310,15 @@ class App {
       }
       case A_TECH: cfg.techMode = !cfg.techMode; markCfg(); needFull_ = true; break;
       case A_SRC: cfg.realKline = (uint8_t)(h.arg ? 1 : 0); markCfg(); needFull_ = true; break;
-      case A_BACK: gotoPage(P_DASH); break;
+      case A_BACK: navBack(); break;
       case A_DETAIL:
         detailMetric_ = (h.arg >= NSLOT) ? (uint8_t)M_RPM : cfg.slot[h.arg];
         gotoPage(P_DETAIL);
         break;
-      case A_TAB: tab_ = (Tab)h.arg; needFull_ = true; break;
+      case A_TAB:
+        if (h.arg == T_NET) { netTab_ = NT_LINKS; initDraft(); navTo(P_NET); break; }
+        tab_ = (Tab)h.arg; needFull_ = true;
+        break;
       case A_BRIGHT: {
         int v = 10 + (x - sliderX0_) * 90 / (sliderX1_ - sliderX0_);
         v = v < 10 ? 10 : (v > 100 ? 100 : v);

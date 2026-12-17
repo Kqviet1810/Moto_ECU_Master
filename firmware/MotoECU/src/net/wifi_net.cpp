@@ -80,6 +80,12 @@ void wifiIpText(char* out, size_t n) {
 
 int wifiRssi() { return (g_on && g_wantSta && WiFi.status() == WL_CONNECTED) ? WiFi.RSSI() : 0; }
 
+uint8_t wifiState() {
+  if (!g_on) return 0;
+  if (g_wantSta) return WiFi.status() == WL_CONNECTED ? 3 : (g_ap ? 4 : 2);
+  return 1;
+}
+
 }  // namespace moto
 
 #else
@@ -91,5 +97,6 @@ bool wifiApActive() { return false; }
 IPAddress wifiApIp() { return IPAddress(); }
 void wifiIpText(char* out, size_t n) { if (n) out[0] = 0; }
 int wifiRssi() { return 0; }
+uint8_t wifiState() { return 0; }
 }  // namespace moto
 #endif

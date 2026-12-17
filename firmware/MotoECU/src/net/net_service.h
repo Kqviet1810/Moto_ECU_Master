@@ -27,4 +27,24 @@ const char* netIdentText();
 // Bật/tắt WiFi do thiết bị phát rồi khởi động lại (nút BOOT giữ lâu).
 void netToggleAp();
 
+// Cho màn hình cảm ứng (HMI): đọc trạng thái và áp dụng cấu hình giống các lệnh ':' trên console. Không có mật khẩu nào đi ra:
+// chỉ cho biết đã lưu mật khẩu WiFi nhà hay chưa.
+struct NetStatus {
+  bool ble, devlink, passSet;
+  uint8_t wifi, usb;            // link::NetWifi, link::NetUsb (đã lưu, có hiệu lực sau khi khởi động lại)
+  uint8_t wifiState;            // 0 tắt, 1 phát, 2 đang vào, 3 đã vào, 4 không vào được
+  uint8_t clients;              // số máy đang xem (serial, Bluetooth, MIDI, WebSocket)
+  char name[20], key[10], ssid[33], ip[20];
+};
+void netStatus(NetStatus& s);
+struct NetChange {
+  int8_t ble, wifi, usb, devlink;   // -1 = giữ nguyên
+  bool hasSsid, hasPass;
+  char ssid[33], pass[65];
+};
+// Lưu cấu hình rồi khởi động lại. false = không hợp lệ (WiFi nhà thiếu tên hoặc mật khẩu ngắn hơn 8 ký tự), chưa lưu gì.
+bool netApply(const NetChange& c);
+// Đổi mã ghép nối, mật khẩu WiFi phát và mã DevLink rồi khởi động lại.
+void netNewKey();
+
 }  // namespace moto

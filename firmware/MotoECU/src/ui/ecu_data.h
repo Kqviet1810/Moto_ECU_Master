@@ -88,6 +88,35 @@ struct LinkInfo {
   }
 };
 
+// ------------------------------------------------------------------------------------------------
+// Thông tin và cấu hình liên lạc của thiết bị (Bluetooth, WiFi, USB) cho trang "Thiết bị và kết nối". POD, không phụ thuộc Arduino:
+// file .ino điền từ moto::devConfig()/wifi (xem netStatus() trong net_service.h) và nhận lại NetEdit khi người dùng bấm Áp dụng.
+// ------------------------------------------------------------------------------------------------
+enum NetWifiMode : uint8_t { NWM_OFF, NWM_AP, NWM_STA };            // trùng link::NetWifi
+enum NetUsbMode : uint8_t { NUM_SERIAL, NUM_NET, NUM_MIDI };        // trùng link::NetUsb
+enum NetWifiState : uint8_t { NWS_OFF, NWS_AP, NWS_CONNECTING, NWS_OK, NWS_FAIL };
+
+struct NetInfo {
+  bool present;                 // false → chưa có thông tin (bản không có phần liên lạc)
+  bool ble, devlink;
+  uint8_t wifi, usb;            // NetWifiMode, NetUsbMode (cấu hình đã lưu)
+  uint8_t wifiState, clients;   // NetWifiState (thực tế đang chạy), số máy đang xem
+  bool passSet;                 // đã lưu mật khẩu WiFi nhà (không bao giờ đưa mật khẩu ra giao diện)
+  char name[20], key[10], ssid[33], ip[20], fw[16];
+  char pairUrl[160], localUrl[112], wifiQr[96];   // chuỗi để dựng mã QR ("" nếu không có)
+  uint32_t heap, heapMin, psram, psramTotal, uptime;
+  NetInfo() { clear(); }
+  void clear() { memset(this, 0, sizeof(*this)); }
+};
+
+// Thay đổi người dùng muốn áp dụng (-1 / false = giữ nguyên). Sau khi áp dụng thiết bị tự khởi động lại.
+struct NetEdit {
+  int8_t ble, wifi, usb, devlink;
+  bool hasSsid, hasPass;
+  char ssid[33], pass[65];
+  void clear() { memset(this, 0, sizeof(*this)); ble = wifi = usb = devlink = -1; }
+};
+
 // Dữ liệu mô phỏng: xe nổ máy không tải rồi vặn ga lên xuống. KHÔNG phải dữ liệu thật.
 inline void demoFill(Data& d, float t) {
   float s  = 0.5f + 0.5f * sinf(t * 0.55f);                 // 0..1 chậm

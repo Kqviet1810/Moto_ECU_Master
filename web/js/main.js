@@ -134,7 +134,10 @@ function paintStatus() {
 }
 session.on('state', paintStatus); session.on('rtt', paintStatus); store.on('link', paintStatus); store.on('hello', paintStatus);
 
-session.on('hello', () => { if (!location.hash || location.hash === '#/connect' || location.hash.startsWith('#/pair')) ctx.go('live'); });
+// Bấm Kết nối xong (đã chọn thiết bị) là sang trang ECU để xem cả quá trình: nối thiết bị → dò ECU → số liệu.
+const fromConnect = () => !location.hash || location.hash === '#/connect' || location.hash.startsWith('#/pair');
+session.on('state', (s) => { if ((s === 'connecting' || s === 'handshake') && fromConnect()) ctx.go('ecu'); });
+session.on('hello', () => { if (fromConnect()) ctx.go('ecu'); });
 session.on('retry', (n) => { if (n === 0) ctx.toast('Không nối lại được. Chạm góc phải trên để chọn lại.', true); paintStatus(); });
 
 // Thiết bị đòi mã ghép nối (chưa quét QR trên máy này, hoặc mã đã đổi).
