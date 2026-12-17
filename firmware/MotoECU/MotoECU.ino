@@ -620,7 +620,9 @@ void setup() {
   if (loadCalibration()) {
     lcd.setTouchCalibrate(calData);
   } else {
-    runCalibration();  // lần chạy đầu
+    // Chưa có hiệu chỉnh: KHÔNG chờ chạm ở đây. Chờ ở đây từng treo cả board (web, DevLink, K-line) khi màn hình không cắm/hỏng.
+    // Cảm ứng dùng giá trị mặc định của driver; hiệu chỉnh lại bằng mục hiệu chỉnh trong giao diện (runCalibration, gọi từ loop()).
+    console().println("[UI] chua co hieu chinh cam ung: bo qua, dung gia tri mac dinh");
   }
 #endif
 
