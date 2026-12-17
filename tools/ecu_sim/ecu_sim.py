@@ -113,7 +113,7 @@ def enc_h11_t11(v):
     return 0x11, d
 
 def enc_k2c_t17(v):
-    """Giả thuyết từ báo cáo K2C: ECT d5, IAT d7, MAP d9, VBAT d10, INJ d11-12 x0.004ms, IGN d13, VSS d14."""
+    """Giả thuyết từ báo cáo K2C: ECT d5, IAT d7, MAP d9, VBAT d10, INJ d11-12 x0.004ms, IGN d13, VSS d15 (xác nhận một điểm trên xe thật 2026-12-17; d14 chưa rõ)."""
     d = [0] * 19
     d[0], d[1] = (v["rpm"] >> 8) & 0xFF, v["rpm"] & 0xFF
     d[2] = clamp8(v["tps_v"] * 256 / 5)
@@ -125,7 +125,7 @@ def enc_k2c_t17(v):
     inj = int(v["inj"] / 0.004)
     d[11], d[12] = (inj >> 8) & 0xFF, inj & 0xFF
     d[13] = clamp8(v["ign"] * 2 + 128)
-    d[14] = clamp8(v["speed"])
+    d[15] = clamp8(v["speed"])
     return 0x17, d
 
 def enc_k2c_t11(v):

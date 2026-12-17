@@ -35,7 +35,7 @@ Mức: A✓ (checksum/len của mọi khung trong log AB125 đúng; 15/15 khung 
 | `ab2023_t17` | 0x17 | RPM d0–1; TPS_V d2×5/256; TPS d3; IAT d7−40; ECT d9−40; VBAT d10/10; tốc độ d15 | d4,d5 = FF FF | **A✓** (log thật, 438 dòng khớp) |
 | `wave_t17` | 0x17 | RPM d0–1; ECT d5−40; EOT d9−40; VBAT d10/10; INJ d11–12/200; IGN d13/2−64; tốc độ d15 | d6..8 = FF | B |
 | `h11_t11` / `h11_t10` | 0x11 / 0x10 | RPM d0–1; ECT d5−40; IAT d7−40; MAP d9; VBAT d12/10; tốc độ d13 | – | B (CRF250L/CBR) |
-| `k2c_t17` | 0x17 | RPM d0–1; ECT d5; IAT d7; MAP d9; VBAT d10; INJ d11–12×0,004; IGN d13; VSS d14 | – | **H** (báo cáo K2C) |
+| `k2c_t17` | 0x17 | RPM d0–1; ECT d5; IAT d7; MAP d9 (**sai**: d8/d9 = nhiệt độ dầu, FF khi không lắp); VBAT d10; INJ d11–12×0,004; IGN d13; tốc độ **d15** | – | VBAT và tốc độ (một điểm) đã kiểm trên xe K2CF thật 2026-12-17; còn lại **H**. Xem docs/17 |
 | `k2c_t11` | 0x11 | như trên đến VBAT d10; SPEED d11; INJ d12–13; IGN d14 | – | **H** |
 
 ECM ID tham chiếu (**chưa kiểm**, nguồn thứ cấp): K2CA-V11 = `01 03 FD 11 01`; K2CF-VA1 = `01 04 DF 11 01`.

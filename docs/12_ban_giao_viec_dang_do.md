@@ -2,7 +2,7 @@
 
 Đọc hết tệp này trước khi làm. Ghi nhớ của Claude nằm riêng từng máy, nên **những gì cần nhớ đều ở đây**.
 Nhánh làm việc: `setup-platformio` (chưa gộp vào nhánh mặc định `claude/determined-johnson-rob9he`).
-Commit cuối trước bản bàn giao này: `83c1f39` (CI xanh). Không còn việc dở trong cây làm việc.
+**MỚI (tối 2026-12-17): board đã nối xe thật và đọc được ECU. Đọc `docs/17_ket_qua_xe_that.md` TRƯỚC**: bảng giải mã đã kiểm, việc dở (chân chống, hiệu chuẩn tốc độ), thẻ SD hỏng, các bẫy. Các dòng "chưa chạy trên board" bên dưới là cũ.
 
 ## Mục đích thật của dự án (người dùng nói rõ ngày 2026-12-17)
 ESP32 chỉ là cái cầu. Điều quyết định là **Claude trong VS Code đọc không dây cuộc trò chuyện giữa thiết bị và ECU, rồi xác nhận

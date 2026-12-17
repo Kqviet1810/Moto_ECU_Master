@@ -62,6 +62,8 @@ static const FieldSpec kH11[] = {
 };
 
 // Báo cáo K2C (giả thuyết, CHƯA kiểm trên xe K2C): bảng 0x17: ECT d5, IAT d7, MAP d9, VBAT d10, INJ d11..12, IGN d13, VSS d14.
+// Vết trên xe thật 2026-12-17 (K2CF-VA1-V01, bánh sau quay tự do): d15 = km/h (đỉnh 26, đúng số đồng hồ, tụt dần khi nhả ga); d14 KHÔNG phải tốc độ
+// (135 khi tắt máy, 104 cầm chừng, 84 ga mở, 114 lúc tăng ga: chưa rõ). Tốc độ mới có một điểm đối chiếu nên vẫn CANDIDATE. IGN d13 (52° ở 3600 v/p) đáng ngờ.
 static const FieldSpec kK2c17[] = {
     {SGN_RPM,   0, 2, 1.0f, 0, CONF_CANDIDATE, false},
     {SGN_TPS_V, 2, 1, 5.0f / 255.0f, 0, CONF_CANDIDATE, false},
@@ -75,7 +77,7 @@ static const FieldSpec kK2c17[] = {
     {SGN_VBAT, 10, 1, 0.1f, 0, CONF_CANDIDATE, false},
     {SGN_INJ,  11, 2, 0.004f, 0, CONF_CANDIDATE, false},
     {SGN_IGN,  13, 1, 0.5f, -64.0f, CONF_CANDIDATE, false},
-    {SGN_SPEED, 14, 1, 1.0f, 0, CONF_CANDIDATE, false},
+    {SGN_SPEED, 15, 1, 1.0f, 0, CONF_CANDIDATE, false},
 };
 
 // Báo cáo K2C, bảng 0x11 trên đời cũ: giống bảng 0x17 đến VBAT (d10) rồi SPEED d11, INJ d12..13, IGN d14.
