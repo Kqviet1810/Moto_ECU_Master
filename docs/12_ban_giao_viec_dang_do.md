@@ -1,7 +1,16 @@
-# 12. Bàn giao cho Claude ở máy kế tiếp (cập nhật 2026-12-16)
+# 12. Bàn giao cho Claude ở máy kế tiếp (cập nhật 2026-12-17, cuối ngày)
 
 Đọc hết tệp này trước khi làm. Ghi nhớ của Claude nằm riêng từng máy, nên **những gì cần nhớ đều ở đây**.
 Nhánh làm việc: `setup-platformio` (chưa gộp vào nhánh mặc định `claude/determined-johnson-rob9he`).
+Commit cuối trước bản bàn giao này: `83c1f39` (CI xanh). Không còn việc dở trong cây làm việc.
+
+## Mục đích thật của dự án (người dùng nói rõ ngày 2026-12-17)
+ESP32 chỉ là cái cầu. Điều quyết định là **Claude trong VS Code đọc không dây cuộc trò chuyện giữa thiết bị và ECU, rồi xác nhận
+giải mã có đúng không để hiệu chỉnh**. Luồng đó đã làm xong phần mềm (DevLink trace, `docs/13` mục 6) nhưng **chưa chạy trên board
+và chưa có byte nào từ ECU thật**. Mọi việc kế tiếp nên hướng về chỗ này trước khi thêm tính năng mới.
+Điều trung thực cần nhớ: vết chứng minh được firmware giải mã đúng theo bố cục đã khai và bố cục nào khớp dữ liệu; còn độ chính xác
+so với xe thật cần **một số tham chiếu độc lập đo cùng lúc** (đồng hồ xe, máy chẩn đoán). Một điểm tham chiếu không phân biệt được
+sai hệ số hay sai độ lệch, phải có từ hai điểm trở lên (lệnh `calibrate`).
 
 ## 0. Bắt đầu trên máy này
 1. `git fetch` rồi `git switch setup-platformio` và `git pull`.
@@ -47,13 +56,16 @@ Nhánh làm việc: `setup-platformio` (chưa gộp vào nhánh mặc định `c
 | Firmware giao thức đợt A–E (Serial, BLE, WiFi + trang nhúng, USB mạng, MIDI) | build được, kiểm trên PC, **chưa chạy trên board/điện thoại** |
 | DevLink (nạp + đọc Serial qua WiFi) | như trên |
 | Lưu trữ phiên đo (thẻ SD / LittleFS): tự ghi mỗi phiên + chat hex, "Xe của tôi", trang Lưu trữ trên HMI và web (`docs/16`) | xong phần mềm, kiểm trên PC; **chưa thử trên board** (SD chung bus SPI với màn hình) |
+| DevLink trace (`devlink.mjs trace/analyze/check/calibrate/sessions/pull`, đọc thẻ SD qua DevLink) | xong phần mềm, kiểm trên PC (mô phỏng ECU + `device_native`), **chưa thử trên board** |
 | Đợt F (relay, HID, ESP-NOW, WebRTC) | **chưa được duyệt** |
 
 Đọc thêm: `11_web_giao_thuc.md` (giao thức, tệp nào làm gì), `14_ket_noi_va_ram.md` (cách nối, nút bấm, lệnh, RAM,
 **danh sách thử trên board**), `13_devlink.md` (nạp không dây).
 
 ## 4. Việc kế tiếp
-0. **Flash còn 204 KB (89%)**: đừng thêm tính năng lớn mà chưa cân nhắc; nếu thẻ SD làm hỏng màn hình thì build `-DFEATURE_SD_STORE=0`. Đã làm: DevLink trace (`devlink.mjs trace/analyze/check/calibrate/sessions/pull`, docs/13 mục 6; chưa thử trên board). Còn làm: trang "Vết" trên web, EEPROM (docs/16 mục 0).
+0. **Flash còn khoảng 196 KB (89,6 %)**: đừng thêm tính năng lớn mà chưa cân nhắc; nếu thẻ SD làm hỏng màn hình thì build `-DFEATURE_SD_STORE=0`. Đã làm: DevLink trace (docs/13 mục 6). Còn làm: trang "Vết" trên web, `web/knowledge/`, EEPROM (docs/16 mục 0).
+   Chưa hỏi xong người dùng: có muốn thử giảm flash (tắt `FEATURE_USB_NET/USB_MIDI/BLE`, mDNS, ảnh Vision, đo LTO/-Os) không. Cũng chưa làm: kiểm thử tự động khẳng định `SafetyPolicy` từ chối mọi lệnh ghi/xóa (người dùng đã hỏi "có ghi đè ECU không", câu trả lời hiện tại: không, theo mã và kiểm trên mô phỏng).
+0b. **Thứ tự thử trên board khi có board** (đây là đường tới mục đích thật): (a) nạp bản mới bằng cáp, (b) bật DevLink (việc 3 dưới), (c) `devlink.mjs trace --seconds 20 --show` trên mô phỏng/bàn thử trước, (d) nối ECU thật bằng bản có DevLink, chạy `trace --ref "rpm=…,ect=…,vbat=…"` kèm số đọc trên đồng hồ/máy chẩn đoán cùng lúc, (e) `check`, rồi `calibrate --ref-file` nếu lệch. Thử riêng: SD chung SPI với màn hình có làm nhấp nháy không khi trace chạy.
 1. **Board không bật lại sau khi thử tắt bằng SW1** (việc chặn đường). Sau khi nạp bản `headless` cũ và giữ rồi thả SW1, board tắt,
    cổng USB biến mất, rồi không lên lại (Windows không thấy thiết bị `303a`). Chưa xác nhận do firmware hay do mạch. Cần người dùng:
    giữ SW1 khoảng 3 giây, kiểm tra cáp, đèn STDBY/CHRG, đo 3V3 và VSYS. Không bật lại được bằng SW1 thì nghi **lỗi thiết kế chốt nguồn**
@@ -117,4 +129,5 @@ Khi có màn: kiểm chữ nhỏ (cỡ 12–13) có đọc được không, vùn
 ## 8. Lịch sử nhánh `setup-platformio`
 4083776 cấu hình build/CI → 81bb553 sơ đồ 2026-12-15 → 979b873 hwtest + headless → 7a783d0 sửa MAC → 2233499 đối chiếu màn hình →
 78a85cb nút nguồn (chưa xác nhận trên board) → 0549e31 pinscan + tools/board → 01bce06 web → 266acc4 bàn giao → 2f66772 web 0.2 →
-d98582e web 0.3 → web 0.4 + liên lạc A–E + QR + DevLink (commit chứa bản bàn giao này).
+d98582e web 0.3 → 69e22a2 web 0.4 + liên lạc A–E + QR + DevLink → c80a4a3 màn hình cảm ứng + web ECU →
+14c204c lưu trữ thẻ SD → 83c1f39 DevLink trace → bản bàn giao 2026-12-17 (commit chứa tệp này).
