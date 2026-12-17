@@ -1,17 +1,27 @@
 #include "devlink_session.h"
+#include <stdio.h>
 #include <string.h>
 
 namespace moto {
 namespace dev {
 
 static uint32_t rd32(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+// Số sau "rq": trong dòng JSON (chỉ để báo "bận" kèm đúng mã yêu cầu; không cần bộ đọc JSON đầy đủ, hwtest không có link/).
+static long findRq(const char* s) {
+  const char* p = strstr(s, "\"rq\":");
+  if (!p) return 0;
+  p += 5;
+  long v = 0;
+  while (*p >= '0' && *p <= '9' && v < 100000000L) v = v * 10 + (*p++ - '0');
+  return v;
+}
 static void wr32(uint8_t* p, uint32_t v) {
   p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
 }
 
 void Session::reset() {
   hdrN_ = got_ = len_ = 0;
-  authed_ = logOn_ = flashing_ = false;
+  authed_ = logOn_ = traceOn_ = flashing_ = false;
   cursor_ = size_ = off_ = acked_ = 0;
 }
 
@@ -27,6 +37,7 @@ void Session::open(Io* io) {
 
 void Session::close() {
   if (flashing_) t_.flashAbort();
+  if (traceOn_) t_.traceSet(false);   // không để vết chạy khi không còn ai đọc
   io_ = 0;
   reset();
 }
@@ -106,6 +117,26 @@ bool Session::frame(uint8_t type, const uint8_t* p, size_t n) {
       logOn_ = true;
       cursor_ = t_.logOldest();   // gửi cả phần log còn giữ
       return true;
+    case M_TRACE_SUB: {
+      bool on = n >= 1 && p[0] != 0;
+      if (on && !t_.traceSet(true)) return error("Bản firmware này không có luồng vết");
+      if (!on) t_.traceSet(false);
+      traceOn_ = on;
+      return true;
+    }
+    case M_ST_REQ: {
+      char line[256];
+      if (n == 0 || n >= sizeof line) return error("Yêu cầu thẻ nhớ sai cỡ");
+      memcpy(line, p, n);
+      line[n] = 0;
+      if (!t_.stAvailable()) return error("Thiết bị không có bộ nhớ lưu trữ");
+      if (!t_.stSubmit(line)) {
+        char e[96];
+        int m = snprintf(e, sizeof e, "{\"t\":\"st\",\"rq\":%ld,\"ok\":false,\"err\":\"busy\"}", findRq(line));
+        send(M_ST_RESP, e, (size_t)m);
+      }
+      return true;
+    }
     case M_FLASH_BEGIN: {
       if (n != 68) return error("Gói bắt đầu nạp sai cỡ");
       if (flashing_) {

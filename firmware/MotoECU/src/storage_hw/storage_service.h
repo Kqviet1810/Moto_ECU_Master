@@ -33,5 +33,8 @@ void storageFrameEnd();
 // Cho NetHooks (luồng link).
 bool storageSubmit(int client, const char* line);
 int storagePoll(int* client, char* out, size_t cap);
+// Cho DevLink (công cụ phát triển, luồng riêng): cùng hàng đợi nhưng vòng trả lời riêng.
+bool storageDevSubmit(const char* line);
+int storageDevPoll(char* out, size_t cap);
 
 }  // namespace moto

@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <algorithm>
+#include <atomic>
+#include <thread>
 #include <string>
 #include <vector>
 #include "mem_fs.h"
@@ -389,6 +391,48 @@ static void t_api() {
   CHECK(base64Encode((const uint8_t*)"foobar", 6, b, 8) == 0);
 }
 
+// ---- hai máy khách (web và DevLink) dùng chung một StorageApi ----
+static void t_api_dev() {
+  using namespace moto::store;
+  MemFs fs; Store st(fs); st.begin();
+  StorageApi api(st, 0); api.setMedia("sd");
+  char out[800]; int cl = -1;
+  const char* info = "{\"t\":\"st\",\"op\":\"info\",\"rq\":%d}";
+  char req[64];
+  // trả lời đi đúng vòng của máy khách đã hỏi
+  snprintf(req, sizeof req, info, 1); CHECK(api.submit(2, req));
+  snprintf(req, sizeof req, info, 2); CHECK(api.submit(kDevClient, req));
+  CHECK(api.run() && api.run());
+  CHECK(api.pollDev(out, sizeof out) > 0 && has(out, "\"rq\":2"));
+  CHECK(api.pollDev(out, sizeof out) == 0);
+  CHECK(api.poll(&cl, out, sizeof out) > 0 && cl == 2 && has(out, "\"rq\":1"));
+  CHECK(api.poll(&cl, out, sizeof out) == 0);
+  // DevLink không lấy trả lời thì chỉ DevLink bị nghẹn; web không bao giờ nhận nhầm
+  for (int i = 0; i < kApiQueue; i++) { snprintf(req, sizeof req, info, 10 + i); CHECK(api.submit(kDevClient, req)); }
+  for (int i = 0; i < kApiQueue; i++) CHECK(api.run());
+  snprintf(req, sizeof req, info, 99); CHECK(api.submit(kDevClient, req));
+  CHECK(!api.run());                                    // vòng DevLink đầy: yêu cầu nằm chờ
+  CHECK(api.poll(&cl, out, sizeof out) == 0);           // và web không thấy gì của DevLink
+  while (api.pollDev(out, sizeof out) > 0) {}           // luồng DevLink dọn trả lời cũ
+  CHECK(api.run() && api.pollDev(out, sizeof out) > 0 && has(out, "\"rq\":99"));
+  // hai luồng cùng gửi, một luồng xử lý, mỗi bên một luồng lấy: không mất, không lẫn
+  const int N = 3000;
+  std::atomic<int> gotWeb(0), gotDev(0), stop(0);
+  auto producer = [&](int client) {
+    for (int i = 0; i < N; i++) {
+      char r[64]; snprintf(r, sizeof r, "{\"t\":\"st\",\"op\":\"info\",\"rq\":%d}", i);
+      while (!api.submit(client, r)) std::this_thread::yield();
+    }
+  };
+  std::thread pw(producer, 1), pd(producer, kDevClient);
+  std::thread cw([&]() { char o[800]; int c; while (!stop || gotWeb < N) { if (api.poll(&c, o, sizeof o) > 0) { if (c < kDevClient) gotWeb++; else { gotWeb = -100000; } } else std::this_thread::yield(); if (stop && gotWeb >= N) break; } });
+  std::thread cd([&]() { char o[800]; while (!stop || gotDev < N) { if (api.pollDev(o, sizeof o) > 0) gotDev++; else std::this_thread::yield(); if (stop && gotDev >= N) break; } });
+  for (int spins = 0; (gotWeb < N || gotDev < N) && spins < 50000000; spins++) { if (!api.run()) std::this_thread::yield(); }
+  stop = 1;
+  pw.join(); pd.join(); cw.join(); cd.join();
+  CHECK(gotWeb == N && gotDev == N);
+}
+
 // ---- đầu-cuối: máy khách → link_server → hàng đợi → Store → trả lời ----
 struct CapSink : moto::link::Sink {
   std::string all;
@@ -494,7 +538,7 @@ static void t_ui_bridge() {
 }
 
 int main() {
-  t_basic(); t_merge(); t_unmatched_and_lists(); t_chat_cap(); t_quota(); t_paths(); t_power_cut(); t_recover_seq(); t_recorder(); t_api(); t_api_link(); t_ui_bridge();
+  t_basic(); t_merge(); t_unmatched_and_lists(); t_chat_cap(); t_quota(); t_paths(); t_power_cut(); t_recover_seq(); t_recorder(); t_api(); t_api_dev(); t_api_link(); t_ui_bridge();
   printf("storage_tests: %d đạt, %d trượt\n", g_pass, g_fail);
   return g_fail ? 1 : 0;
 }

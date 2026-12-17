@@ -51,47 +51,59 @@ static bool fileOk(const char* f) {
 static bool vehicleFile(const char* f) { return !strcmp(f, "vehicle.jsn") || !strcmp(f, "profile.jsn") || !strcmp(f, "changes.log"); }
 
 StorageApi::StorageApi(Store& st, Recorder* rec)
-    : st_(st), rec_(rec), media_("flash"), simFn_(0), simUser_(0), reqW_(0), reqR_(0), respW_(0), respR_(0) {
+    : st_(st), rec_(rec), media_("flash"), simFn_(0), simUser_(0), reqW_(0), reqR_(0), respW_(0), respR_(0), respDW_(0), respDR_(0) {
+  subLock_.clear();
   memset(req_, 0, sizeof req_);
   memset(resp_, 0, sizeof resp_);
+  memset(respD_, 0, sizeof respD_);
 }
 
 bool StorageApi::submit(int client, const char* line) {
+  while (subLock_.test_and_set(std::memory_order_acquire)) {}   // đoạn găng ngắn (vài chục byte)
   uint8_t w = reqW_.load(std::memory_order_relaxed), r = reqR_.load(std::memory_order_acquire);
-  if ((uint8_t)(w - r) >= kApiQueue) return false;
-  Req& q = req_[w % kApiQueue];
-  q.client = client;
-  snprintf(q.line, sizeof q.line, "%s", line);
-  reqW_.store((uint8_t)(w + 1), std::memory_order_release);
-  return true;
+  bool ok = (uint8_t)(w - r) < kApiQueue;
+  if (ok) {
+    Req& q = req_[w % kApiQueue];
+    q.client = client;
+    snprintf(q.line, sizeof q.line, "%s", line);
+    reqW_.store((uint8_t)(w + 1), std::memory_order_release);
+  }
+  subLock_.clear(std::memory_order_release);
+  return ok;
 }
 
-int StorageApi::poll(int* client, char* out, size_t cap) {
-  uint8_t r = respR_.load(std::memory_order_relaxed), w = respW_.load(std::memory_order_acquire);
+static int takeResp(const StorageApi::Resp* ring, std::atomic<uint8_t>& rd, std::atomic<uint8_t>& wr, int* client, char* out, size_t cap) {
+  uint8_t r = rd.load(std::memory_order_relaxed), w = wr.load(std::memory_order_acquire);
   if (r == w) return 0;
-  const Resp& p = resp_[r % kApiQueue];
+  const StorageApi::Resp& p = ring[r % kApiQueue];
   size_t n = strlen(p.text);
   if (n + 1 > cap) n = 0;
   if (n) memcpy(out, p.text, n + 1);
-  *client = p.client;
-  respR_.store((uint8_t)(r + 1), std::memory_order_release);
+  if (client) *client = p.client;
+  rd.store((uint8_t)(r + 1), std::memory_order_release);
   return (int)n;
 }
+
+int StorageApi::poll(int* client, char* out, size_t cap) { return takeResp(resp_, respR_, respW_, client, out, cap); }
+int StorageApi::pollDev(char* out, size_t cap) { return takeResp(respD_, respDR_, respDW_, 0, out, cap); }
 
 bool StorageApi::run() {
   uint8_t r = reqR_.load(std::memory_order_relaxed), w = reqW_.load(std::memory_order_acquire);
   if (r == w) return false;
-  uint8_t rw = respW_.load(std::memory_order_relaxed), rr = respR_.load(std::memory_order_acquire);
-  if ((uint8_t)(rw - rr) >= kApiQueue) return false;   // chưa có chỗ trả lời: để yêu cầu nằm đó
   const Req& q = req_[r % kApiQueue];
-  Resp& out = resp_[rw % kApiQueue];
-  out.client = q.client;
+  const int client = q.client;   // chép hết ra trước khi trả ô cho luồng gửi: sau đó ô có thể bị ghi đè
+  const bool dev = client >= kDevClient;
+  std::atomic<uint8_t>& wp = dev ? respDW_ : respW_;
+  uint8_t rw = wp.load(std::memory_order_relaxed), rr = (dev ? respDR_ : respR_).load(std::memory_order_acquire);
+  if ((uint8_t)(rw - rr) >= kApiQueue) return false;   // chưa có chỗ trả lời: để yêu cầu nằm đó
+  Resp& out = (dev ? respD_ : resp_)[rw % kApiQueue];
+  out.client = client;
   out.text[0] = 0;
   char line[kApiReqCap];
   memcpy(line, q.line, sizeof line);
   reqR_.store((uint8_t)(r + 1), std::memory_order_release);
-  handle(q.client, line, out);
-  respW_.store((uint8_t)(rw + 1), std::memory_order_release);
+  handle(client, line, out);
+  wp.store((uint8_t)(rw + 1), std::memory_order_release);
   return true;
 }
 

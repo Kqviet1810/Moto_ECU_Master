@@ -5,7 +5,7 @@ namespace moto {
 
 EcuService::EcuService(ITransport& raw, uint8_t* logBuf, size_t logCap, const char* source, bool simulated)
     : logT_(raw, 0), log_(logBuf, logCap), mgr_(logT_), source_(source), simulated_(simulated), lock_(0), unlock_(0), pace_(0), backendFn_(0), backendUser_(0), backendPending_(0), lockUser_(0),
-      paceUser_(0), pollMs_(150), onPublish_(0), publishUser_(0), chatFn_(0), chatUser_(0), prevState_(0), pending_(0), pubSeq_(0), logResult_(LOGR_NONE), logOk_(true) {
+      paceUser_(0), pollMs_(150), onPublish_(0), publishUser_(0), chatFn_(0), chatUser_(0), prevState_(0), trace_(0), pending_(0), pubSeq_(0), logResult_(LOGR_NONE), logOk_(true) {
   logT_.setLog(&log_);
   pubLink_.clear();
   pubLink_.simulated = simulated;
@@ -62,6 +62,10 @@ void EcuService::publish() {
   mgr_.snapshot(tmpSnap_);
   fillLinkInfo(tmpSnap_, tmpLink_);
   tmpLink_.simulated = simulated_;
+  if (trace_ && trace_->enabled()) {
+    logT_.flushRxLog();   // khung RX vừa đọc xong phải vào vết TRƯỚC bản ghi giá trị giải mã của nó
+    trace_->onPublish(logT_.nowMs(), tmpLink_, mgr_.signals());
+  }
   lock();
   pubData_ = tmpData_;
   pubLink_ = tmpLink_;

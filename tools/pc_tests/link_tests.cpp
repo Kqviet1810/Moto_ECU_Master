@@ -2,10 +2,15 @@
 #include <stdio.h>
 #include <string.h>
 #include <string>
+#include <atomic>
+#include <thread>
 #include <vector>
 
 #include "dev/devlink_session.h"
 #include "dev/log_ring.h"
+#include "dev/trace.h"
+#include "services/ecu_service.h"
+#include "transport/sim_ecu_transport.h"
 #include "link/json_min.h"
 #include "link/link_server.h"
 #include "services/power_button.h"
@@ -195,7 +200,10 @@ static void t_button() {
 struct FakeDev : dev::Target {
   std::string tok, data, in;
   int commits, aborts, boots;
-  FakeDev() : tok("s3cret"), commits(0), aborts(0), boots(0) {}
+  bool traceOk, stOk, stBusy;
+  int traceState;   // -1 chưa đụng tới, 0 tắt, 1 bật
+  std::string stLine;
+  FakeDev() : tok("s3cret"), commits(0), aborts(0), boots(0), traceOk(true), stOk(true), stBusy(false), traceState(-1) {}
   void random(uint8_t* o, size_t n) { memset(o, 0x5a, n); }
   const char* token() { return tok.c_str(); }
   void info(char* o, size_t c) { snprintf(o, c, "{}"); }
@@ -207,6 +215,9 @@ struct FakeDev : dev::Target {
   void flashAbort() { aborts++; }
   const char* flashError() { return "loi"; }
   void reboot() { boots++; }
+  bool traceSet(bool on) { if (!traceOk) return false; traceState = on ? 1 : 0; return true; }
+  bool stAvailable() { return stOk; }
+  bool stSubmit(const char* line) { if (stBusy) return false; stLine = line; return true; }
 };
 struct Buf : dev::Io {
   std::string out;
@@ -305,6 +316,177 @@ static void t_devlink() {
   CHECK(!feed(s, huge));
 }
 
+// Mọi dòng trong vết phải nguyên vẹn: bắt đầu "{", kết thúc "}", có "k". Trả số dòng; dòng hỏng → -1.
+static int splitLines(const std::string& s, std::vector<std::string>& out) {
+  out.clear();
+  size_t i = 0;
+  while (i < s.size()) {
+    size_t e = s.find('\n', i);
+    if (e == std::string::npos) return -1;   // dòng cuối bị cụt
+    std::string l = s.substr(i, e - i);
+    if (l.size() < 8 || l[0] != '{' || l[l.size() - 1] != '}' || l.find("\"k\":\"") == std::string::npos) return -1;
+    out.push_back(l);
+    i = e + 1;
+  }
+  return (int)out.size();
+}
+static std::string drain(dev::Tracer& t) {
+  std::string all;
+  uint8_t b[300];
+  size_t n;
+  while ((n = t.read(b, sizeof b)) > 0) all.append((const char*)b, n);
+  return all;
+}
+
+static void t_trace() {
+  std::vector<std::string> ln;
+  {  // tắt thì không ghi gì
+    static uint8_t buf[4096];
+    dev::Tracer t(buf, sizeof buf);
+    FrameLog log(0, 0);
+    const uint8_t f[3] = {0x72, 5, 0x71};
+    dev::Tracer::frameTap(&t, FrameLog::K_TX, 10, f, 3);
+    CHECK(!t.enabled() && t.read(buf, 10) == 0);
+    t.enable(true);
+    dev::Tracer::frameTap(&t, FrameLog::K_TX, 10, f, 3);
+    dev::Tracer::frameTap(&t, FrameLog::K_RX, 16, f, 3);
+    const uint8_t p[4] = {70, 0, 120, 0};
+    dev::Tracer::frameTap(&t, FrameLog::K_PULSE, 20, p, 4);
+    dev::Tracer::frameTap(&t, FrameLog::K_MARK, 30, 0, 0);
+    std::string s = drain(t);
+    CHECK(splitLines(s, ln) == 5);
+    CHECK(ln[0].find("\"k\":\"start\"") != std::string::npos && ln[0].find("\"t\":10") != std::string::npos);   // "start" luôn mở đầu
+    CHECK(ln[1].find("\"k\":\"tx\"") != std::string::npos && ln[1].find("\"h\":\"72 05 71\"") != std::string::npos && ln[1].find("\"t\":10") != std::string::npos);
+    CHECK(ln[2].find("\"k\":\"rx\"") != std::string::npos && ln[2].find("\"n\":2") != std::string::npos);
+    CHECK(ln[3].find("\"lo\":70,\"hi\":120") != std::string::npos && ln[4].find("\"k\":\"mark\"") != std::string::npos);
+    t.enable(false);
+    dev::Tracer::frameTap(&t, FrameLog::K_TX, 40, f, 3);
+    CHECK(t.read(buf, 10) == 0);
+    t.enable(true);   // bật lại bỏ phần tồn cũ
+    dev::Tracer::frameTap(&t, FrameLog::K_TX, 41, f, 3);
+    t.enable(true);
+    CHECK(t.read(buf, 10) == 0);
+  }
+  {  // khung dài bị cắt phần hex nhưng "len" vẫn đúng
+    static uint8_t buf[4096];
+    dev::Tracer t(buf, sizeof buf);
+    t.enable(true);
+    uint8_t big[120];
+    memset(big, 0xAB, sizeof big);
+    dev::Tracer::frameTap(&t, FrameLog::K_RX, 5, big, sizeof big);
+    CHECK(splitLines(drain(t), ln) == 2);
+    CHECK(ln[1].find("\"len\":120") != std::string::npos && ln[1].find("\"cut\":1") != std::string::npos);
+  }
+  {  // vòng đầy: mất cả dòng chứ không cụt dòng, có dấu "drop" ngay chỗ mất
+    static uint8_t buf[300];
+    dev::Tracer t(buf, sizeof buf);
+    t.enable(true);
+    const uint8_t f[5] = {0x72, 5, 0x71, 0x17, 1};
+    for (int i = 0; i < 20; i++) dev::Tracer::frameTap(&t, FrameLog::K_TX, 100 + i, f, 5);
+    std::string s = drain(t);
+    CHECK(splitLines(s, ln) >= 2);
+    for (int i = 0; i < 20; i++) dev::Tracer::frameTap(&t, FrameLog::K_TX, 200 + i, f, 5);   // đã rảnh chỗ: dòng kế tiếp mang theo số bị mất
+    s = drain(t);
+    CHECK(splitLines(s, ln) >= 2 && s.find("\"k\":\"drop\",\"n\":") != std::string::npos);
+  }
+  {  // luồng ECU ghi, luồng DevLink đọc đồng thời: mọi dòng nguyên vẹn, số thứ tự tăng dần
+    static uint8_t buf[2048];
+    dev::Tracer t(buf, sizeof buf);
+    t.enable(true);
+    const uint8_t f[5] = {0x72, 5, 0x71, 0x17, 1};
+    std::string all;
+    std::atomic<bool> done(false);
+    std::thread prod([&]() {
+      for (int i = 0; i < 30000; i++) dev::Tracer::frameTap(&t, FrameLog::K_TX, (uint32_t)i, f, 5);
+      done = true;
+    });
+    while (!done) all += drain(t);
+    prod.join();
+    all += drain(t);
+    int n = splitLines(all, ln);
+    CHECK(n > 100);
+    long last = 0;
+    bool mono = true;
+    for (auto& l : ln) {
+      size_t p = l.find("\"n\":");
+      if (l.find("drop") != std::string::npos || p == std::string::npos) continue;
+      long v = atol(l.c_str() + p + 4);
+      if (v <= last) mono = false;
+      last = v;
+    }
+    CHECK(mono);
+  }
+  {  // gắn vào dịch vụ ECU mô phỏng: có đủ các loại bản ghi, giá trị khớp
+    static uint8_t logb[8192], buf[32768];
+    SimEcuTransport sim;
+    EcuService svc(sim, logb, sizeof logb, "sim", true);
+    dev::Tracer t(buf, sizeof buf);
+    svc.setTrace(&t);
+    ProbeConfig pc;
+    svc.postConnect(pc);
+    svc.step();                    // dò xong khi chưa ai theo dõi: không có gì
+    CHECK(drain(t).empty());
+    t.enable(true);
+    for (int i = 0; i < 6; i++) { sim.delayMs(100); svc.step(); }
+    std::string s = drain(t);
+    CHECK(splitLines(s, ln) > 10);
+    auto has = [&](const char* k) { for (auto& l : ln) if (l.find(std::string("\"k\":\"") + k + "\"") != std::string::npos) return true; return false; };
+    CHECK(has("start") && has("link") && has("lay") && has("tx") && has("rx") && has("val"));
+    int vals = 0;
+    for (auto& l : ln) if (l.find("\"k\":\"val\"") != std::string::npos) { vals++; CHECK(l.find("\"RPM\":[") != std::string::npos && l.find("\"p\":\"") != std::string::npos && l.find("\"lay\":\"ab2023_t17\"") != std::string::npos); }
+    CHECK(vals >= 4);
+    int lays = 0;
+    for (auto& l : ln) lays += l.find("\"k\":\"lay\"") != std::string::npos;
+    CHECK(lays == 1);   // chỉ ghi lại khi bố cục đổi
+    // link chỉ ghi khi đổi: các bước sau không sinh thêm
+    for (int i = 0; i < 4; i++) { sim.delayMs(100); svc.step(); }
+    s = drain(t);
+    CHECK(splitLines(s, ln) > 0);
+    for (auto& l : ln) CHECK(l.find("\"k\":\"link\"") == std::string::npos && l.find("\"k\":\"lay\"") == std::string::npos);
+    // ngắt rồi nối lại: bản ghi nền (start, link, lay) được ghi lại sau khi bật lại
+    t.enable(false);
+    t.enable(true);
+    sim.delayMs(100);
+    svc.step();
+    CHECK(splitLines(drain(t), ln) > 0 && ln[0].find("\"k\":\"start\"") != std::string::npos);
+  }
+}
+
+static void t_dev_trace_st() {
+  static uint8_t rx[dev::kMaxPayload];
+  const std::string nonce(16, '\x5a'), cn(16, '\x11');
+  FakeDev d;
+  dev::Session s(d, rx);
+  Buf io;
+  s.open(&io);
+  CHECK(feed(s, frameOf(dev::M_AUTH, cn + macOf("s3cret", "devlink-auth" + nonce + cn))) && s.authed());
+  CHECK(!s.wantsTrace());
+  CHECK(feed(s, frameOf(dev::M_TRACE_SUB, std::string(1, '\1'))) && s.wantsTrace() && d.traceState == 1);
+  CHECK(feed(s, frameOf(dev::M_TRACE_SUB, std::string(1, '\0'))) && !s.wantsTrace() && d.traceState == 0);
+  CHECK(feed(s, frameOf(dev::M_TRACE_SUB, std::string(1, '\1'))) && d.traceState == 1);
+  s.close();
+  CHECK(d.traceState == 0);                                            // đóng kết nối thì tắt vết
+  d.traceOk = false;
+  s.open(&io);
+  CHECK(feed(s, frameOf(dev::M_AUTH, cn + macOf("s3cret", "devlink-auth" + nonce + cn))));
+  CHECK(feed(s, frameOf(dev::M_TRACE_SUB, std::string(1, '\1'))) && !s.wantsTrace() && io.lastType() == dev::M_ERR);
+  // thẻ nhớ
+  const std::string req = "{\"t\":\"st\",\"op\":\"info\",\"rq\":7}";
+  CHECK(feed(s, frameOf(dev::M_ST_REQ, req)) && d.stLine == req);
+  d.stBusy = true;
+  CHECK(feed(s, frameOf(dev::M_ST_REQ, req)) && io.lastType() == dev::M_ST_RESP && io.out.find("\"rq\":7,\"ok\":false,\"err\":\"busy\"") != std::string::npos);
+  d.stOk = false;
+  CHECK(feed(s, frameOf(dev::M_ST_REQ, req)) && io.lastType() == dev::M_ERR);
+  CHECK(feed(s, frameOf(dev::M_ST_REQ, std::string(300, 'x'))) && io.lastType() == dev::M_ERR);   // quá dài: lỗi, không tràn bộ đệm
+  // chưa xác thực thì không được truy cập
+  FakeDev d2;
+  dev::Session s2(d2, rx);
+  Buf io2;
+  s2.open(&io2);
+  CHECK(!feed(s2, frameOf(dev::M_ST_REQ, req)) && d2.stLine.empty());
+  CHECK(!feed(s2, frameOf(dev::M_TRACE_SUB, std::string(1, '\1'))) && d2.traceState == -1);
+}
+
 static void t_ring() {
   dev::LogRing r;
   uint8_t b[8], o[16];
@@ -318,7 +500,7 @@ static void t_ring() {
 }
 
 int main() {
-  t_sha(); t_json(); t_link_auth(); t_link_lockout(); t_link_stream(); t_button(); t_devlink(); t_ring();
+  t_sha(); t_json(); t_link_auth(); t_link_lockout(); t_link_stream(); t_button(); t_devlink(); t_trace(); t_dev_trace_st(); t_ring();
   printf("link_tests: %d đạt, %d trượt\n", g_pass, g_fail);
   return g_fail ? 1 : 0;
 }

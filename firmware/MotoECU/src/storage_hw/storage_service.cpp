@@ -113,5 +113,7 @@ void storageFrameEnd() {
 
 bool storageSubmit(int client, const char* line) { return g_api && g_api->submit(client, line); }
 int storagePoll(int* client, char* out, size_t cap) { return g_api ? g_api->poll(client, out, cap) : 0; }
+bool storageDevSubmit(const char* line) { return g_api && g_api->submit(store::kDevClient, line); }
+int storageDevPoll(char* out, size_t cap) { return g_api ? g_api->pollDev(out, cap) : 0; }
 
 }  // namespace moto

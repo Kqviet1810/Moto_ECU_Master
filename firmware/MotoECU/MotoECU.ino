@@ -149,6 +149,9 @@ static moto::SwitchTransport g_sw(g_sim, g_kline);
 static volatile bool g_benchBusy = false;           // đang chạy tự kiểm bàn → không cho dò ECU thật
 static uint8_t* g_logBuf = nullptr;
 static moto::EcuService* g_svc = nullptr;
+#if FEATURE_DEVLINK
+static moto::dev::Tracer* g_trace = nullptr;   // luồng vết ECU cho DevLink (tắt cho tới khi công cụ đăng ký)
+#endif
 static SemaphoreHandle_t g_mtx = nullptr;
 static bool g_fsOk = false;
 static bool g_ecuWanted = false;   // UI đã yêu cầu kết nối (và chưa tắt)
@@ -207,6 +210,16 @@ static void startEcuService() {
   g_svc = new moto::EcuService(g_sw, g_logBuf, g_logBuf ? cap : 0, "sim", true);
   g_svc->setBackendHook([](void*, uint8_t b) { g_sw.select(b); }, nullptr);   // chạy trong luồng ECU, ngay trước mỗi phiên
   g_svc->setLock(mtxLock, mtxUnlock, nullptr);
+#if FEATURE_DEVLINK
+  {
+    const size_t tcap = 32 * 1024;
+    uint8_t* tb = (uint8_t*)ps_malloc(tcap);
+    if (tb) {
+      g_trace = new moto::dev::Tracer(tb, tcap);
+      g_svc->setTrace(g_trace);
+    }
+  }
+#endif
   g_svc->setPace(ecuPace, nullptr);
   moto::LogIo io;
   io.begin = logBegin; io.line = logLine; io.end = logEnd;
@@ -585,7 +598,11 @@ void setup() {
   g_webCmds = xQueueCreate(6, 1);
   moto::NetHooks nh = {g_svc, onWebCommand, kFwVersion, moto::storageSubmit, moto::storagePoll};
   moto::netBegin(nh);
+#if FEATURE_DEVLINK
+  moto::DevHooks dh = {onOtaStart, kFwVersion, moto::usbNetIp() != 0, g_trace, moto::storageRecorder() ? moto::storageDevSubmit : nullptr, moto::storageDevPoll};
+#else
   moto::DevHooks dh = {onOtaStart, kFwVersion, moto::usbNetIp() != 0};
+#endif
   moto::devlinkStart(dh);
 
 #ifndef HEADLESS

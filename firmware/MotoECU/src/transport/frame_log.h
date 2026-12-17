@@ -13,7 +13,11 @@ class FrameLog {
   enum Kind : uint8_t { K_TX = 1, K_RX = 2, K_PULSE = 3, K_MARK = 4 };
   static const size_t kMaxPayload = 60;
 
-  FrameLog(uint8_t* buf, size_t cap) : b_(buf), cap_(cap), tail_(0), head_(0), used_(0), records_(0), dropped_(0) {}
+  FrameLog(uint8_t* buf, size_t cap) : b_(buf), cap_(cap), tail_(0), head_(0), used_(0), records_(0), dropped_(0), tap_(0), tapUser_(0) {}
+  // Móc theo dõi: được gọi NGAY khi có bản ghi, với toàn bộ nội dung (không cắt ở kMaxPayload), cùng luồng với add().
+  // Dùng cho luồng vết DevLink (dev/trace.h). Không ảnh hưởng vòng nhật ký.
+  typedef void (*TapFn)(void* user, Kind kind, uint32_t tMs, const uint8_t* p, size_t n);
+  void setTap(TapFn fn, void* user) { tap_ = fn; tapUser_ = user; }
   void clear() { tail_ = head_ = used_ = 0; records_ = 0; dropped_ = 0; }
   void add(Kind kind, uint32_t tMs, const uint8_t* p, size_t n);
   size_t records() const { return records_; }
@@ -30,6 +34,8 @@ class FrameLog {
   uint8_t* b_;
   size_t cap_, tail_, head_, used_, records_;
   uint32_t dropped_;
+  TapFn tap_;
+  void* tapUser_;
 };
 
 class LoggingTransport : public ITransport {

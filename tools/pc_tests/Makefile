@@ -7,7 +7,7 @@ CORE := $(wildcard $(SRC)/core/*.cpp) $(wildcard $(SRC)/protocol/honda/*.cpp) $(
         $(wildcard $(SRC)/link/*.cpp) $(wildcard $(SRC)/dev/*.cpp)
 STORE := $(wildcard $(SRC)/storage/*.cpp)
 CXX ?= g++
-CXXFLAGS := -std=c++11 -Wall -Wextra -Werror -O1 -I$(SRC)
+CXXFLAGS := -std=c++11 -Wall -Wextra -Werror -O1 -pthread -I$(SRC)
 
 all: build/dut_runner build/unit_tests build/link_tests build/device_native build/storage_tests
 
@@ -23,8 +23,8 @@ build/unit_tests: unit_tests.cpp $(CORE) | build
 build/link_tests: link_tests.cpp $(CORE) | build
 	$(CXX) $(CXXFLAGS) $< $(CORE) -o $@
 
-build/device_native: device_native.cpp $(CORE) | build
-	$(CXX) $(CXXFLAGS) -D_DEFAULT_SOURCE $< $(CORE) -o $@
+build/device_native: device_native.cpp mem_fs.h $(CORE) $(STORE) | build
+	$(CXX) $(CXXFLAGS) -D_DEFAULT_SOURCE $< $(CORE) $(STORE) -o $@
 
 build/storage_tests: storage_tests.cpp mem_fs.h $(CORE) $(STORE) | build
 	$(CXX) $(CXXFLAGS) $< $(CORE) $(STORE) -o $@

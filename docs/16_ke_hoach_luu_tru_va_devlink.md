@@ -7,7 +7,7 @@
 | 2. Lớp lưu trữ C++ thuần + kiểm thử PC | **xong**: `src/storage/` (`store`, `recorder`, `storage_api`, `ui_bridge`), `tools/pc_tests/storage_tests.cpp` (274 kiểm tra, gồm cắt điện ở MỌI thao tác ghi, chạy cả với ASan/UBSan) |
 | 3. Nối vào firmware | **xong, chưa thử trên board**: `src/storage_hw/` (`ArduinoFs` trên SD hoặc LittleFS, mượn bus SPI từ màn hình bằng `lcd.releaseBus()/initBus()`), `EcuService::setChatHook` chụp chat hex, ghi phiên tự động trong `loop()` |
 | 4. "Xe của tôi" + trang Lưu trữ | **xong**: HMI (tab "Lưu trữ" trong Thiết bị và kết nối: dung lượng, danh sách xe, phiên, ghim / xóa / xóa sạch hỏi hai lần, công tắc ghi phiên mô phỏng) và web (`#/store`, mở từ trang Lịch sử: xem, ghim, đổi tên, xóa, tải từng tệp hoặc cả phiên .zip). **Đổi tên xe chỉ làm trên web** (bàn phím HMI chưa có chữ có dấu) |
-| 5. DevLink trace + trạng thái giải mã | chưa làm |
+| 5. DevLink trace | **xong, chưa thử trên board**: luồng vết ECU (`src/dev/trace.*`, khung 0x23/0x24), thẻ nhớ qua DevLink (0x50/0x51), `devlink.mjs trace / analyze / check / calibrate / sessions / pull` (docs/13 mục 6). **Còn lại:** trang "Vết" trên web và `web/knowledge/` (trạng thái giải mã từng byte) |
 | 6. EEPROM | chưa làm |
 | 7. Sao lưu zip / Google Drive | zip từng phiên đã có trên web; Google Drive chưa làm |
 
@@ -83,7 +83,7 @@ Hiện: bấm kết nối xong vẫn ở lại màn chọn đường truyền. S
 ## 9. DevLink đầy đủ: "web biết gì Claude biết đó"
 Hiện DevLink nạp firmware và đọc console không dây. Cần thêm một **luồng vết (trace) có cấu trúc**:
 - thiết bị đẩy từng khung `{t, phiên, TX|RX, hex, nhãn}` và từng **mẫu đã giải mã** `{thông số, giá trị, trạng thái}` qua DevLink (NDJSON);
-- `tools/dev/devlink.mjs tail --trace` ghi vào một tệp cục bộ (không đưa vào repo) để Claude đọc theo thời gian thực;
+- (đã làm: `devlink.mjs trace`) ghi vào một tệp cục bộ (không đưa vào repo) để Claude đọc theo thời gian thực;
 - mỗi byte của mỗi bảng có **trạng thái giải mã**: `đã xác nhận` (đối chiếu được với giá trị biết trước hoặc hai nguồn độc lập) / `ứng viên` (tin cậy bao nhiêu, bằng chứng gì) / `chưa biết` (cần phân tích sâu). Lưu trong `web/knowledge/` để web và Claude dùng chung;
 - web có trang "Vết" hiện luồng này, tô xanh / vàng / xám theo trạng thái;
 - vòng làm việc: Claude đọc vết → sửa bộ giải mã hoặc bố cục → build → nạp qua DevLink → xem kết quả. Nạp khi đang nối xe thì firmware đã tự ngắt ECU trước (`onOtaStart`).

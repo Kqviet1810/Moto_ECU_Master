@@ -1,6 +1,7 @@
 // devlink_service.h - DevLink trên ESP32: máy chủ TCP cổng 3333 (docs/13_devlink.md) + lưới an toàn khi nạp qua mạng.
 #pragma once
 #include <Arduino.h>
+#include "../dev/trace.h"
 
 namespace moto {
 
@@ -14,6 +15,9 @@ struct DevHooks {
   void (*flashStart)();   // ngắt ECU, báo người dùng trước khi ghi flash (chạy trong luồng DevLink)
   const char* fw;
   bool usbNet;            // card mạng USB đã chạy (để DevLink chạy được cả khi tắt WiFi)
+  dev::Tracer* trace;     // luồng vết ECU (null = không có)
+  bool (*stSubmit)(const char* line);          // thẻ nhớ: gửi yêu cầu {"t":"st",...} (null = không có thẻ nhớ)
+  int (*stPoll)(char* out, size_t cap);        // lấy một dòng trả lời; 0 = chưa có
 };
 void devlinkStart(const DevHooks& h);   // không làm gì nếu DevLink đang tắt hoặc chưa có đường mạng nào
 bool devlinkRunning();

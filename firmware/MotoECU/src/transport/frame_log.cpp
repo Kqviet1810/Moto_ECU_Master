@@ -4,6 +4,7 @@
 namespace moto {
 
 void FrameLog::add(Kind kind, uint32_t tMs, const uint8_t* p, size_t n) {
+  if (tap_) tap_(tapUser_, kind, tMs, p, n);
   if (!b_ || cap_ < 16) return;
   if (n > kMaxPayload) n = kMaxPayload;
   size_t rec = 6 + n;

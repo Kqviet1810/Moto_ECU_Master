@@ -11,6 +11,7 @@
 #pragma once
 #include "../core/ecu_manager.h"
 #include "../core/ui_adapter.h"
+#include "../dev/trace.h"
 #include "../transport/frame_log.h"
 
 namespace moto {
@@ -46,6 +47,8 @@ class EcuService {
   // phase 2 = sắp kết thúc phiên (ngắt / mất tín hiệu). Trong hàm này gọi exportChat() để lấy từng dòng log.
   typedef void (*ChatFn)(void* user, uint8_t phase, EcuService& svc);
   void setChatHook(ChatFn fn, void* user) { chatFn_ = fn; chatUser_ = user; }
+  // Luồng vết DevLink (dev/trace.h): gắn một lần lúc khởi động. Tracer tự bật/tắt; khi tắt gần như không tốn gì.
+  void setTrace(dev::Tracer* t) { trace_ = t; log_.setTap(t ? &dev::Tracer::frameTap : 0, t); }
   typedef void (*LineFn)(void* user, const char* line);
   void exportChat(LineFn fn, void* user);   // CHỈ gọi bên trong ChatFn (luồng ECU)
 
@@ -94,6 +97,7 @@ class EcuService {
   ChatFn chatFn_;
   void* chatUser_;
   uint8_t prevState_;
+  dev::Tracer* trace_;
   // --- dùng chung (bảo vệ bằng lock) ---
   uint8_t pending_;
   ProbeConfig cfg_;

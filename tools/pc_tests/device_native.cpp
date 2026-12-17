@@ -1,7 +1,7 @@
 // device_native.cpp - "thiết bị" chạy trên PC, dùng ĐÚNG mã giao thức của firmware, nói chuyện qua stdin/stdout.
 // Dùng để thử đầu cuối trang web (tools/web_tests) và công cụ DevLink (tools/dev) khi chưa có board. Chỉ Linux/WSL.
 //   device_native link [--trusted]                        giao thức web (docs/11) trên ECU mô phỏng
-//   device_native devlink <mã bí mật> <tệp ghi firmware>  kênh phát triển (docs/13)
+//   device_native devlink <mã bí mật> <tệp ghi firmware>  kênh phát triển (docs/13): có cả ECU mô phỏng chạy thật, luồng vết và thẻ nhớ (trong RAM)
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +12,11 @@
 
 #include "dev/devlink_session.h"
 #include "dev/log_ring.h"
+#include "dev/trace.h"
+#include "mem_fs.h"
+#include "storage/recorder.h"
+#include "storage/storage_api.h"
+#include "storage/store.h"
 #include "link/link_server.h"
 #include "services/ecu_service.h"
 #include "transport/sim_ecu_transport.h"
@@ -135,7 +140,9 @@ struct PcTarget : dev::Target {
   dev::LogRing ring;
   uint8_t ringBuf[4096];
   FILE* f;
-  PcTarget() : f(0) { ring.begin(ringBuf, sizeof ringBuf); }
+  dev::Tracer* tracer;
+  store::StorageApi* api;
+  PcTarget() : f(0), tracer(0), api(0) { ring.begin(ringBuf, sizeof ringBuf); }
   void note(const std::string& s) { ring.write((const uint8_t*)s.data(), s.size()); }
   void random(uint8_t* out, size_t n) {
     FILE* r = fopen("/dev/urandom", "rb");
@@ -166,6 +173,11 @@ struct PcTarget : dev::Target {
   }
   const char* flashError() { return err.c_str(); }
   void reboot() { note("[BOOT] khoi dong lai\n"); }
+  bool traceSet(bool on) { if (!tracer) return false; tracer->enable(on); return true; }
+  size_t traceRead(uint8_t* out, size_t cap) { return tracer ? tracer->read(out, cap) : 0; }
+  bool stAvailable() { return api != 0; }
+  bool stSubmit(const char* line) { return api && api->submit(store::kDevClient, line); }
+  int stPoll(char* out, size_t cap) { return api ? api->pollDev(out, cap) : 0; }
 };
 
 struct StdoutIo : dev::Io {
@@ -177,11 +189,42 @@ static int runDevlink(const char* token, const char* path) {
   t.tok = token;
   t.path = path;
   t.note("[BOOT] MotoECU pc-0.4.0\n");
+  // ECU mô phỏng chạy thật + luồng vết + thẻ nhớ trong RAM: đủ để thử công cụ mà chưa cần board.
+  static uint8_t logBuf[16384], traceBuf[32768];
+  static char hb[64 * 1024], tb[16 * 1024];
+  SimEcuTransport sim;
+  EcuService svc(sim, logBuf, sizeof logBuf, "sim", true);
+  dev::Tracer tracer(traceBuf, sizeof traceBuf);
+  svc.setTrace(&tracer);
+  MemFs fs;
+  store::Store st(fs);
+  st.begin();
+  store::Recorder rec(st, hb, sizeof hb, tb, sizeof tb);
+  rec.setVersions("pc-0.4.0", "dec-pc");
+  rec.setRecordSim(true);
+  rec.setContext(2019, false);
+  svc.setChatHook(&store::Recorder::hook, &rec);
+  store::StorageApi api(st, &rec);
+  api.setMedia("sd");
+  t.tracer = &tracer;
+  t.api = &api;
+  ui::Data d;
+  ui::LinkInfo L;
+  ProbeConfig pc;
+  {  // một phiên đã ghi sẵn trên "thẻ nhớ" để thử liệt kê / tải về
+    uint32_t now = 0;
+    auto tick = [&]() { svc.latest(d, L); rec.tick(now, L, d, 12800); };
+    svc.postConnect(pc); svc.step(); tick();
+    for (int i = 0; i < 6; i++) { now += 1000; sim.delayMs(1000); svc.step(); tick(); }
+    svc.postDisconnect(); svc.step(); tick(); now += 100; tick();
+  }
+  svc.postConnect(pc);   // phiên sống để xem vết
   static uint8_t rx[dev::kMaxPayload];
   dev::Session s(t, rx);
   StdoutIo io;
   s.open(&io);
   uint8_t buf[4096], out[1024];
+  uint32_t next = 0;
   for (;;) {
     int n = readStdin(buf, sizeof buf, 10);
     if (n < 0 || (n > 0 && !s.receive(buf, (size_t)n))) { s.close(); return 0; }
@@ -189,6 +232,20 @@ static int runDevlink(const char* token, const char* path) {
       size_t m;
       while ((m = t.ring.read(s.logCursor(), out, sizeof out)) > 0) s.sendLog(out, m);
     }
+    uint32_t now = nowMs();
+    if ((int32_t)(now - next) >= 0) {
+      next = now + svc.step();
+      svc.latest(d, L);
+      rec.tick(now, L, d, 12800);
+    }
+    while (api.run()) {}
+    if (s.wantsTrace()) {
+      size_t m;
+      while ((m = t.traceRead(out, 700)) > 0) s.sendTrace(out, m);
+    }
+    char line[800];
+    int m;
+    while ((m = t.stPoll(line, sizeof line)) > 0) s.sendSt(line, (size_t)m);
   }
 }
 

@@ -4,6 +4,8 @@
 
 Lưu trữ phiên đo (thẻ SD, "Xe của tôi", chat hex): `docs/16_ke_hoach_luu_tru_va_devlink.md` mục 0. Lõi ở `src/storage/` là C++ thuần, kiểm thử bằng `make -C tools/pc_tests test`.
 
+Đọc cuộc trò chuyện thiết bị ↔ ECU không dây để kiểm tra độ chính xác giải mã (mục đích chính của người dùng): `docs/13_devlink.md` mục 6 (`node tools/dev/devlink.mjs trace --ref rpm=...`). Cần số đọc độc lập (đồng hồ / máy chẩn đoán) mới xác nhận được; vết vào `~/.motoecu-traces/`, không đưa vào repo.
+
 Xem giao diện màn hình cảm ứng khi sửa `firmware/MotoECU/src/ui/`: `docs/15_demo_man_hinh.md`.
 
 Luôn giữ:

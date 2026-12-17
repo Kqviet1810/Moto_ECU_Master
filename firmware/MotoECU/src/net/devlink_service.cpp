@@ -121,6 +121,15 @@ struct EspTarget : dev::Target {
   }
   const char* flashError() override { return err.c_str(); }
   void reboot() override { rebootAsked = true; }
+  bool traceSet(bool on) override {
+    if (!g_hooks.trace) return false;
+    g_hooks.trace->enable(on);
+    return true;
+  }
+  size_t traceRead(uint8_t* out, size_t cap) override { return g_hooks.trace ? g_hooks.trace->read(out, cap) : 0; }
+  bool stAvailable() override { return g_hooks.stSubmit && g_hooks.stPoll; }
+  bool stSubmit(const char* line) override { return g_hooks.stSubmit && g_hooks.stSubmit(line); }
+  int stPoll(char* out, size_t cap) override { return g_hooks.stPoll ? g_hooks.stPoll(out, cap) : 0; }
 };
 
 static void devTask(void*) {
@@ -162,8 +171,16 @@ static void devTask(void*) {
         size_t m = console().logRead(session.logCursor(), buf, sizeof buf);
         if (m) ok = session.sendLog(buf, m);
       }
-      // Phiên đang xem log được giữ lâu; phiên chưa xác thực hoặc bỏ dở bị ngắt.
-      bool idle = millis() - lastRx > (session.authed() ? (session.wantsLog() ? 3600000u : kIdleMs) : 5000u);
+      if (ok && session.wantsTrace()) {
+        size_t m = target.traceRead(buf, 1400);
+        if (m) ok = session.sendTrace(buf, m);
+      }
+      if (ok && session.authed()) {
+        int m = target.stPoll((char*)buf, sizeof buf);
+        if (m > 0) ok = session.sendSt((const char*)buf, (size_t)m);
+      }
+      // Phiên đang xem log / vết được giữ lâu; phiên chưa xác thực hoặc bỏ dở bị ngắt.
+      bool idle = millis() - lastRx > (session.authed() ? ((session.wantsLog() || session.wantsTrace()) ? 3600000u : kIdleMs) : 5000u);
       if (!ok || idle || !io.c.connected()) {
         session.close();
         io.c.stop();
@@ -176,6 +193,7 @@ static void devTask(void*) {
       }
       vTaskDelay(n > 0 ? 1 : pdMS_TO_TICKS(4));
     } else {
+      while (target.stPoll((char*)buf, sizeof buf) > 0) {}   // trả lời của phiên đã đóng: bỏ, kẻo chặn hàng đợi thẻ nhớ
       vTaskDelay(pdMS_TO_TICKS(50));
     }
   }

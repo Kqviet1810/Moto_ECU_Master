@@ -5,3 +5,6 @@
 !.vscode/extensions.json
 # Trang web đóng gói cho firmware (tools/web_pack/pack.py tự sinh)
 firmware/MotoECU/src/web/
+# Vết ECU / phiên tải về từ thiết bị (có thể chứa dữ liệu xe): mặc định nằm ngoài repo, đây chỉ là lưới an toàn
+trace-*.jsonl
+*.trace.jsonl

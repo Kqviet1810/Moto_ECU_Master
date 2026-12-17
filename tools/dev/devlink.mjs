@@ -10,6 +10,14 @@
 //   node tools/dev/devlink.mjs flash <firmware.bin> [--force] [--no-reboot]
 //   node tools/dev/devlink.mjs flash --env esp32s3 [--build]        (tự tìm firmware.bin; Windows: build trong WSL)
 //   node tools/dev/devlink.mjs reboot
+//
+// Đọc CUỘC TRÒ CHUYỆN giữa thiết bị và ECU, kiểm tra độ chính xác phép giải mã (xem docs/13_devlink.md, mục "Vết ECU"):
+//   node tools/dev/devlink.mjs trace [--seconds 60] [--out vet.jsonl] [--show tx,rx,val,link,lay] [--quiet] [--ref rpm=1500,ect=62] [--tol rpm=40]
+//   node tools/dev/devlink.mjs analyze vet.jsonl                  thống kê đường truyền, từng byte, tự kiểm lại phép giải mã
+//   node tools/dev/devlink.mjs check vet.jsonl --ref rpm=1500,ect=62 [--from 10 --to 40]    đối chiếu với đồng hồ / máy chẩn đoán
+//   node tools/dev/devlink.mjs calibrate vet.jsonl --ref-file ref.csv --signal rpm            tìm hệ số scale/bias từ chuỗi tham chiếu
+//   node tools/dev/devlink.mjs sessions                           liệt kê xe và phiên đã ghi trên thẻ nhớ
+//   node tools/dev/devlink.mjs pull [--vid v0001 --seq 3 | --latest] [--out thu-muc]          tải chat.hex / samples.csv / meta.jsn về máy
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -17,10 +25,12 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { analyze, calibrate, check, formatAnalysis, formatCalibrate, formatCheck, liveLine, parseKv, parseRefCsv, parseTrace } from './trace_tools.mjs';
 
 export const M = {
   HELLO: 0x01, AUTH: 0x02, AUTH_OK: 0x03, ERR: 0x04, INFO_REQ: 0x10, INFO: 0x11, INPUT: 0x20, LOG_SUB: 0x21, LOG: 0x22,
   FLASH_BEGIN: 0x30, FLASH_DATA: 0x31, FLASH_END: 0x32, ACK: 0x33, FLASH_OK: 0x34, REBOOT: 0x40,
+  TRACE_SUB: 0x23, TRACE: 0x24, ST_REQ: 0x50, ST_RESP: 0x51,
 };
 const CHUNK = 4096;
 const WINDOW = 131072;
@@ -40,13 +50,21 @@ export class DevLink {
     this.queue = [];
     this.waiters = [];
     this.onLog = null;
+    this.onTrace = null;
     this.closed = null;
+    this.stPending = new Map();
+    this.stRq = 0;
   }
 
   _fail(why) {
     if (this.closed) return;
     this.closed = why;
     for (const w of this.waiters.splice(0)) w.reject(new Error(why));
+    this._stFail(why);
+  }
+
+  _stFail(why, code = 'closed') {
+    for (const [rq, p] of this.stPending) { clearTimeout(p.t); p.rej(Object.assign(new Error(why), { code })); this.stPending.delete(rq); }
   }
 
   _data(d) {
@@ -58,6 +76,9 @@ export class DevLink {
       const frame = { type: this.buf[0], data: this.buf.subarray(5, 5 + len) };
       this.buf = this.buf.subarray(5 + len);
       if (frame.type === M.LOG) { this.onLog?.(frame.data); continue; }
+      if (frame.type === M.TRACE) { this.onTrace?.(frame.data); continue; }
+      if (frame.type === M.ST_RESP) { this._stResp(frame.data); continue; }
+      if (frame.type === M.ERR && this.stPending.size && !this.waiters.length) { this._stFail('Thiết bị báo lỗi: ' + frame.data.toString('utf8'), 'device'); continue; }
       const w = this.waiters.shift();
       if (w) w.resolve(frame); else this.queue.push(frame);
     }
@@ -115,6 +136,64 @@ export class DevLink {
 
   input(text) { this.send(M.INPUT, Buffer.from(text, 'utf8')); }
 
+  // Luồng vết ECU (trace.h): bật thì firmware gửi từng dòng JSON qua onTrace; tắt thì không tốn gì.
+  traceOn(on = true) { this.send(M.TRACE_SUB, Buffer.from([on ? 1 : 0])); }
+
+  // Truy cập thẻ nhớ (storage_api.h): cùng giao thức "st" như trang web, qua khung ST_REQ / ST_RESP.
+  _stResp(data) {
+    let m;
+    try { m = JSON.parse(data.toString('utf8')); } catch { return; }
+    const p = this.stPending.get(m.rq);
+    if (!p) return;   // trả lời muộn của yêu cầu đã bỏ
+    clearTimeout(p.t);
+    this.stPending.delete(m.rq);
+    if (m.ok === false) p.rej(Object.assign(new Error(`Thẻ nhớ báo lỗi: ${m.err}`), { code: m.err })); else p.res(m);
+  }
+
+  async st(op, args = {}, timeout = 8000) {
+    for (let attempt = 0; ; attempt++) {
+      try { return await this._stOnce(op, args, timeout); } catch (e) {
+        if (e.code !== 'busy' || attempt >= 5) throw e;
+        await sleep(100 * (attempt + 1));
+      }
+    }
+  }
+
+  _stOnce(op, args, timeout) {
+    if (this.closed) return Promise.reject(new Error(this.closed));
+    const rq = ++this.stRq;
+    return new Promise((res, rej) => {
+      const t = setTimeout(() => { this.stPending.delete(rq); rej(Object.assign(new Error('Thẻ nhớ không trả lời (đang ghi phiên? thẻ chưa gắn?)'), { code: 'timeout' })); }, timeout);
+      this.stPending.set(rq, { res, rej, t });
+      this.send(M.ST_REQ, Buffer.from(JSON.stringify({ t: 'st', op, rq, ...args }), 'utf8'));
+    });
+  }
+
+  // Đọc cả một tệp trên thẻ nhớ (từng đoạn, kiểm CRC32 từng đoạn, 3 yêu cầu chạy song song).
+  async stFile(vid, seq, f, { onProgress } = {}) {
+    const first = await this.st('get', { vid, seq, f, off: 0 });
+    const out = Buffer.alloc(first.size);
+    const put = (m) => {
+      const b = Buffer.from(m.b, 'base64');
+      if (b.length !== m.n || crc32(b) !== parseInt(m.crc, 16)) throw new Error(`Đoạn ${f}@${m.off} bị lỗi CRC`);
+      b.copy(out, m.off);
+    };
+    put(first);
+    const offs = [];
+    for (let o = first.n; first.n && o < first.size; o += first.n) offs.push(o);
+    let next = 0, done = first.n;
+    const worker = async () => {
+      while (next < offs.length) {
+        const m = await this.st('get', { vid, seq, f, off: offs[next++] });
+        put(m);
+        done += m.n;
+        onProgress?.(done, first.size);
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    return out;
+  }
+
   // Đăng ký nhận console; trả sau khi phần log cũ đã chảy hết (im 250 ms).
   async subscribe(handler, { skipOld = false } = {}) {
     let last = Date.now();
@@ -149,6 +228,14 @@ export class DevLink {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const crc32 = (buf) => {
+  let c = ~0 >>> 0;
+  for (const x of buf) {
+    c ^= x;
+    for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xEDB88320 & -(c & 1));
+  }
+  return ~c >>> 0;
+};
 const CONFIG = process.env.MOTOECU_DEV_CONFIG || path.join(os.homedir(), '.motoecu-dev.json');
 
 function loadConfig() {
@@ -166,7 +253,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (!a.startsWith('--')) { pos.push(a); continue; }
     const k = a.slice(2);
-    if (['new', 'force', 'no-reboot', 'build'].includes(k)) opt[k] = true;
+    if (['new', 'force', 'no-reboot', 'build', 'quiet', 'latest', 'no-summary', 'json'].includes(k)) opt[k] = true;
     else opt[k] = argv[++i];
   }
   return { cmd: pos.shift(), pos, opt };
@@ -198,6 +285,111 @@ function firmwarePath(env, build) {
   if (build) sh(script(win ? root.replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d) => '/mnt/' + d.toLowerCase()) : root), 'inherit');
   const file = `${out.slice(0, -1)}/${env}/firmware.bin"`;
   return sh(win ? `wslpath -w ${file}` : `echo ${file}`, ['ignore', 'pipe', 'inherit']).toString().trim();
+}
+
+// ---------------------------------------------------------------- vết ECU và thẻ nhớ ----------
+const traceDir = () => path.join(os.homedir(), '.motoecu-traces');   // ngoài repo: vết có thể chứa thông tin xe
+const needFile = (pos) => { if (!pos[0]) throw new Error('Thiếu tệp vết (.jsonl)'); return pos[0]; };
+
+function runCheck(recs, opt) {
+  if (!opt.ref) throw new Error('Thiếu --ref, ví dụ: --ref rpm=1500,ect=62 (số đọc được trên đồng hồ / máy chẩn đoán CÙNG LÚC)');
+  const C = check(recs, parseKv(opt.ref, '--ref'), parseKv(opt.tol, '--tol'), { fromS: opt.from == null ? null : +opt.from, toS: opt.to == null ? null : +opt.to });
+  console.log(formatCheck(C));
+  return C.ok;
+}
+
+async function traceCmd(opt) {
+  const show = new Set((opt.show || 'tx,rx,val,link,lay,pulse,mark,drop,start').split(','));
+  const d = await open();
+  fs.mkdirSync(traceDir(), { recursive: true, mode: 0o700 });
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-');
+  const file = opt.out || path.join(traceDir(), `trace-${stamp}.jsonl`);
+  const out = fs.createWriteStream(file, { mode: 0o600 });
+  const recs = [];
+  const until = opt.until ? new RegExp(opt.until) : null;
+  const maxVal = opt.count ? +opt.count : 0;
+  const w0 = Date.now();
+  let pending = '', stop = false, vals = 0;
+  d.onTrace = (b) => {
+    pending += b.toString('utf8');
+    let i;
+    while ((i = pending.indexOf('\n')) >= 0) {
+      const line = pending.slice(0, i);
+      pending = pending.slice(i + 1);
+      let r;
+      try { r = JSON.parse(line); } catch { continue; }
+      r.w = Date.now() - w0;   // giờ máy tính lúc nhận (trễ mạng vài chục ms), dùng để ghép với số đọc tay
+      recs.push(r);
+      out.write(JSON.stringify(r) + '\n');
+      if (r.k === 'val') vals++;
+      const text = liveLine(r);
+      if (!opt.quiet && show.has(r.k)) console.log(text);
+      if ((until && until.test(text)) || (maxVal && vals >= maxVal)) stop = true;
+    }
+  };
+  process.once('SIGINT', () => { stop = true; });
+  d.traceOn(true);
+  console.error(`Đang ghi vết vào ${file} (Ctrl-C để dừng${opt.seconds ? `, tự dừng sau ${opt.seconds} s` : ''}).`);
+  const limit = opt.seconds ? +opt.seconds * 1000 : Infinity;
+  while (!stop && !d.closed && Date.now() - w0 < limit) await sleep(50);
+  try { if (!d.closed) d.traceOn(false); } catch { /* đã đứt */ }
+  await sleep(150);
+  d.close();
+  await new Promise((r) => out.end(r));
+  console.error(`\nĐã lưu ${recs.length} bản ghi vào ${file}`);
+  if (d.closed && !stop && Date.now() - w0 < limit) console.error('Kết nối bị đứt: ' + d.closed);
+  if (!recs.length) throw new Error('Không nhận được bản ghi nào (firmware chưa có luồng vết, hoặc ECU chưa chạy)');
+  if (!opt['no-summary']) console.log('\n' + formatAnalysis(analyze(recs)));
+  if (opt.ref) { console.log(''); process.exitCode = runCheck(recs, opt) ? 0 : 1; }
+}
+
+async function sessionsCmd() {
+  const d = await open();
+  try {
+    const info = await d.st('info');
+    console.log(`Thẻ nhớ (${info.media}): trống ${info.free_mb} / ${info.total_mb} MB, ${info.veh} xe, ${info.ses} phiên, ${info.unm} phiên chưa ra xe${info.rec ? ', ĐANG GHI MỘT PHIÊN' : ''}`);
+    const vehicles = [];
+    for (let skip = 0; ; skip += 3) {
+      const r = await d.st('veh', { skip });
+      vehicles.push(...r.v);
+      if (!r.more) break;
+    }
+    if (info.unm) vehicles.push({ id: '', name: '(chưa ra xe)', ecm: '', lab: '', n: info.unm, last: 0 });
+    for (const v of vehicles) {
+      console.log(`\n${v.id || '(trống)'}  ${v.name}  ECM ${v.ecm || '-'} ${v.lab || ''}  ${v.n} phiên`);
+      for (let skip = 0; ; skip += 5) {
+        const r = await d.st('ses', { vid: v.id, skip });
+        for (const s of r.s) console.log(`  phiên ${String(s.q).padStart(4)}  ${(s.r === '?' ? 'đang ghi' : s.r).padEnd(10)} ${String(s.d).padStart(5)} s${s.pin ? '  [ghim]' : ''}${s.red ? '  [đã rút gọn]' : ''}${s.sim ? '  [mô phỏng]' : ''}`);
+        if (!r.more) break;
+      }
+    }
+  } finally { d.close(); }
+}
+
+async function pullCmd(opt) {
+  const d = await open();
+  try {
+    let vid = opt.vid, seq = opt.seq == null ? 0 : +opt.seq;
+    if (vid == null || (!seq && opt.latest)) {
+      const r = await d.st('veh', { skip: 0 });
+      const v = vid == null ? r.v[0] : r.v.find((x) => x.id === vid);
+      if (!v) throw new Error('Thẻ nhớ chưa có xe nào (dùng --vid "" --seq N cho phiên chưa ra xe)');
+      vid = v.id;
+      if (!seq) seq = v.last;
+    }
+    if (!seq) throw new Error('Thiếu --seq <số phiên> hoặc --latest');
+    const dir = opt.out || path.join(traceDir(), 'pull', `${vid || 'unmatched'}-${String(seq).padStart(6, '0')}`);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const list = (await d.st('files', { vid, seq })).f;
+    if (!list.length) throw new Error('Phiên này không có tệp nào');
+    for (const f of list) {
+      const data = await d.stFile(vid, seq, f.n);
+      fs.writeFileSync(path.join(dir, f.n), data, { mode: 0o600 });
+      console.log(`  ${f.n.padEnd(12)} ${data.length} byte (CRC từng đoạn đúng)`);
+    }
+    console.log(`Đã tải phiên ${seq} của ${vid || '(chưa ra xe)'} về ${dir}`);
+    console.log('chat.hex = đoạn TX/RX đầu và cuối phiên; samples.csv = giá trị giải mã mỗi giây; meta.jsn = kết quả dò, bố cục, phiên bản firmware.');
+  } finally { d.close(); }
 }
 
 async function main(argv) {
@@ -289,7 +481,27 @@ async function main(argv) {
     console.log('Đã gửi lệnh khởi động lại.');
     return;
   }
-  console.log('Lệnh: config | info | log | run | send | flash | reboot   (xem docs/13_devlink.md)');
+  if (cmd === 'trace') return traceCmd(opt);
+  if (cmd === 'analyze') {
+    const recs = parseTrace(fs.readFileSync(needFile(pos), 'utf8'));
+    const R = analyze(recs);
+    console.log(opt.json ? JSON.stringify(R, (k, v) => (v instanceof Set ? [...v] : v), 2) : formatAnalysis(R));
+    return;
+  }
+  if (cmd === 'check') {
+    const recs = parseTrace(fs.readFileSync(needFile(pos), 'utf8'));
+    process.exitCode = runCheck(recs, opt) ? 0 : 1;
+    return;
+  }
+  if (cmd === 'calibrate') {
+    const recs = parseTrace(fs.readFileSync(needFile(pos), 'utf8'));
+    if (!opt['ref-file'] || !opt.signal) throw new Error('Cần --ref-file ref.csv và --signal <tên> (ví dụ rpm)');
+    console.log(formatCalibrate(calibrate(recs, parseRefCsv(fs.readFileSync(opt['ref-file'], 'utf8')), opt.signal)));
+    return;
+  }
+  if (cmd === 'sessions') return sessionsCmd();
+  if (cmd === 'pull') return pullCmd(opt);
+  console.log('Lệnh: config | info | log | run | send | flash | reboot | trace | analyze | check | calibrate | sessions | pull   (xem docs/13_devlink.md)');
   process.exitCode = 2;
 }
 

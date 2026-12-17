@@ -59,4 +59,61 @@ Khung: `loại u8 | độ dài u32 LE | dữ liệu` (tối đa 4096).
 | `30 FLASH_BEGIN` | → board | cỡ u32, SHA-256, HMAC(mã, "devlink-fw" ‖ nonce ‖ cnonce ‖ cỡ ‖ SHA) |
 | `31 FLASH_DATA`, `33 ACK` | → board, board → | dữ liệu; ACK mỗi 64 KB (số byte đã ghi) |
 | `32 FLASH_END`, `34 FLASH_OK` | → board, board → | chốt ảnh |
+| `23 TRACE_SUB` | → board | 1 byte: 1 = bật, 0 = tắt luồng vết ECU (mục 6). Đóng kết nối thì vết tự tắt |
+| `24 TRACE` | board → | các dòng JSON của vết (có thể chứa nhiều dòng, luôn đủ dòng, kết thúc bằng `\n`) |
+| `50 ST_REQ`, `51 ST_RESP` | → board, board → | một dòng JSON `{"t":"st","op":..,"rq":..}` tới thẻ nhớ / trả lời (cùng giao thức `st` của web, `11_web_giao_thuc.md`) |
 | `40 REBOOT` | → board | khởi động lại |
+
+## 6. Vết ECU: để Claude đọc cuộc trò chuyện thiết bị ↔ ECU và kiểm tra độ chính xác
+**Mục đích:** ESP32 chỉ đọc và giải mã; người xác nhận con số có đúng không là Claude trong VS Code, bằng cách đọc **từng khung
+TX/RX thật** cùng **từng giá trị đã giải mã** rồi so với số đọc được trên đồng hồ / máy chẩn đoán.
+Chưa thử trên board; đã thử đầu-cuối trên PC với ECU mô phỏng (`tools/web_tests/e2e_devlink.mjs`, `trace_tests.mjs`, `link_tests.cpp`).
+
+### 6.1 Việc Claude làm (một vòng hiệu chỉnh)
+1. Xe đã nối, bố cục đã chọn. Chạy `node tools/dev/devlink.mjs trace --seconds 40 --ref rpm=1500,ect=62` trong lúc **người dùng đọc số trên đồng hồ / máy chẩn đoán** và giữ ổn định
+   (ví dụ không đạp ga). Con số `--ref` là số đọc được **cùng lúc**.
+2. Công cụ in vết trực tiếp, lưu vào `~/.motoecu-traces/trace-<giờ>.jsonl` (ngoài repo, chỉ chủ sở hữu đọc được), rồi in:
+   * **Thống kê đường truyền**: số khung TX/RX, echo, khung sai checksum hoặc độ dài, TX không có trả lời, độ trễ, bảng đã gặp.
+   * **Từng byte** của payload bảng chính: hằng hay đổi, đang ánh xạ cho tín hiệu nào. Byte đổi mà không có tên là ứng viên cho tín hiệu chưa biết.
+   * **Tự kiểm giải mã**: tính lại mọi giá trị bằng JavaScript độc lập từ payload + bố cục; lệch với firmware nghĩa là lỗi giải mã.
+   * **Đối chiếu tham chiếu**: trung vị, min, max từng tín hiệu so với `--ref`, ĐẠT / KHÔNG ĐẠT theo dung sai, gợi ý (sai hệ số hay lệch cố định).
+3. Hiệu chỉnh hệ số khi có chuỗi tham chiếu thay đổi (để máy nóng dần, hoặc tăng ga từng nấc): người dùng ghi `ref.csv` (`t_s,rpm,ect`, `t_s` = giây kể từ lúc bắt đầu vết),
+   rồi `node tools/dev/devlink.mjs calibrate <vết>.jsonl --ref-file ref.csv --signal rpm`: hồi quy từng byte / cặp byte, in `tham chiếu ≈ scale × thô + bias` kèm R².
+4. Sửa `profiles/profile_db.cpp` (hệ số, bố cục), build, nạp `flash`, lặp lại. Chỉ chuyển `CONF_CANDIDATE` thành `CONF_CONFIRMED` khi có đối chiếu độc lập ở **nhiều điểm đo khác nhau**.
+
+**Giới hạn cần nhớ:** vết chứng minh được *firmware giải mã đúng như bố cục khai báo* và *bố cục nào khớp dữ liệu hơn*; còn *con số có đúng với xe không* thì chỉ
+đồng hồ / máy chẩn đoán độc lập chứng minh được. Một điểm đo không phân biệt được sai hệ số với sai bias; cần hai điểm trở lên. Khi nhiều đại lượng cùng đổi một lúc
+thì `calibrate` cảnh báo (không biết byte nào là của tín hiệu nào): phải đổi **một** đại lượng mỗi lần.
+
+### 6.2 Lệnh
+| Việc | Lệnh |
+|---|---|
+| Ghi vết trực tiếp | `devlink.mjs trace [--seconds N] [--out tệp] [--show tx,rx,val,link,lay] [--quiet] [--until regex] [--count N]` |
+| Ghi và đối chiếu ngay | `devlink.mjs trace --seconds 40 --ref rpm=1500,ect=62 [--tol rpm=40]` (thoát mã 1 nếu có tín hiệu lệch) |
+| Phân tích một vết | `devlink.mjs analyze vet.jsonl [--json]` |
+| Đối chiếu một vết đã lưu | `devlink.mjs check vet.jsonl --ref rpm=1500,batt=12.6 [--from 10 --to 40]` (giây kể từ đầu vết) |
+| Tìm hệ số | `devlink.mjs calibrate vet.jsonl --ref-file ref.csv --signal ect` |
+| Liệt kê xe, phiên đã ghi trên thẻ nhớ | `devlink.mjs sessions` |
+| Tải một phiên về máy | `devlink.mjs pull --latest` hoặc `pull --vid v0001 --seq 3 [--out thư-mục]` (kiểm CRC32 từng đoạn) |
+
+Tên tín hiệu: `rpm tps tps_v ect ect_v eot iat iat_v map map_v vbat (batt, volt) speed inj ign o2`. Dung sai mặc định: RPM 3 % (tối thiểu 50), nhiệt độ 2 °C, TPS 3 %, MAP 3 kPa, ắc quy 0,2 V, tốc độ 2 km/h.
+
+### 6.3 Định dạng vết (NDJSON, mỗi dòng một đối tượng, `k` = loại)
+Đồng hồ `t` là mili-giây của đường truyền (ECU mô phỏng chạy theo đồng hồ ảo). Công cụ thêm `w` = mili-giây theo đồng hồ máy tính lúc nhận (trễ mạng vài chục ms) để ghép với số đọc tay.
+
+| `k` | Khi nào | Trường chính |
+|---|---|---|
+| `start` | lúc bật vết | `v` phiên bản định dạng, `clock` |
+| `link` | khi trạng thái dò / bố cục / mã lỗi đổi (và một bản nền lúc bật) | `st`, `stg`, `fail`, `att`, `wake`, `tim`, `echo`, `ecm`, `profile`, `tables`, `primary`, `verdict`, `lay`, `conf`/`cand`, `rank` = điểm từng bố cục, `dtc` |
+| `lay` | khi bố cục đang dùng đổi | `id`, `table`, `min`, `f` = `[tín hiệu, byte, số byte, scale, bias, "K"/"C"/"R", naFF]`, `c` = byte chữ ký |
+| `tx`, `rx` | mỗi khung trên dây K | `t`, `n` đếm, `len`, `h` hex (tối đa 96 byte, quá thì `cut`:1). Đường K một dây nên RX thường mở đầu bằng **echo** của khung vừa gửi |
+| `pulse`, `mark` | xung đánh thức; đầu phiên | `lo`, `hi` (ms) |
+| `val` | mỗi lần đọc xong bảng chính | `p` payload hex dùng để giải mã, `lay`, `cf` bố cục chắc chắn, `s` = `{tín hiệu: [giá trị, "K"|"C"]}` |
+| `drop` | vòng đệm đầy | `n` bản ghi đã mất (người đọc chậm; không bao giờ cụt dòng) |
+
+### 6.4 Chi phí và an toàn
+* Vòng đệm 32 KB trong PSRAM; khi **không ai đăng ký thì tắt hẳn** (mỗi khung chỉ kiểm một cờ). Đóng kết nối là tự tắt.
+* Tốc độ: khoảng 30 khung/giây × vài trăm byte là dưới 100 KB/s, thừa cho WiFi; nếu mạng nghẽn thì vòng đệm đầy và vết ghi `drop` chứ không làm chậm ECU.
+* Vết **chỉ đọc**: không thêm lệnh nào gửi tới ECU. Chỉ đi qua DevLink đã xác thực bằng mã bí mật.
+* Vết có thể chứa mã ECM và dữ liệu xe: để ngoài repo (mặc định `~/.motoecu-traces/`), không dán lên chỗ công khai.
+* Thẻ nhớ: `sessions` và `pull` chỉ đọc; lệnh sửa / xóa vẫn chỉ có trên web và màn hình, nơi người dùng bấm xác nhận.

@@ -20,6 +20,8 @@ enum Msg : uint8_t {
   M_HELLO = 0x01, M_AUTH = 0x02, M_AUTH_OK = 0x03, M_ERR = 0x04,
   M_INFO_REQ = 0x10, M_INFO = 0x11,
   M_INPUT = 0x20, M_LOG_SUB = 0x21, M_LOG = 0x22,
+  M_TRACE_SUB = 0x23, M_TRACE = 0x24,   // luồng vết ECU (dev/trace.h): SUB 1 byte 1 = bật / 0 = tắt; TRACE = các dòng JSON
+  M_ST_REQ = 0x50, M_ST_RESP = 0x51,    // truy cập thẻ nhớ (storage/storage_api.h): mỗi khung một dòng JSON {"t":"st","op":..}
   M_FLASH_BEGIN = 0x30, M_FLASH_DATA = 0x31, M_FLASH_END = 0x32, M_ACK = 0x33, M_FLASH_OK = 0x34,
   M_REBOOT = 0x40
 };
@@ -44,6 +46,12 @@ class Target {
   virtual void flashAbort() = 0;
   virtual const char* flashError() = 0;
   virtual void reboot() = 0;
+  // --- vết ECU và thẻ nhớ: bản không có thì giữ mặc định (từ chối) ---
+  virtual bool traceSet(bool on) { (void)on; return false; }          // false = bản này không có luồng vết
+  virtual size_t traceRead(uint8_t* out, size_t cap) { (void)out; (void)cap; return 0; }
+  virtual bool stSubmit(const char* line) { (void)line; return false; }   // false = không có thẻ nhớ / hàng đợi đầy
+  virtual int stPoll(char* out, size_t cap) { (void)out; (void)cap; return 0; }
+  virtual bool stAvailable() { return false; }
 };
 
 class Session {
@@ -56,7 +64,10 @@ class Session {
   bool sendLog(const uint8_t* d, size_t n) { return send(M_LOG, d, n); }
   bool isOpen() const { return io_ != 0; }
   bool authed() const { return authed_; }
+  bool sendTrace(const uint8_t* d, size_t n) { return send(M_TRACE, d, n); }
+  bool sendSt(const char* line, size_t n) { return send(M_ST_RESP, line, n); }
   bool wantsLog() const { return authed_ && logOn_; }
+  bool wantsTrace() const { return authed_ && traceOn_; }
   bool flashing() const { return flashing_; }
   uint32_t& logCursor() { return cursor_; }
 
@@ -72,7 +83,7 @@ class Session {
   Io* io_;
   uint8_t hdr_[5], nonce_[16], cnonce_[16], want_[32];
   size_t hdrN_, got_, len_;
-  bool authed_, logOn_, flashing_;
+  bool authed_, logOn_, traceOn_, flashing_;
   uint32_t cursor_, size_, off_, acked_;
   Sha256 sha_;
 };

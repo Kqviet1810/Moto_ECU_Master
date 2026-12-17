@@ -8,12 +8,12 @@ Nhánh làm việc: `setup-platformio` (chưa gộp vào nhánh mặc định `c
 2. Chưa cài gì thì theo `docs/SETUP.md` (WSL Ubuntu-24.04, PlatformIO trong WSL; cần thêm Node 18 trở lên trên Windows).
 3. Kiểm tra mọi thứ còn chạy:
    ```
-   node tools/web_tests/web_tests.mjs                                   # 31 đạt
+   node tools/web_tests/web_tests.mjs                                   # 34 đạt
    # trong WSL, tại thư mục repo:
-   make -C tools/pc_tests test                                          # 955 + 777 + 375 đạt
+   make -C tools/pc_tests test                                          # 955 + 829 + 294 + 375 đạt (unit, link, storage, mô phỏng ECU)
    make -C tools/pc_tests build/device_native
-   node tools/web_tests/e2e_link.mjs && node --test tools/web_tests/e2e_devlink.mjs
-   pio run -e esp32s3 -e headless -e hwtest                             # flash ~84% (còn ~308 KB), RAM tĩnh ~104 KB
+   node tools/web_tests/e2e_link.mjs && node --test tools/web_tests/e2e_devlink.mjs tools/web_tests/trace_tests.mjs
+   pio run -e esp32s3 -e headless -e hwtest                             # flash ~89,6% (còn ~196 KB), RAM tĩnh ~104 KB
    ```
 4. Xem trang: `node tools/dev/preview.mjs` rồi mở `http://127.0.0.1:8080/?demo` trong VS Code (Simple Browser).
    Thử trang do thiết bị phát mà không cần board: `node tools/dev/fakedev.mjs 8099 --trusted`.
@@ -53,7 +53,7 @@ Nhánh làm việc: `setup-platformio` (chưa gộp vào nhánh mặc định `c
 **danh sách thử trên board**), `13_devlink.md` (nạp không dây).
 
 ## 4. Việc kế tiếp
-0. **Flash còn 204 KB (89%)**: đừng thêm tính năng lớn mà chưa cân nhắc; nếu thẻ SD làm hỏng màn hình thì build `-DFEATURE_SD_STORE=0`. Còn làm: DevLink trace, EEPROM (docs/16 mục 0).
+0. **Flash còn 204 KB (89%)**: đừng thêm tính năng lớn mà chưa cân nhắc; nếu thẻ SD làm hỏng màn hình thì build `-DFEATURE_SD_STORE=0`. Đã làm: DevLink trace (`devlink.mjs trace/analyze/check/calibrate/sessions/pull`, docs/13 mục 6; chưa thử trên board). Còn làm: trang "Vết" trên web, EEPROM (docs/16 mục 0).
 1. **Board không bật lại sau khi thử tắt bằng SW1** (việc chặn đường). Sau khi nạp bản `headless` cũ và giữ rồi thả SW1, board tắt,
    cổng USB biến mất, rồi không lên lại (Windows không thấy thiết bị `303a`). Chưa xác nhận do firmware hay do mạch. Cần người dùng:
    giữ SW1 khoảng 3 giây, kiểm tra cáp, đèn STDBY/CHRG, đo 3V3 và VSYS. Không bật lại được bằng SW1 thì nghi **lỗi thiết kế chốt nguồn**
