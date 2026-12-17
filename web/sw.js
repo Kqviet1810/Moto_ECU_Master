@@ -1,5 +1,5 @@
 // sw.js - mở được khi không có mạng. Ưu tiên tải bản mới; quá 2,5 giây hoặc mất mạng thì dùng bản đã lưu.
-const VERSION = 'moto-web-v5';
+const VERSION = 'moto-web-v6';
 const FILES = [
   './',
   'index.html',
@@ -16,6 +16,7 @@ const FILES = [
   'js/core/qr.js',
   'js/core/report.js',
   'js/core/session.js',
+  'js/core/zip.js',
   'js/main.js',
   'js/store/idb.js',
   'js/store/sessions.js',
@@ -26,6 +27,7 @@ const FILES = [
   'js/transports/midi.js',
   'js/transports/replay.js',
   'js/transports/sim.js',
+  'js/transports/sim_store.js',
   'js/transports/webbluetooth.js',
   'js/transports/webserial.js',
   'js/transports/websocket.js',
@@ -51,6 +53,7 @@ const FILES = [
   'js/ui/scan.js',
   'js/ui/settings.js',
   'js/ui/sheet.js',
+  'js/ui/storage.js',
   'js/ui/sound.js',
   'js/ui/vehicle.js',
   'knowledge/dtc.json',

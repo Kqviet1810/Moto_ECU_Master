@@ -92,6 +92,22 @@ Số nguyên = giá trị × `scale[i]`; mọi số đa byte là little-endian. 
 
 **Ghép nối bằng QR.** Mã là địa chỉ `<trang>#/pair/n=<tên>&k=<mã>[&s=<WiFi>&p=<mật khẩu>][&h=<máy chủ .local hoặc IP>]`; phần sau `#` không được gửi lên máy chủ, trang đọc xong thì xóa khỏi thanh địa chỉ.
 
+### Lưu trữ trên thiết bị (caps có `"store"`)
+Web gửi `{"t":"st","op":"...","rq":N,...}`, thiết bị trả `{"t":"st","op":"...","rq":N,"ok":true|false,...}` (lỗi: `"err":"nostore|bad|nofile|io|busy|big|confirm|unknown"`). Chỉ máy đã có quyền (tin cậy hoặc đúng mã ghép nối) được dùng: dữ liệu này có tên xe và nhật ký chat. Yêu cầu được xếp hàng (4 chỗ) cho luồng `loop()` xử lý vì thẻ SD chung bus SPI với màn hình; đầy thì thiết bị báo `err busy` và web tự thử lại. Mọi thao tác chỉ chạm thẻ nhớ, **không có lệnh nào tới ECU**.
+| op | tham số | trả về |
+|---|---|---|
+| `info` | | `media:"sd"\|"flash"`, `total_mb`, `free_mb`, `veh`, `ses`, `unm`, `rec`, `saved`, `rec_sim`, `save_fail` |
+| `veh` | `skip` | tối đa 3 xe, mới nhất trước: `v:[{id,name,ecm,lab,n,last}]`, `more` |
+| `ses` | `vid` ("" = chưa ra xe), `skip` | tối đa 5 phiên, mới nhất trước: `s:[{q,r,d,pin,red,sim}]`, `more` |
+| `files` | `vid`, `seq` | `f:[{n,s}]` |
+| `get` | `vid`, `seq` (0 = tệp cấp xe: vehicle.jsn, profile.jsn, changes.log), `f`, `off` | đoạn tối đa 360 byte: `n`, `size`, `eof`, `crc` (CRC32 của đoạn), `b` (base64) |
+| `pin` | `vid`, `seq`, `on` | |
+| `del` / `delveh` | `vid` [, `seq`] | từ chối (`busy`) khi đang ghi một phiên |
+| `ren` | `vid`, `name` | |
+| `fmt` | `confirm:"FORMAT"` | xóa sạch `/MOTOECU` |
+| `sim` | `on` | ghi cả phiên ECU mô phỏng |
+Tên tệp được kiểm (chỉ chữ, số, `.`, `_`), `vid` chỉ chữ + số, đường dẫn dựng ở phía thiết bị. Web: `Session.stCall()`, `stFile()` (đọc cả tệp, 3 yêu cầu song song, kiểm CRC từng đoạn).
+
 ## 4. Các đường truyền
 
 | Id | Trình duyệt | Ghi chú |
@@ -121,6 +137,7 @@ Số nguyên = giá trị × `scale[i]`; mọi số đa byte là little-endian. 
 | BLE (NimBLE) | `src/net/ble_nus.*` |
 | WiFi, máy chủ web, WebSocket | `src/net/wifi_net.*`, `web_server.*` |
 | USB mạng và MIDI (TinyUSB) | `src/net/usb_gadget.*`, `usb_ncm.*`, `tinyusb_ncm.c` (mã TinyUSB, MIT) |
+| Lưu trữ (thẻ SD / LittleFS) | `src/storage/*` (C++ thuần), `src/storage_hw/*` (SD, LittleFS, bus SPI) |
 | Trang web nhúng | `tools/web_pack/pack.py` → `src/web/web_assets.h` (tự sinh, không đưa vào git) |
 
 Kiểm thử đầu-cuối trang web ↔ mã C++ của thiết bị: `make -C tools/pc_tests build/device_native && node tools/web_tests/e2e_link.mjs`.

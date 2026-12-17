@@ -257,9 +257,9 @@
   void drawNet() {
     using namespace draw;
     drawSubHeader(assets::L_NT_TITLE);
-    static const uint16_t TL[NT_COUNT] = {assets::L_NT_T_LINKS, assets::L_NT_T_WIFI, assets::L_NT_T_PAIR, assets::L_NT_T_INFO};
+    static const uint16_t TL[NT_COUNT] = {assets::L_NT_T_LINKS, assets::L_NT_T_WIFI, assets::L_NT_T_PAIR, assets::L_NT_T_INFO, assets::L_ST_TAB};
     for (int i = 0; i < NT_COUNT; i++) {
-      Rect r = {(int16_t)(7 + i * 116), 41, 112, 30};
+      Rect r = {(int16_t)(6 + i * 93), 41, 91, 30};
       bool on = (netTab_ == i);
       labelIn(g_, TL[i], r, on ? col::TEXT : col::MUTED, col::BG);
       if (on) g_->fillRect(r.x + 22, r.y + r.h - 1, r.w - 44, 2, col::ACCENT);
@@ -270,6 +270,7 @@
       case NT_LINKS: drawNetLinks(); break;
       case NT_WIFI: drawNetWifi(); break;
       case NT_PAIR: drawNetPair(); break;
+      case NT_STORE: drawNetStore(); break;
       default: drawNetInfo(); break;
     }
   }
@@ -385,6 +386,166 @@
       labelIn(g_, assets::L_NT_P_NEWKEY, r, pairConfirm_ ? col::BAD : col::TEXT, col::CARD);
       addHit(r, A_N_NEWKEY);
     }
+  }
+
+  // ---------------------------------------------------------------- trang Lưu trữ ----------
+  void stOpenTab() {
+    stVid_[0] = 0;
+    stVehSkip_ = stSesSkip_ = 0;
+    stConfirm_ = 0;
+    stQuery(SQ_QUERY);
+  }
+  // Gửi yêu cầu kèm vị trí đang xem. Yêu cầu trước chưa được lấy thì bị thay: truy vấn thì thay được, thao tác sửa / xóa thì không bị mất vì
+  // .ino lấy yêu cầu mỗi khung hình (20 ms) còn người dùng không thể chạm nhanh hơn thế.
+  void stQuery(uint8_t kind) {
+    stReq_.kind = kind;
+    if (kind == SQ_QUERY) { stReq_.seq = 0; stReq_.arg = 0; stReq_.vid[0] = 0; }
+    stReq_.vehSkip = stVehSkip_;
+    stReq_.sesSkip = stSesSkip_;
+    snprintf(stReq_.openVid, sizeof stReq_.openVid, "%s", stVid_);
+    stPending_ = true;
+    stQueryAt_ = nowMs_;
+  }
+  uint32_t stSig() const {
+    uint32_t h = 2166136261u;
+    auto mix = [&h](uint32_t v) { h = (h ^ v) * 16777619u; };
+    mix(stv_.present); mix(stv_.ready); mix(stv_.onSd); mix(stv_.rec); mix(stv_.recSim); mix(stv_.saveFail);
+    mix(stv_.totalMb); mix(stv_.freeMb); mix(stv_.veh); mix(stv_.ses); mix(stv_.unm); mix(stv_.nVeh); mix(stv_.vehMore); mix(stv_.nSes); mix(stv_.sesMore);
+    for (int i = 0; i < stv_.nVeh; i++) { mix(stv_.vrow[i].sessions); for (const char* p = stv_.vrow[i].name; *p; p++) mix((uint8_t)*p); }
+    for (int i = 0; i < stv_.nSes; i++) { mix(stv_.srow[i].seq); mix(stv_.srow[i].pinned); mix(stv_.srow[i].result); mix(stv_.srow[i].durS); }
+    mix(stConfirm_);
+    return h;
+  }
+  static void fmtGb(char* out, size_t n, uint32_t mb) {
+    if (mb >= 1024) snprintf(out, n, "%u.%u GB", (unsigned)(mb / 1024), (unsigned)(mb % 1024 * 10 / 1024));
+    else snprintf(out, n, "%u MB", (unsigned)mb);
+  }
+  static void fmtDur(char* out, size_t n, uint32_t s) {
+    if (s >= 3600) snprintf(out, n, "%uh%02um", (unsigned)(s / 3600), (unsigned)(s / 60 % 60));
+    else if (s >= 60) snprintf(out, n, "%um%02us", (unsigned)(s / 60), (unsigned)(s % 60));
+    else snprintf(out, n, "%us", (unsigned)s);
+  }
+  void smallBtn(Rect r, uint16_t lbl, const char* txt, uint32_t edge, Act a, int arg, bool enabled = true) {
+    using namespace draw;
+    g_->fillRoundRect(r.x, r.y, r.w, r.h, 5, col::CARD);
+    g_->drawRoundRect(r.x, r.y, r.w, r.h, 5, enabled ? edge : col::BORDER);
+    uint32_t fg = enabled ? col::TEXT : col::DIM;
+    if (txt) asciiC(g_, assets::ASC_M, txt, r.x + r.w / 2, r.y + (r.h - assets::ASC_M.h) / 2, fg, col::CARD);
+    else labelIn(g_, lbl, r, fg, col::CARD);
+    if (enabled) addHit(r, a, arg);
+  }
+  void stPager(int y, bool hasPrev, bool more, int arg0) {
+    (void)arg0;
+    smallBtn({396, (int16_t)y, 34, 26}, 0, "<", col::BORDER, A_ST_PG, -1, hasPrev);
+    smallBtn({436, (int16_t)y, 34, 26}, 0, ">", col::BORDER, A_ST_PG, 1, more);
+  }
+
+  void drawNetStore() {
+    using namespace draw;
+    if (!stv_.present || !stv_.ready) {
+      labelAt(g_, stv_.present ? assets::L_ST_WAIT : assets::L_ST_NONE_HW, 14, 90, col::MUTED, col::BG);
+      return;
+    }
+    if (stVid_[0]) drawStoreSessions(); else drawStoreHome();
+    if (stConfirm_) drawStoreConfirm();
+  }
+
+  void drawStoreHome() {
+    using namespace draw;
+    char b[40], c[24];
+    card({8, 80, 464, 64});
+    labelAt(g_, stv_.onSd ? assets::L_ST_SD : assets::L_ST_FLASH, 16, 86, col::TEXT, col::CARD);
+    int lw = label(stv_.onSd ? assets::L_ST_SD : assets::L_ST_FLASH).w;
+    if (stv_.saveFail) labelAt(g_, assets::L_ST_FAIL, 26 + lw, 88, col::BAD, col::CARD);
+    else if (stv_.rec) {
+      g_->fillCircle(32 + lw, 95, 4, col::BAD);
+      labelAt(g_, assets::L_ST_REC, 42 + lw, 88, col::BAD, col::CARD);
+    }
+    smallBtn({372, 84, 92, 24}, assets::L_ST_FMT, nullptr, col::BAD, A_ST_FMT, 0, !stv_.rec);
+    fmtGb(b, sizeof b, stv_.freeMb);
+    fmtGb(c, sizeof c, stv_.totalMb);
+    char t[56];
+    ascii(g_, assets::ASC_M, b, 16, 112, col::TEXT, col::CARD);
+    int fx = 16 + asciiW(assets::ASC_M, b) + 5;
+    labelAt(g_, assets::L_ST_FREE, fx, 113, col::MUTED, col::CARD);
+    fx += label(assets::L_ST_FREE).w + 6;
+    snprintf(t, sizeof t, "/ %s", c);
+    ascii(g_, assets::ASC_M, t, fx, 112, col::MUTED, col::CARD);
+    snprintf(t, sizeof t, "%u", (unsigned)stv_.veh);
+    int x = 250;
+    ascii(g_, assets::ASC_M, t, x, 112, col::TEXT, col::CARD);
+    x += asciiW(assets::ASC_M, t) + 5;
+    labelAt(g_, assets::L_ST_VEH, x, 113, col::MUTED, col::CARD);
+    x += label(assets::L_ST_VEH).w + 14;
+    snprintf(t, sizeof t, "%u", (unsigned)stv_.ses);
+    ascii(g_, assets::ASC_M, t, x, 112, col::TEXT, col::CARD);
+    x += asciiW(assets::ASC_M, t) + 5;
+    labelAt(g_, assets::L_ST_SES, x, 113, col::MUTED, col::CARD);
+    int pct = stv_.totalMb ? (int)((uint64_t)(stv_.totalMb - stv_.freeMb) * 100 / stv_.totalMb) : 0;
+    g_->fillRoundRect(16, 134, 448, 6, 3, col::TRACK);
+    if (pct > 0) g_->fillRoundRect(16, 134, 448 * pct / 100 < 6 ? 6 : 448 * pct / 100, 6, 3, pct > 90 ? col::BAD : (pct > 75 ? col::WARN : col::ACCENT));
+
+    // công tắc "lưu cả phiên mô phỏng"
+    labelAt(g_, assets::L_ST_SIM, 14, 158, col::TEXT, col::BG);
+    { const SegOpt o[2] = {{assets::L_NT_OFF, nullptr}, {assets::L_NT_ON, nullptr}}; segN({356, 150, 110, 30}, o, 2, stv_.recSim ? 1 : 0, A_ST_SIM); }
+
+    // danh sách xe
+    labelAt(g_, assets::L_ST_VEHS, 14, 188, col::MUTED, col::BG);
+    stPager(182, stVehSkip_ > 0, stv_.vehMore, 0);
+    if (!stv_.nVeh) { labelAt(g_, assets::L_ST_NOVEH, 14, 222, col::DIM, col::BG); return; }
+    for (int i = 0; i < stv_.nVeh; i++) {
+      Rect r = {8, (int16_t)(212 + i * 36), 464, 32};
+      card(r, col::BORDER, 6);
+      const StoreVehRow& v = stv_.vrow[i];
+      if (v.id[0] == '-') labelAt(g_, assets::L_ST_UNM, 18, r.y + (r.h - label(assets::L_ST_UNM).h) / 2, col::WARN, col::CARD);
+      else ascii(g_, assets::ASC_M, v.name[0] ? v.name : v.id, 18, r.y + (r.h - assets::ASC_M.h) / 2, col::TEXT, col::CARD);
+      snprintf(t, sizeof t, "%u", (unsigned)v.sessions);
+      int w = asciiW(assets::ASC_M, t) + 5 + label(assets::L_ST_SES).w;
+      int rx = r.x + r.w - 40 - w;
+      ascii(g_, assets::ASC_M, t, rx, r.y + (r.h - assets::ASC_M.h) / 2, col::TEXT, col::CARD);
+      labelAt(g_, assets::L_ST_SES, rx + asciiW(assets::ASC_M, t) + 5, r.y + (r.h - label(assets::L_ST_SES).h) / 2, col::MUTED, col::CARD);
+      iconAt(g_, assets::I_CHEV, r.x + r.w - 30, r.y + (r.h - 20) / 2, col::DIM, col::CARD);
+      addHit(r, A_ST_OPEN, i);
+    }
+  }
+
+  void drawStoreSessions() {
+    using namespace draw;
+    smallBtn({8, 78, 92, 26}, assets::L_ST_BACK, nullptr, col::BORDER, A_ST_BACK, 0);
+    ascii(g_, assets::ASC_M, stVidName_[0] ? stVidName_ : stVid_, 110, 83, col::TEXT, col::BG);
+    if (stVid_[0] != '-') smallBtn({300, 78, 88, 26}, assets::L_ST_DELVEH, nullptr, col::BAD, A_ST_DELVEH, 0, !stv_.rec);
+    stPager(78, stSesSkip_ > 0, stv_.sesMore, 0);
+    if (!stv_.nSes) { labelAt(g_, assets::L_ST_NOSES, 14, 130, col::DIM, col::BG); return; }
+    static const uint16_t RL[4] = {assets::L_ST_R_END, assets::L_ST_R_FAIL, assets::L_ST_R_LOST, assets::L_ST_R_CANC};
+    for (int i = 0; i < stv_.nSes; i++) {
+      const StoreSesRow& s = stv_.srow[i];
+      Rect r = {8, (int16_t)(110 + i * 52), 464, 48};
+      card(r, col::BORDER, 6);
+      char t[24];
+      snprintf(t, sizeof t, "#%lu", (unsigned long)s.seq);
+      ascii(g_, assets::ASC_M, t, 18, r.y + 8, col::TEXT, col::CARD);
+      if (s.pinned) g_->fillCircle(26 + asciiW(assets::ASC_M, t), r.y + 8 + assets::ASC_M.h / 2, 3, col::ACCENT);
+      uint32_t rc = s.result == SR_ENDED ? col::GOOD : (s.result == SR_FAILED ? col::BAD : (s.result == SR_LOST ? col::WARN : col::MUTED));
+      labelAt(g_, RL[s.result % 4], 18, r.y + 28, rc, col::CARD);
+      int x = 18 + label(RL[s.result % 4]).w + 10;
+      fmtDur(t, sizeof t, s.durS);
+      ascii(g_, assets::ASC_M, t, x, r.y + 27, col::MUTED, col::CARD);
+      x += asciiW(assets::ASC_M, t) + 10;
+      if (s.simulated) { labelAt(g_, assets::L_ST_SIMTAG, x, r.y + 28, col::WARN, col::CARD); x += label(assets::L_ST_SIMTAG).w + 8; }
+      if (s.reduced) labelAt(g_, assets::L_ST_REDTAG, x, r.y + 28, col::DIM, col::CARD);
+      if (stVid_[0] != '-') smallBtn({312, (int16_t)(r.y + 10), 74, 28}, s.pinned ? assets::L_ST_UNPIN : assets::L_ST_PIN, nullptr, col::BORDER, A_ST_PIN, i);
+      smallBtn({394, (int16_t)(r.y + 10), 68, 28}, assets::L_ST_DEL, nullptr, col::BAD, A_ST_DEL, i, !stv_.rec);
+    }
+  }
+
+  void drawStoreConfirm() {
+    using namespace draw;
+    nh_ = 0;   // chỉ còn hai nút của hộp xác nhận
+    g_->fillRoundRect(30, 104, 420, 124, 10, col::CARD_TOP);
+    g_->drawRoundRect(30, 104, 420, 124, 10, col::BAD);
+    labelC(g_, stConfirm_ == 4 ? assets::L_ST_SURE2 : (stConfirm_ == 3 ? assets::L_ST_SURE3 : assets::L_ST_SURE), 240, 128, col::TEXT, col::CARD_TOP);
+    smallBtn({70, 178, 150, 36}, assets::L_BT_CANCEL, nullptr, col::BORDER, A_ST_NO, 0);
+    smallBtn({260, 178, 150, 36}, stConfirm_ == 3 ? assets::L_ST_NEXT : assets::L_ST_DEL, nullptr, col::BAD, A_ST_YES, 0);
   }
 
   void drawNetInfo() {
@@ -527,7 +688,71 @@
         initDraft();
         navTo(P_NET);
         return true;
-      case A_NTAB: netTab_ = (uint8_t)h.arg; pairConfirm_ = false; needFull_ = true; return true;
+      case A_NTAB:
+        netTab_ = (uint8_t)h.arg;
+        pairConfirm_ = false;
+        if (netTab_ == NT_STORE) { stOpenTab(); }
+        needFull_ = true;
+        return true;
+      case A_ST_OPEN:
+        if (stVid_[0]) return true;
+        if (h.arg >= 0 && h.arg < stv_.nVeh) {
+          snprintf(stVid_, sizeof stVid_, "%s", stv_.vrow[h.arg].id);
+          snprintf(stVidName_, sizeof stVidName_, "%s", stv_.vrow[h.arg].name);
+          stSesSkip_ = 0;
+          stv_.nSes = 0;
+          stQuery(SQ_QUERY);
+        }
+        needFull_ = true;
+        return true;
+      case A_ST_BACK:
+        stVid_[0] = 0;
+        stSesSkip_ = 0;
+        stQuery(SQ_QUERY);
+        needFull_ = true;
+        return true;
+      case A_ST_PG: {
+        if (stVid_[0]) { int s = (int)stSesSkip_ + h.arg * 4; stSesSkip_ = (uint16_t)(s < 0 ? 0 : s); }
+        else { int s = (int)stVehSkip_ + h.arg * 3; stVehSkip_ = (uint16_t)(s < 0 ? 0 : s); }
+        stQuery(SQ_QUERY);
+        needFull_ = true;
+        return true;
+      }
+      case A_ST_PIN:
+        if (h.arg >= 0 && h.arg < stv_.nSes) {
+          stReq_.seq = stv_.srow[h.arg].seq;
+          stReq_.arg = stv_.srow[h.arg].pinned ? 0 : 1;
+          snprintf(stReq_.vid, sizeof stReq_.vid, "%s", stVid_);
+          stQuery(SQ_PIN);
+        }
+        return true;
+      case A_ST_DEL:
+        if (h.arg >= 0 && h.arg < stv_.nSes && !stv_.rec) { stConfSeq_ = stv_.srow[h.arg].seq; stConfirm_ = 1; needFull_ = true; }
+        return true;
+      case A_ST_DELVEH:
+        if (!stv_.rec) { stConfirm_ = 2; needFull_ = true; }
+        return true;
+      case A_ST_FMT:
+        if (!stv_.rec) { stConfirm_ = 3; needFull_ = true; }
+        return true;
+      case A_ST_SIM:
+        stReq_.arg = (uint8_t)h.arg;
+        stQuery(SQ_SIM);
+        return true;
+      case A_ST_NO: stConfirm_ = 0; needFull_ = true; return true;
+      case A_ST_YES: {
+        uint8_t c = stConfirm_;
+        if (c == 3) { stConfirm_ = 4; needFull_ = true; return true; }   // xóa sạch: hỏi hai lần
+        stConfirm_ = 0;
+        needFull_ = true;
+        if (c == 1) { stReq_.seq = stConfSeq_; snprintf(stReq_.vid, sizeof stReq_.vid, "%s", stVid_); stQuery(SQ_DEL); }
+        else if (c == 2) {
+          snprintf(stReq_.vid, sizeof stReq_.vid, "%s", stVid_);
+          stVid_[0] = 0; stSesSkip_ = 0; stVehSkip_ = 0;
+          stQuery(SQ_DELVEH);
+        } else if (c == 4) { stVid_[0] = 0; stSesSkip_ = 0; stVehSkip_ = 0; stQuery(SQ_FORMAT); }
+        return true;
+      }
       case A_N_BLE: dBle_ = (int8_t)h.arg; needFull_ = true; return true;
       case A_N_WIFI: dWifi_ = (int8_t)h.arg; needFull_ = true; return true;
       case A_N_USB: dUsb_ = (int8_t)h.arg; needFull_ = true; return true;

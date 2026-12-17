@@ -13,6 +13,7 @@ import { connectPage } from './ui/connect.js';
 import { pairPage, DEVICE_HOSTED } from './ui/pair.js';
 import { devicePage } from './ui/device.js';
 import { lagPage } from './ui/lag.js';
+import { storagePage } from './ui/storage.js';
 import { openSheet, closeSheet, onSheetClose } from './ui/sheet.js';
 import { parsePairing, saveDevice } from './core/pairing.js';
 import { isSimData } from './core/protocol.js';
@@ -55,7 +56,7 @@ store.on('live', (f) => {
 });
 
 // Trang hiện trên thanh tab theo thứ tự; trang hidden chỉ vào bằng liên kết. Thêm trang mới = thêm vào mảng này.
-const pages = [livePage, chartPage, dtcPage, ecuPage, historyPage, connectPage, settingsPage, bigPage, reportPage, pairPage, devicePage, lagPage];
+const pages = [livePage, chartPage, dtcPage, ecuPage, historyPage, connectPage, settingsPage, bigPage, reportPage, pairPage, devicePage, lagPage, storagePage];
 // Đọc mã ghép nối trên địa chỉ (quét QR) trước khi trang Ghép nối xóa nó khỏi thanh địa chỉ.
 const scanned = parsePairing(location.href);
 if (scanned) saveDevice(scanned);

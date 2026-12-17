@@ -5,7 +5,7 @@ namespace moto {
 
 EcuService::EcuService(ITransport& raw, uint8_t* logBuf, size_t logCap, const char* source, bool simulated)
     : logT_(raw, 0), log_(logBuf, logCap), mgr_(logT_), source_(source), simulated_(simulated), lock_(0), unlock_(0), pace_(0), backendFn_(0), backendUser_(0), backendPending_(0), lockUser_(0),
-      paceUser_(0), pollMs_(150), onPublish_(0), publishUser_(0), pending_(0), pubSeq_(0), logResult_(LOGR_NONE), logOk_(true) {
+      paceUser_(0), pollMs_(150), onPublish_(0), publishUser_(0), chatFn_(0), chatUser_(0), prevState_(0), pending_(0), pubSeq_(0), logResult_(LOGR_NONE), logOk_(true) {
   logT_.setLog(&log_);
   pubLink_.clear();
   pubLink_.simulated = simulated;
@@ -76,6 +76,11 @@ void EcuService::lineThunk(void* self, const char* text) {
   if (s->io_.line) s->io_.line(s->io_.user, text);
 }
 
+void EcuService::exportChat(LineFn fn, void* user) {
+  logT_.flushRxLog();
+  log_.exportText(fn, user);
+}
+
 void EcuService::doLog(bool toFile) {
   LogResult res = LOGR_FAILED;
   if (io_.begin && io_.line && io_.end && io_.begin(io_.user, toFile)) {
@@ -103,6 +108,8 @@ uint32_t EcuService::step() {
   backend = backendPending_;
   unlock();
 
+  const bool wasLive = (mgr_.state() == ES_CONNECTED || mgr_.state() == ES_LOST);
+  if ((cmd & (C_DISCONNECT | C_CONNECT)) && wasLive && chatFn_) chatFn_(chatUser_, 2, *this);   // phiên đang nối sắp kết thúc
   if (cmd & C_DISCONNECT) { mgr_.disconnect(); }
   if (cmd & C_CONNECT) {
     if (backendFn_) {
@@ -110,8 +117,10 @@ uint32_t EcuService::step() {
       simulated_ = (backend == 0);
       source_ = simulated_ ? "sim" : "kline";
     }
+    log_.clear();         // đoạn chat của phiên này không lẫn với phiên trước
     logT_.mark();
     mgr_.connect(cfg);    // chặn tới khi xong; tiến độ được xuất bản qua listener
+    if (chatFn_) chatFn_(chatUser_, 1, *this);
   }
   if (cmd & C_CAL_START) mgr_.startCalibration();
   if (cmd & C_CAL_STOP) mgr_.stopCalibration();
@@ -121,6 +130,8 @@ uint32_t EcuService::step() {
 
   bool live = (mgr_.state() == ES_CONNECTED || mgr_.state() == ES_LOST);
   if (live) mgr_.poll();
+  if (chatFn_ && prevState_ == ES_CONNECTED && mgr_.state() == ES_LOST) chatFn_(chatUser_, 2, *this);   // mất tín hiệu: chụp đuôi ngay
+  prevState_ = (uint8_t)mgr_.state();
   publish();
   return live ? pollMs_ : 20;
 }

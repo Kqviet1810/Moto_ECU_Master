@@ -14,11 +14,11 @@ export const PROTO_VERSION = 1;
 
 // Thiết bị -> web
 export const T = Object.freeze({
-  HELLO: 'hello', LIVE: 'live', LINK: 'link', DTC: 'dtc', PONG: 'pong', LOG: 'log', ERR: 'err', CFG: 'cfg', STAT: 'stat',
+  HELLO: 'hello', LIVE: 'live', LINK: 'link', DTC: 'dtc', PONG: 'pong', LOG: 'log', ERR: 'err', CFG: 'cfg', STAT: 'stat', ST: 'st',
 });
 // Web -> thiết bị
 export const C = Object.freeze({
-  HI: 'hi', SUB: 'sub', PING: 'ping', CMD: 'cmd', CFG_GET: 'cfg_get', CFG_SET: 'cfg_set', STAT_GET: 'stat_get',
+  HI: 'hi', SUB: 'sub', PING: 'ping', CMD: 'cmd', CFG_GET: 'cfg_get', CFG_SET: 'cfg_set', STAT_GET: 'stat_get', ST: 'st',
 });
 // Lệnh ECU được phép (danh sách trắng). Cố ý KHÔNG có lệnh ghi/xóa ECU.
 export const CMDS = Object.freeze(['ecu_connect', 'ecu_disconnect', 'ecu_cancel', 'dtc_read']);

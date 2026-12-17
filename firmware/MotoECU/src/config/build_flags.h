@@ -42,3 +42,10 @@
 #define PROBE_MIN_GAP_MS         1000  // khoảng nghỉ tối thiểu giữa hai lần phát xung
 #define SWEEP_MIN_GAP_MS         100   // khoảng cách tối thiểu giữa hai lệnh đọc bảng khi quét
 #define SWEEP_ABORT_BAD_STREAK   12    // dừng quét nếu gặp chừng này phản hồi lỗi/lạ liên tiếp
+
+// ---- Lưu trữ -----------------------------------------------------------------------------------
+// 1 = ghi phiên đo vào thẻ SD (khi có thẻ) hoặc LittleFS. CHƯA thử trên board thật: nếu SD làm hỏng màn hình / cảm ứng
+// (chung bus SPI) thì build với -DFEATURE_SD_STORE=0 để chỉ dùng LittleFS.
+#ifndef FEATURE_SD_STORE
+#define FEATURE_SD_STORE         1
+#endif

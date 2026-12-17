@@ -117,6 +117,51 @@ struct NetEdit {
   void clear() { memset(this, 0, sizeof(*this)); ble = wifi = usb = devlink = -1; }
 };
 
+// ---- Lưu trữ (thẻ SD / flash): bản chụp để vẽ trang "Lưu trữ" và yêu cầu gửi lại cho .ino ----
+// Chuỗi chỉ ASCII (tên xe có dấu được đổi thành '?') vì màn hình chỉ có phông ASCII cho dữ liệu người dùng.
+enum StoreResult : uint8_t { SR_ENDED, SR_FAILED, SR_LOST, SR_CANCELLED };
+struct StoreVehRow {
+  char id[8];            // "-" = nhóm "chưa ra xe"
+  char name[24];         // tên người đặt, hoặc nhãn ECU, hoặc ""
+  uint16_t sessions;
+};
+struct StoreSesRow {
+  uint32_t seq;
+  uint8_t result;        // StoreResult
+  bool pinned, reduced, simulated;
+  uint32_t durS;
+};
+struct StoreView {
+  bool present;          // false → bản không có lưu trữ
+  bool ready, onSd, rec, recSim, saveFail;
+  uint32_t totalMb, freeMb;
+  uint16_t veh, ses, unm;
+  // trang xe (tối đa 3 hàng; hàng cuối có thể là nhóm "chưa ra xe")
+  uint16_t vehSkip;
+  uint8_t nVeh;
+  bool vehMore;
+  StoreVehRow vrow[3];
+  // trang phiên của xe đang mở (tối đa 4)
+  char vid[8];
+  uint16_t sesSkip;
+  uint8_t nSes;
+  bool sesMore;
+  StoreSesRow srow[4];
+  StoreView() { clear(); }
+  void clear() { memset(this, 0, sizeof(*this)); }
+};
+enum StoreReqKind : uint8_t { SQ_NONE, SQ_QUERY, SQ_PIN, SQ_DEL, SQ_DELVEH, SQ_FORMAT, SQ_SIM };
+struct StoreReq {
+  uint8_t kind;          // StoreReqKind: mọi yêu cầu đều kèm tham số truy vấn bên dưới để .ino trả lại đúng trang đang xem
+  char vid[8];           // xe đích của SQ_PIN / SQ_DEL / SQ_DELVEH ("-" = chưa ra xe)
+  uint32_t seq;
+  uint8_t arg;           // SQ_PIN / SQ_SIM: 0 / 1
+  uint16_t vehSkip;
+  char openVid[8];       // "" = chưa mở xe nào
+  uint16_t sesSkip;
+  void clear() { memset(this, 0, sizeof(*this)); }
+};
+
 // Dữ liệu mô phỏng: xe nổ máy không tải rồi vặn ga lên xuống. KHÔNG phải dữ liệu thật.
 inline void demoFill(Data& d, float t) {
   float s  = 0.5f + 0.5f * sinf(t * 0.55f);                 // 0..1 chậm

@@ -253,7 +253,7 @@ class App {
   enum Page : uint8_t { P_DASH, P_SET, P_DETAIL, P_LINK, P_HOME, P_VEH, P_NET, P_KEYS };
   // T_NET không có nội dung riêng: chạm vào là sang trang Thiết bị và kết nối (P_NET)
   enum Tab : uint8_t { T_GENERAL, T_SLOTS, T_ALARM, T_GAUGE, T_SENSOR, T_NET, T_COUNT };
-  enum NetTab : uint8_t { NT_LINKS, NT_WIFI, NT_PAIR, NT_INFO, NT_COUNT };
+  enum NetTab : uint8_t { NT_LINKS, NT_WIFI, NT_PAIR, NT_INFO, NT_STORE, NT_COUNT };
   enum LinkTab : uint8_t { LT_OVER, LT_TABLES, LT_LAYOUT, LT_DTC, LT_ANALYZE, LT_COUNT };
   // Yêu cầu từ trang Kết nối ECU gửi cho file .ino / tác vụ ECU (lấy bằng takeLinkRequest)
   enum LinkReq : uint8_t { LR_NONE, LR_CONNECT, LR_CANCEL, LR_REFRESH_DTC, LR_CAL_START, LR_CAL_STOP, LR_LOG_SAVE, LR_LOG_DUMP, LR_DISCONNECT };
@@ -328,6 +328,14 @@ class App {
     return true;
   }
   bool takeNetNewKey() { bool r = netNewKeyPending_; netNewKeyPending_ = false; return r; }
+  // trang Lưu trữ: .ino đưa bản chụp vào (vài lần mỗi giây) và lấy yêu cầu người dùng ra
+  void feedStore(const StoreView& v) { stv_ = v; }
+  bool takeStoreReq(StoreReq& out) {
+    if (!stPending_) return false;
+    stPending_ = false;
+    out = stReq_;
+    return true;
+  }
   const LinkInfo& linkInfo() const { return link_; }
   // yêu cầu người dùng bấm ở trang Kết nối ECU (hàng đợi nhỏ; LR_NONE nếu trống)
   LinkReq takeLinkRequest() {
@@ -368,6 +376,7 @@ class App {
       if (histN_ < HIST) histN_++;
       sampleSeq_++;
     }
+    if (page_ == P_NET && netTab_ == NT_STORE && stv_.present && now - stQueryAt_ >= 3000) stQuery(SQ_QUERY);   // làm tươi định kỳ
     if (msgUntil_ && now > msgUntil_) { msgUntil_ = 0; if (page_ == P_SET) needFull_ = true; }
     if (toastUntil_ && now > toastUntil_) { toastUntil_ = 0; toast_ = TOAST_NONE; if (page_ == P_LINK) needFull_ = true; }
   }
@@ -426,6 +435,7 @@ class App {
         case P_KEYS: drawKeys(); break;
       }
       netDrawnSig_ = netSig();
+      stDrawnSig_ = stSig();
       homeSig_ = homeSig();
       addDirty({0, 0, SCR_W, SCR_H});
       lastDetailSeq_ = sampleSeq_;
@@ -441,7 +451,7 @@ class App {
       if (page_ == P_SET && tab_ == T_SENSOR) live = sensorTxtChanged();
       if (page_ == P_LINK && nowMs_ - lastRenderMs_ >= 250) live = (memcmp(&link_, &linkDrawn_, sizeof link_) != 0);
       if (page_ == P_HOME) live = (homeSig() != homeSig_);
-      if (page_ == P_NET) live = (netSig() != netDrawnSig_);
+      if (page_ == P_NET) live = (netSig() != netDrawnSig_) || (netTab_ == NT_STORE && stSig() != stDrawnSig_);
       if (live) {
         if (page_ == P_DETAIL) drawDetail();
         else if (page_ == P_LINK) drawLink();
@@ -449,6 +459,7 @@ class App {
         else if (page_ == P_NET) drawNet();
         else drawSettings();
         netDrawnSig_ = netSig();
+        stDrawnSig_ = stSig();
         homeSig_ = homeSig();
         addDirty({0, 0, SCR_W, SCR_H});
         lastDetailSeq_ = sampleSeq_;
@@ -470,7 +481,8 @@ class App {
     A_LINK, A_LTAB, A_LCONNECT, A_LCANCEL, A_LREAD, A_LCAL, A_LLOGSAVE, A_LLOGDUMP, A_YEAR, A_TECH, A_SRC,
     A_START, A_DEMOGO, A_VEH_OPEN, A_VEH_AUTO, A_VEH_MODEL, A_VEH_YEAR, A_NET_OPEN, A_NTAB, A_N_BLE, A_N_WIFI, A_N_USB,
     A_N_DEV, A_N_APPLY, A_N_REVERT, A_N_NEWKEY, A_WF_SSID, A_WF_PASS, A_KEY, A_KEY_BS, A_KEY_SHIFT, A_KEY_SYM, A_KEY_OK,
-    A_KEY_SHOW, A_LDISC, A_LSHOW, A_LHOME
+    A_KEY_SHOW, A_LDISC, A_LSHOW, A_LHOME,
+    A_ST_OPEN, A_ST_BACK, A_ST_PG, A_ST_PIN, A_ST_DEL, A_ST_DELVEH, A_ST_FMT, A_ST_SIM, A_ST_YES, A_ST_NO
   };
   struct Hit {
     Rect r;
@@ -509,6 +521,15 @@ class App {
   NetInfo net_;
   NetEdit netOut_;
   uint8_t netTab_ = NT_LINKS;
+  // trang Lưu trữ
+  StoreView stv_;
+  StoreReq stReq_;
+  bool stPending_ = false;
+  uint16_t stVehSkip_ = 0, stSesSkip_ = 0;
+  char stVid_[8] = "";            // xe đang mở ("" = đang ở danh sách xe)
+  char stVidName_[24] = "";
+  uint8_t stConfirm_ = 0;         // 0 không, 1 xóa phiên, 2 xóa xe, 3 xóa sạch (lần 1), 4 xóa sạch (lần 2)
+  uint32_t stConfSeq_ = 0, stQueryAt_ = 0, stDrawnSig_ = 0;
   uint32_t netDrawnSig_ = 0, homeSig_ = 0;
   // bản nháp cấu hình liên lạc (chỉ áp dụng khi bấm "Áp dụng và khởi động lại")
   int8_t dBle_ = 0, dWifi_ = 0, dUsb_ = 0, dDev_ = 0;

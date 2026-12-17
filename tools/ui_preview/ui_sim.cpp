@@ -12,6 +12,7 @@
 #include <LovyanGFX.hpp>
 #include <stdint.h>
 #include <string.h>
+#include <vector>
 #include "../../firmware/MotoECU/src/ui/ui.h"
 
 #ifdef __EMSCRIPTEN__
@@ -44,6 +45,8 @@ struct Sim {
   uint8_t lastReq = 0;
   // cấu hình liên lạc MẪU (giá trị bịa, chỉ để thử giao diện; thiết bị thật đọc từ NVS)
   ui::NetInfo net;
+  ui::StoreView stv;
+  uint32_t stBuilt = 0;
   char apPass[12] = "r3v7k9xw";
   char staPass[65] = "";
   uint32_t rebootAt = 0, netStart = 0;
@@ -82,6 +85,80 @@ void sampleConnected(ui::LinkInfo& L) {
   setStr(L.layoutId, sizeof L.layoutId, "k2c_t17");
   L.dtcRead = true; L.nDtcCur = 0; L.nDtcSto = 2;
   L.dtcSto[0][0] = 12; L.dtcSto[0][1] = 1; L.dtcSto[1][0] = 33; L.dtcSto[1][1] = 2;
+}
+
+// ---- "thẻ nhớ" mẫu cho trang Lưu trữ (giống cách .ino đọc Store; dữ liệu bịa) ----
+struct FakeSes { uint32_t seq; uint8_t result; bool pin, red, sim; uint32_t dur; };
+struct FakeVeh { char id[8]; char name[24]; std::vector<FakeSes> ses; };
+std::vector<FakeVeh> g_veh;
+std::vector<FakeSes> g_unm;
+bool g_recSim = false, g_stRec = false, g_stOnSd = true;
+void stSeed() {
+  g_veh.clear(); g_unm.clear();
+  uint32_t q = 0;
+  FakeVeh a = {"v0001", "Air Blade", {}}, b = {"v0002", "", {}}, c = {"v0003", "Vision 2019", {}}, d = {"v0004", "SH Mode", {}};
+  for (int i = 0; i < 7; i++) a.ses.push_back({++q, (uint8_t)(i == 5 ? ui::SR_LOST : ui::SR_ENDED), i == 3, i < 2, i % 3 == 0, (uint32_t)(40 + i * 37)});
+  b.ses.push_back({++q, ui::SR_ENDED, false, false, false, 95});
+  c.ses.push_back({++q, ui::SR_ENDED, false, false, false, 3720});
+  d.ses.push_back({++q, ui::SR_CANCELLED, false, false, false, 12});
+  g_veh.push_back(a); g_veh.push_back(b); g_veh.push_back(c); g_veh.push_back(d);
+  g_unm.push_back({++q, ui::SR_FAILED, false, false, false, 6});
+  snprintf(g_veh[1].name, sizeof g_veh[1].name, "%s", "");
+}
+void stBuild(const ui::StoreReq& r) {
+  ui::StoreView& v = S.stv;
+  v.clear();
+  v.present = v.ready = true;
+  v.onSd = g_stOnSd; v.rec = g_stRec; v.recSim = g_recSim;
+  v.totalMb = g_stOnSd ? 7580 : 320; v.freeMb = g_stOnSd ? 5120 : 140;
+  uint16_t ns = 0;
+  for (auto& x : g_veh) ns = (uint16_t)(ns + x.ses.size());
+  v.veh = (uint16_t)g_veh.size(); v.unm = (uint16_t)g_unm.size(); v.ses = (uint16_t)(ns + v.unm);
+  int total = (int)g_veh.size() + (g_unm.empty() ? 0 : 1);
+  v.vehSkip = r.vehSkip;
+  for (int i = 0; i < 3 && r.vehSkip + i < total; i++) {
+    ui::StoreVehRow& o = v.vrow[v.nVeh++];
+    int idx = r.vehSkip + i;
+    if (idx < (int)g_veh.size()) {
+      snprintf(o.id, sizeof o.id, "%s", g_veh[idx].id);
+      snprintf(o.name, sizeof o.name, "%s", g_veh[idx].name[0] ? g_veh[idx].name : "AB125-2023");
+      o.sessions = (uint16_t)g_veh[idx].ses.size();
+    } else { snprintf(o.id, sizeof o.id, "-"); o.sessions = (uint16_t)g_unm.size(); }
+  }
+  v.vehMore = r.vehSkip + 3 < total;
+  snprintf(v.vid, sizeof v.vid, "%s", r.openVid);
+  v.sesSkip = r.sesSkip;
+  if (r.openVid[0]) {
+    const std::vector<FakeSes>* L = nullptr;
+    if (r.openVid[0] == '-') L = &g_unm;
+    else for (auto& x : g_veh) if (!strcmp(x.id, r.openVid)) L = &x.ses;
+    if (L) {
+      int n = (int)L->size();
+      for (int i = 0; i < 4 && r.sesSkip + i < n; i++) {
+        const FakeSes& s = (*L)[n - 1 - (r.sesSkip + i)];   // mới nhất trước
+        v.srow[v.nSes++] = {s.seq, s.result, s.pin, s.red, s.sim, s.dur};
+      }
+      v.sesMore = r.sesSkip + 4 < n;
+    }
+  }
+}
+void stApply(const ui::StoreReq& r) {
+  switch (r.kind) {
+    case ui::SQ_PIN:
+      for (auto& x : g_veh) for (auto& s : x.ses) if (s.seq == r.seq) s.pin = r.arg != 0;
+      break;
+    case ui::SQ_DEL:
+      for (auto& x : g_veh) for (size_t i = 0; i < x.ses.size(); i++) if (x.ses[i].seq == r.seq) x.ses.erase(x.ses.begin() + i--);
+      for (size_t i = 0; i < g_unm.size(); i++) if (g_unm[i].seq == r.seq) g_unm.erase(g_unm.begin() + i--);
+      break;
+    case ui::SQ_DELVEH:
+      if (r.vid[0] == '-') g_unm.clear();
+      else for (size_t i = 0; i < g_veh.size(); i++) if (!strcmp(g_veh[i].id, r.vid)) g_veh.erase(g_veh.begin() + i--);
+      break;
+    case ui::SQ_FORMAT: g_veh.clear(); g_unm.clear(); break;
+    case ui::SQ_SIM: g_recSim = r.arg != 0; break;
+    default: break;
+  }
 }
 
 // Dựng lại NetInfo từ cấu hình mẫu (giống cách file .ino dựng từ devConfig() và trạng thái WiFi)
@@ -172,6 +249,7 @@ void fillEcuData(float tSec) {
 }  // namespace
 
 SIM_API void sim_init(uint32_t nowMs) {
+  stSeed();
   S.spr.setColorDepth(16);
   S.spr.createSprite(ui::SCR_W, ui::SCR_H);
   S.app = new ui::App();
@@ -220,7 +298,9 @@ SIM_API int sim_loop(uint32_t now) {
   app.feed(S.data);
   app.feedLink(S.link);
   app.feedNet(S.net);
+  app.feedStore(S.stv);
   app.tick(now);
+  { ui::StoreReq sr; if (app.takeStoreReq(sr)) { stApply(sr); stBuild(sr); app.feedStore(S.stv); } }
 
   // việc ở trang Thiết bị và kết nối (thiết bị thật: net_service ghi NVS rồi khởi động lại)
   ui::NetEdit ed;

@@ -115,8 +115,8 @@ void Server::sendHello(Client& c) {
   for (int i = 0; i < ui::M_COUNT; i++) j.fmt("%s\"%s\"", i ? "," : "", kMetricId[i]);
   j.raw("],\"scale\":[");
   for (int i = 0; i < ui::M_COUNT; i++) j.fmt("%s%u", i ? "," : "", kMetricScale[i]);
-  j.fmt("],\"caps\":[\"live\",\"link\",\"dtc\",\"stat\"%s],\"hz_max\":%u,\"uptime\":%u,\"auth\":%s",
-        host_.hasConfig() ? ",\"cfg\"" : "", kMaxHz, (unsigned)st.uptimeS, allowed(c) ? "true" : "false");
+  j.fmt("],\"caps\":[\"live\",\"link\",\"dtc\",\"stat\"%s%s],\"hz_max\":%u,\"uptime\":%u,\"auth\":%s",
+        host_.hasConfig() ? ",\"cfg\"" : "", host_.hasStorage() ? ",\"store\"" : "", kMaxHz, (unsigned)st.uptimeS, allowed(c) ? "true" : "false");
   // Chỉ máy đã có quyền mới được biết mã ghép nối (để trang nhớ cho lần nối không dây sau).
   if (allowed(c)) {
     j.raw(",\"key\":");
@@ -222,6 +222,11 @@ void Server::handle(Client& c, const char* line) {
     }
     if (!allowed(c)) { sendErr(c, "need_key", "Cần mã ghép nối để gửi lệnh"); return; }
     host_.ecuCommand(e);
+  } else if (!strcmp(t, "st")) {
+    // Dữ liệu lưu trên máy (tên xe, biển số, nhật ký chat) là riêng tư: chỉ máy đã có quyền mới được xem / sửa.
+    if (!host_.hasStorage()) { sendErr(c, "unsupported", "Thiết bị không có bộ nhớ lưu trữ"); return; }
+    if (!allowed(c)) { sendErr(c, "need_key", "Cần mã ghép nối để xem dữ liệu lưu trên máy"); return; }
+    if (!host_.storageSubmit((int)(&c - cl_), line)) sendErr(c, "busy", "Đang bận, thử lại sau");
   } else if (!strcmp(t, "stat_get")) {
     sendStat(c);
   } else if (!strcmp(t, "cfg_get") || !strcmp(t, "cfg_set")) {
@@ -283,7 +288,18 @@ void Server::buildDtc() {
   j.raw("]}");
 }
 
+void Server::storageTick() {
+  int id = -1;
+  for (int guard = 0; guard < 8; guard++) {
+    int n = host_.storagePoll(&id, out_, kOutCap - 1);
+    if (n <= 0) break;
+    out_[n] = 0;
+    if (id >= 0 && id < kMaxClients && cl_[id].used && cl_[id].hello) sendJson(cl_[id]);
+  }
+}
+
 void Server::tick() {
+  if (host_.hasStorage()) storageTick();
   uint32_t now = host_.nowMs();
   bool any = false;
   for (int i = 0; i < kMaxClients; i++) {

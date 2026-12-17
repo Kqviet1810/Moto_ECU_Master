@@ -45,9 +45,12 @@
 #include "src/net/net_service.h"
 #include "src/net/devlink_service.h"
 #include "src/net/usb_gadget.h"
+#include "src/storage_hw/storage_service.h"
+#include "src/storage/ui_bridge.h"
 
 using moto::console;   // in ra USB-C, đồng thời giữ lại cho DevLink đọc qua WiFi
 static const char* const kFwVersion = "fw-0.4.0";
+static const char* const kDecoderVer = "dec-1";   // đổi khi thay đổi cách giải mã: phiên đã lưu ghi kèm để giải mã lại đúng bản
 
 // ------------------------------------------------------------------------------------------------
 // Cấu hình phần cứng cho LovyanGFX
@@ -450,6 +453,41 @@ static void powerTick(uint32_t now) {
 // ------------------------------------------------------------------------------------------------
 // Lưu / nạp
 // ------------------------------------------------------------------------------------------------
+// ---- thẻ nhớ: mượn bus SPI (chung với màn hình và cảm ứng) rồi trả lại ----
+// Chưa thử trên board thật. Mỗi khung hình chỉ mượn / trả một lần (storageFrameEnd ở cuối loop()).
+static void sdBusEnter() {
+  lcd.releaseBus();
+  SPI.end();
+  SPI.begin(PIN_SPI_SCK, PIN_SPI_MISO, PIN_SPI_MOSI);
+}
+static void sdBusLeave() {
+  SPI.end();
+  lcd.initBus();
+}
+static bool loadRecSim() {
+  prefs.begin("motoecu_ui", true);
+  bool v = prefs.getBool("recsim", false);
+  prefs.end();
+  return v;
+}
+static void saveRecSim(bool on) {
+  prefs.begin("motoecu_ui", false);
+  prefs.putBool("recsim", on);
+  prefs.end();
+}
+
+// Trang Lưu trữ trên màn hình: bản chụp gửi cho giao diện, và thao tác người dùng yêu cầu (chạy ở loop(), cùng luồng với màn hình).
+static ui::StoreView g_stv;
+static void storageUiTick() {
+  if (!moto::storageStore()) return;
+  ui::StoreReq sr;
+  if (app->takeStoreReq(sr)) {
+    if (sr.kind != ui::SQ_QUERY) moto::store::applyStoreReq(*moto::storageStore(), moto::storageRecorder(), sr, saveRecSim);
+    moto::store::buildStoreView(*moto::storageStore(), moto::storageRecorder(), moto::storageOnSd(), sr, g_stv);
+  }
+  app->feedStore(g_stv);
+}
+
 static void loadConfig() {
   app->cfg.defaults();
   prefs.begin("motoecu_ui", true);
@@ -536,10 +574,16 @@ void setup() {
 
   g_fsOk = LittleFS.begin(true);   // true = tự định dạng lần đầu; dùng cho nhật ký thô
   console().printf("[FS] LittleFS: %s\n", g_fsOk ? "OK" : "LOI (khong luu duoc log vao flash)");
+  {
+    moto::StorageInit si = {sdBusEnter, sdBusLeave, saveRecSim, kFwVersion, kDecoderVer, loadRecSim()};
+    moto::storageBegin(si);
+  }
+  g_stv.present = moto::storageStore() != nullptr;   // chưa đọc lần nào: giao diện hiện "đang đọc"
   startEcuService();
+  if (moto::storageRecorder()) g_svc->setChatHook(&moto::store::Recorder::hook, moto::storageRecorder());
   // Liên lạc khởi động TRƯỚC hiệu chuẩn cảm ứng: kể cả khi giao diện kẹt, vẫn nạp lại được qua mạng.
   g_webCmds = xQueueCreate(6, 1);
-  moto::NetHooks nh = {g_svc, onWebCommand, kFwVersion};
+  moto::NetHooks nh = {g_svc, onWebCommand, kFwVersion, moto::storageSubmit, moto::storagePoll};
   moto::netBegin(nh);
   moto::DevHooks dh = {onOtaStart, kFwVersion, moto::usbNetIp() != 0};
   moto::devlinkStart(dh);
@@ -611,6 +655,12 @@ void loop() {
 #ifdef HEADLESS
   headlessReport(link, now);
 #endif
+  if (moto::storageRecorder()) {
+    moto::storageRecorder()->setContext(app->cfg.hintYear, app->cfg.realKline != 0);
+    moto::storageRecorder()->tick(now, link, data, 0);   // 0 = không biết (g_ps.vbat là pin trong máy, không phải ắc quy xe)
+  }
+  moto::storageLoopTick();
+  storageUiTick();
   app->feed(data);
   app->feedLink(link);
   feedNetInfo(now);
@@ -649,6 +699,8 @@ void loop() {
     app->forceFull();
   }
   if (app->takeSaveRequest(now)) saveConfig();
+
+  moto::storageFrameEnd();        // trả bus SPI cho màn hình trước khi vẽ
 
   // --- vẽ ---
   if (g_qrSince) return;          // màn hình ghép nối đang che

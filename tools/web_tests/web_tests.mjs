@@ -21,6 +21,7 @@ import { parsePairing, pairingUrl, wifiQrText, saveDevice, savedDevices, forgetD
 import { qrMatrix, qrPath } from '../../web/js/core/qr.js';
 import { LatencyMeter } from '../../web/js/core/latency.js';
 import { pack7, unpack7 } from '../../web/js/transports/midi.js';
+import { crc32, makeZip } from '../../web/js/core/zip.js';
 
 let pass = 0, fail = 0;
 const tests = [];
@@ -356,6 +357,67 @@ test('gói web cho chip: đủ tệp, có đánh dấu thiết bị, không kèm
   assert.ok(!h.includes('jsqr') && !h.includes('"/sw.js"'));
   const at = h.indexOf('// /index.html'), i = h.slice(h.indexOf('\n', at) + 1, h.indexOf('};', at)).split(',').map((x) => +x.trim()).filter((_, k, a) => k < a.length - 1);
   assert.match(zlib.gunzipSync(Buffer.from(i)).toString(), /name="moto-device"/);
+});
+
+test('zip: CRC32 chuẩn, gói giải nén được bằng zlib/unzip', () => {
+  assert.equal(crc32(new TextEncoder().encode('123456789')), 0xcbf43926);
+  assert.equal(crc32(new TextEncoder().encode('6789'), crc32(new TextEncoder().encode('12345'))), 0xcbf43926);   // tính nối tiếp
+  const a = new TextEncoder().encode('xin chào'), b = new Uint8Array(1000).map((_, i) => i * 7);
+  const z = makeZip([{ name: 'a.txt', data: a }, { name: 'dir/b.bin', data: b }]);
+  // đọc lại thủ công: thư mục trung tâm phải có 2 mục và offset đúng
+  const dv = new DataView(z.buffer, z.byteOffset, z.byteLength);
+  const end = z.length - 22;
+  assert.equal(dv.getUint32(end, true), 0x06054b50); assert.equal(dv.getUint16(end + 10, true), 2);
+  const cd = dv.getUint32(end + 16, true);
+  assert.equal(dv.getUint32(cd, true), 0x02014b50);
+  assert.equal(dv.getUint32(0, true), 0x04034b50);
+  assert.equal(dv.getUint32(14, true), crc32(a));
+  if (process.platform !== 'win32') {
+    const tmp = '/tmp/moto_zip_test.zip'; fs.writeFileSync(tmp, z);
+    try { execFileSync('unzip', ['-tq', tmp], { stdio: 'pipe' }); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  }
+});
+test('lưu trữ trên thiết bị: duyệt xe / phiên theo trang, đọc tệp kiểm CRC, ghim, đổi tên, xóa', async () => {
+  const { s } = await connectSim();
+  assert.ok(s.canStore);
+  const info = await s.stCall('info');
+  assert.equal(info.media, 'sd'); assert.equal(info.veh, 4); assert.ok(info.total_mb > info.free_mb);
+  let veh = [], skip = 0;
+  for (;;) { const m = await s.stCall('veh', { skip }); veh.push(...m.v); skip += m.v.length; if (!m.more) break; }
+  assert.equal(veh.length, 4); assert.equal(veh[0].id, 'v0001'); assert.equal(veh[0].n, 7);
+  const p1 = await s.stCall('ses', { vid: 'v0001', skip: 0 });
+  assert.equal(p1.s.length, 5); assert.equal(p1.more, true); assert.ok(p1.s[0].q > p1.s[1].q);   // mới nhất trước
+  const p2 = await s.stCall('ses', { vid: 'v0001', skip: 5 });
+  assert.equal(p2.s.length, 2); assert.equal(p2.more, false);
+  const unm = await s.stCall('ses', { vid: '' }); assert.equal(unm.s[0].r, 'failed');
+  const seq = p1.s[0].q;
+  const files = (await s.stCall('files', { vid: 'v0001', seq })).f;
+  assert.ok(files.some((f) => f.n === 'chat.hex') && files.some((f) => f.n === 'meta.jsn'));
+  const chat = await s.stFile('v0001', seq, 'chat.hex');                 // nhiều đoạn 360 byte, ghép + kiểm CRC từng đoạn
+  assert.equal(chat.length, files.find((f) => f.n === 'chat.hex').s); assert.ok(chat.length > 1500);
+  assert.match(new TextDecoder().decode(chat), /TX FE 04 FF FF/);
+  const meta = JSON.parse(new TextDecoder().decode(await s.stFile('v0001', seq, 'meta.jsn')));
+  assert.equal(meta.seq, seq);
+  await assert.rejects(s.stCall('get', { vid: 'v0001', seq: 9999, f: 'meta.jsn', off: 0 }), (e) => e.code === 'nofile');
+  await s.stCall('pin', { vid: 'v0001', seq, on: true });
+  assert.equal((await s.stCall('ses', { vid: 'v0001' })).s[0].pin, 1);
+  await s.stCall('ren', { vid: 'v0002', name: 'Vision của vợ' });
+  assert.equal((await s.stCall('veh', { skip: 0 })).v[1].name, 'Vision của vợ');
+  await s.stCall('del', { vid: 'v0001', seq });
+  assert.equal((await s.stCall('info')).ses, info.ses - 1);
+  await s.stCall('delveh', { vid: 'v0003' });
+  assert.equal((await s.stCall('info')).veh, 3);
+  await assert.rejects(s.stCall('fmt'), (e) => e.code === 'confirm');
+  await s.stCall('sim', { on: true }); assert.equal((await s.stCall('info')).rec_sim, true);
+  await s.stCall('fmt', { confirm: 'FORMAT' }); assert.equal((await s.stCall('info')).veh, 0);
+  await s.disconnect();
+});
+test('lưu trữ: ngắt kết nối giữa chừng thì lời gọi đang chờ báo lỗi, không treo', async () => {
+  const { s } = await connectSim();
+  const pending = s.stCall('info', {}, 60000);
+  await s.disconnect();
+  await assert.rejects(pending, (e) => e.code === 'closed');
+  await assert.rejects(s.stCall('info'), (e) => e.code === 'closed');
 });
 
 for (const [name, fn] of tests) {

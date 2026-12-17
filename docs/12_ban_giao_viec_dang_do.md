@@ -46,12 +46,14 @@ Nhánh làm việc: `setup-platformio` (chưa gộp vào nhánh mặc định `c
 | Trang web 0.4 (số liệu, biểu đồ, mã lỗi, thư viện Air Blade/Vision, lịch sử, báo cáo, ghép nối QR, cài đặt thiết bị, đo độ trễ) | xong, đã chốt, đăng GitHub Pages |
 | Firmware giao thức đợt A–E (Serial, BLE, WiFi + trang nhúng, USB mạng, MIDI) | build được, kiểm trên PC, **chưa chạy trên board/điện thoại** |
 | DevLink (nạp + đọc Serial qua WiFi) | như trên |
+| Lưu trữ phiên đo (thẻ SD / LittleFS): tự ghi mỗi phiên + chat hex, "Xe của tôi", trang Lưu trữ trên HMI và web (`docs/16`) | xong phần mềm, kiểm trên PC; **chưa thử trên board** (SD chung bus SPI với màn hình) |
 | Đợt F (relay, HID, ESP-NOW, WebRTC) | **chưa được duyệt** |
 
 Đọc thêm: `11_web_giao_thuc.md` (giao thức, tệp nào làm gì), `14_ket_noi_va_ram.md` (cách nối, nút bấm, lệnh, RAM,
 **danh sách thử trên board**), `13_devlink.md` (nạp không dây).
 
 ## 4. Việc kế tiếp
+0. **Flash còn 204 KB (89%)**: đừng thêm tính năng lớn mà chưa cân nhắc; nếu thẻ SD làm hỏng màn hình thì build `-DFEATURE_SD_STORE=0`. Còn làm: DevLink trace, EEPROM (docs/16 mục 0).
 1. **Board không bật lại sau khi thử tắt bằng SW1** (việc chặn đường). Sau khi nạp bản `headless` cũ và giữ rồi thả SW1, board tắt,
    cổng USB biến mất, rồi không lên lại (Windows không thấy thiết bị `303a`). Chưa xác nhận do firmware hay do mạch. Cần người dùng:
    giữ SW1 khoảng 3 giây, kiểm tra cáp, đèn STDBY/CHRG, đo 3V3 và VSYS. Không bật lại được bằng SW1 thì nghi **lỗi thiết kế chốt nguồn**

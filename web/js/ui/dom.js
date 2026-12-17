@@ -25,6 +25,10 @@ export function download(name, text, type = 'text/plain') {
   const a = h('a', { href: URL.createObjectURL(new Blob([text], { type })), download: name });
   document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
 }
+export function downloadBytes(name, bytes, type = 'application/octet-stream') {
+  const a = h('a', { href: URL.createObjectURL(new Blob([bytes], { type })), download: name });
+  document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+}
 const NS = 'http://www.w3.org/2000/svg';
 export function svg(tag, attrs, ...kids) {
   const el = document.createElementNS(NS, tag);
@@ -54,6 +58,7 @@ export const ICONS = {
   file: ['M6 3h8l4 4v14H6z', 'M14 3v4h4', 'M9 13h6M9 17h6'],
   check: ['M5 12.5 10 17.5 19 7'],
   link: ['M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.7-5.7l-1.7 1.7', 'M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.7 5.7l1.7-1.7'],
+  card: ['M7 3h8l4 4v14H7z', 'M10 3v4M13 3v4', 'M10 12h6M10 16h6'],
   download: ['M12 4v11', 'M7.5 11 12 15.5 16.5 11', 'M5 20h14'],
 };
 export function icon(name) {

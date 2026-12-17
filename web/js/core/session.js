@@ -4,6 +4,7 @@ import { Emitter } from './emitter.js';
 import { C, T, CMDS, PROTO_VERSION, DEFAULT_METRICS, LineJsonCodec } from './protocol.js';
 import { deviceByName, saveDevice } from './pairing.js';
 import { LatencyMeter } from './latency.js';
+import { crc32 } from './zip.js';
 
 const STALL_MS = 3000;
 const PING_MS = 2000;
@@ -70,6 +71,7 @@ export class Session extends Emitter {
 
   async _drop() {
     this._stopTimers();
+    this._stFail('closed', 'Đã ngắt kết nối');
     const tr = this.transport;
     this.transport = null;
     if (tr) { try { await tr.close(); } catch { } }
@@ -110,6 +112,57 @@ export class Session extends Emitter {
   getConfig() { return this.send({ t: C.CFG_GET }); }
   setConfig(fields) { return this.send({ t: C.CFG_SET, ...fields }); }
   getStat() { return this.send({ t: C.STAT_GET }); }
+
+  // ---- dữ liệu lưu trên thiết bị (thẻ SD / flash), docs/11 mục Lưu trữ ----
+  get canStore() { return !!this.hello?.caps?.includes('store'); }
+  // Gửi một yêu cầu {t:'st', op, rq, ...} và chờ câu trả lời cùng rq. Thiết bị bận thì tự thử lại vài lần.
+  async stCall(op, args = {}, timeout = 6000) {
+    for (let attempt = 0; ; attempt++) {
+      try { return await this._stOnce(op, args, timeout); }
+      catch (e) { if (e.code !== 'busy' || attempt >= 4) throw e; await new Promise((r) => setTimeout(r, 120 * (attempt + 1))); }
+    }
+  }
+  _stOnce(op, args, timeout) {
+    if (!this.transport?.opened) return Promise.reject(Object.assign(new Error('Chưa nối thiết bị'), { code: 'closed' }));
+    this._rq = (this._rq || 0) + 1;
+    const rq = this._rq;
+    this._stPending = this._stPending || new Map();
+    return new Promise((res, rej) => {
+      const t = setTimeout(() => { this._stPending.delete(rq); rej(Object.assign(new Error('Thiết bị không trả lời'), { code: 'timeout' })); }, timeout);
+      this._stPending.set(rq, { res, rej, t });
+      this.send({ t: C.ST, op, rq, ...args });
+    });
+  }
+  _stFail(code, msg) {
+    for (const [rq, p] of this._stPending || []) { clearTimeout(p.t); p.rej(Object.assign(new Error(msg), { code })); this._stPending.delete(rq); }
+  }
+  // Đọc cả một tệp trên thiết bị (từng đoạn, kiểm CRC từng đoạn). Trả Uint8Array.
+  async stFile(vid, seq, f, { onProgress, maxBytes = 4 * 1024 * 1024 } = {}) {
+    const first = await this.stCall('get', { vid, seq, f, off: 0 });
+    if (first.size > maxBytes) throw Object.assign(new Error('Tệp quá lớn'), { code: 'big' });
+    const out = new Uint8Array(first.size);
+    const put = (m) => {
+      const b = Uint8Array.from(atob(m.b), (c) => c.charCodeAt(0));
+      if (b.length !== m.n || crc32(b) !== parseInt(m.crc, 16)) throw Object.assign(new Error('Dữ liệu đọc về bị lỗi (CRC)'), { code: 'crc' });
+      out.set(b, m.off);
+    };
+    put(first);
+    const step = first.n;
+    const offs = [];
+    for (let o = step; step && o < first.size; o += step) offs.push(o);
+    let next = 0, done = first.n;
+    const worker = async () => {
+      while (next < offs.length) {
+        const off = offs[next++];
+        const m = await this.stCall('get', { vid, seq, f, off });
+        put(m);
+        done += m.n;
+        if (onProgress) onProgress(done, first.size);
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    return out;
+  }
 
   _onData(d) {
     const now = performance.now();
@@ -162,6 +215,13 @@ export class Session extends Emitter {
       case T.DTC: this.emit('dtc', m); break;
       case T.CFG: this.emit('cfg', m); break;
       case T.STAT: this.emit('stat', m); break;
+      case T.ST: {
+        const p = this._stPending?.get(m.rq);
+        if (!p) break;
+        this._stPending.delete(m.rq); clearTimeout(p.t);
+        if (m.ok === false) p.rej(Object.assign(new Error('Thiết bị báo lỗi: ' + m.err), { code: m.err })); else p.res(m);
+        break;
+      }
       case T.PONG: {
         const t0 = this._pt?.[m.id];
         if (t0 != null) {
@@ -177,6 +237,7 @@ export class Session extends Emitter {
       }
       case T.LOG: this.emit('log', m); break;
       case T.ERR:
+        if (['busy', 'need_key', 'bad_key', 'unsupported'].includes(m.code)) this._stFail(m.code, m.msg || m.code);
         if (m.code === 'need_key' || m.code === 'bad_key') { this.authed = false; this.emit('needkey', m.code === 'bad_key'); }
         this.emit('err', m);
         break;

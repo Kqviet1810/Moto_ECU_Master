@@ -81,6 +81,9 @@ struct EspHost : link::Host {
     s.uptimeS = millis() / 1000;
   }
   bool hasConfig() override { return true; }
+  bool hasStorage() override { return g_hooks.storageSubmit && g_hooks.storagePoll; }
+  bool storageSubmit(int client, const char* line) override { return g_hooks.storageSubmit(client, line); }
+  int storagePoll(int* client, char* out, size_t cap) override { return g_hooks.storagePoll(client, out, cap); }
   void getConfig(link::NetConfig& n) override {
     const DevConfig& c = devConfig();
     n.ble = c.ble;

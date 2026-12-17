@@ -5,10 +5,11 @@ SRC := ../../firmware/MotoECU/src
 CORE := $(wildcard $(SRC)/core/*.cpp) $(wildcard $(SRC)/protocol/honda/*.cpp) $(wildcard $(SRC)/profiles/*.cpp) \
         $(wildcard $(SRC)/decode/*.cpp) $(wildcard $(SRC)/discovery/*.cpp) $(wildcard $(SRC)/transport/*.cpp) $(wildcard $(SRC)/services/*.cpp) \
         $(wildcard $(SRC)/link/*.cpp) $(wildcard $(SRC)/dev/*.cpp)
+STORE := $(wildcard $(SRC)/storage/*.cpp)
 CXX ?= g++
 CXXFLAGS := -std=c++11 -Wall -Wextra -Werror -O1 -I$(SRC)
 
-all: build/dut_runner build/unit_tests build/link_tests build/device_native
+all: build/dut_runner build/unit_tests build/link_tests build/device_native build/storage_tests
 
 build:
 	mkdir -p build
@@ -25,9 +26,13 @@ build/link_tests: link_tests.cpp $(CORE) | build
 build/device_native: device_native.cpp $(CORE) | build
 	$(CXX) $(CXXFLAGS) -D_DEFAULT_SOURCE $< $(CORE) -o $@
 
+build/storage_tests: storage_tests.cpp mem_fs.h $(CORE) $(STORE) | build
+	$(CXX) $(CXXFLAGS) $< $(CORE) $(STORE) -o $@
+
 test: all
 	./build/unit_tests
 	./build/link_tests
+	./build/storage_tests
 	python3 ../ecu_sim/run_tests.py --dut ./build/dut_runner $(ARGS)
 
 clean:

@@ -42,6 +42,12 @@ class EcuService {
   void setOnPublish(HookFn fn, void* user) { onPublish_ = fn; publishUser_ = user; }
   // Hàm chọn nguồn: được gọi trong luồng ECU ngay trước mỗi lần dò, nên đổi nguồn không bao giờ xảy ra giữa một phiên.
   void setBackendHook(BackendFn fn, void* user) { backendFn_ = fn; backendUser_ = user; }
+  // Chụp đoạn chat hex cho bộ ghi phiên (storage/recorder). Gọi trong luồng ECU: phase 1 = vừa dò xong (thành công hay thất bại),
+  // phase 2 = sắp kết thúc phiên (ngắt / mất tín hiệu). Trong hàm này gọi exportChat() để lấy từng dòng log.
+  typedef void (*ChatFn)(void* user, uint8_t phase, EcuService& svc);
+  void setChatHook(ChatFn fn, void* user) { chatFn_ = fn; chatUser_ = user; }
+  typedef void (*LineFn)(void* user, const char* line);
+  void exportChat(LineFn fn, void* user);   // CHỈ gọi bên trong ChatFn (luồng ECU)
 
   // ---------------- luồng GIAO DIỆN ----------------
   void postConnect(const ProbeConfig& cfg, uint8_t backend = 0);   // cfg.cancel/progress bị ghi đè; backend 0 = mô phỏng
@@ -85,6 +91,9 @@ class EcuService {
   volatile uint32_t pollMs_;   // luồng liên lạc chỉnh theo tần số máy xem yêu cầu
   HookFn onPublish_;
   void* publishUser_;
+  ChatFn chatFn_;
+  void* chatUser_;
+  uint8_t prevState_;
   // --- dùng chung (bảo vệ bằng lock) ---
   uint8_t pending_;
   ProbeConfig cfg_;

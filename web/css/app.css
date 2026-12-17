@@ -365,3 +365,11 @@ details.dtc-item[open] summary::after { content: "⌃"; }
 .evlog li { display: flex; gap: 14px; padding: 6px 0; border-top: 1px solid var(--line); }
 .evlog li:first-child { border-top: 0; }
 .evlog li span { flex: none; width: 56px; color: var(--dim); font-variant-numeric: tabular-nums; }
+
+/* ---- thẻ nhớ trong thiết bị ---- */
+.btn.small { min-height: 34px; padding: 0 14px; font-size: 13px; }
+.veh-head { position: relative; padding-right: 26px !important; flex: 1; min-width: 0; text-align: left; border: 0; background: none; padding: 0; color: inherit; font: inherit; cursor: pointer; }
+.veh-head::after { content: "▾"; position: absolute; right: 4px; top: 2px; color: var(--dim); transition: transform .2s; }
+.veh-head[aria-expanded="true"]::after { transform: rotate(180deg); }
+.ses { gap: 10px; }
+.ses-main { flex: 1; min-width: 0; text-align: left; border: 0; background: none; padding: 0; color: inherit; font: inherit; cursor: pointer; display: grid; gap: 6px; }

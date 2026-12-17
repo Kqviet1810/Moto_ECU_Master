@@ -130,7 +130,7 @@ int main(int argc, char** argv) {
   check(page() == App::P_NET, "cham o Bluetooth -> trang Thiet bi va ket noi");
   tap(438, 99);                          // Bluetooth bật (đã bật sẵn)
   tap(433, 143);                         // WiFi: WiFi nhà
-  tap(179, 56);                          // tab WiFi nhà
+  tap(144, 56);                          // tab WiFi nhà
   save(out, "14_net_wifi_empty");
   check(page() == App::P_NET, "van o trang Thiet bi");
   tap(240, 115);                         // ô tên WiFi
@@ -156,7 +156,7 @@ int main(int argc, char** argv) {
   // ---- ghép nối bằng QR, đường truyền thay đổi ----
   tap(371, 294); save(out, "20_pair_two_qr");
   check(page() == App::P_NET, "nut Ghep noi -> trang Thiet bi");
-  tap(411, 56); save(out, "21_net_info");
+  tap(330, 56); save(out, "21_net_info");
   tap(45, 17);
   // WiFi tự phát có hai mã QR (WiFi + trang)
   tap(371, 250); tap(370, 143); tap(309, 293); run(3200);
@@ -170,6 +170,41 @@ int main(int argc, char** argv) {
   check(strcmp(S.net.key, key0) == 0, "bam lan 1 chi hoi xac nhan");
   tap(403, 295); run(3200);
   check(strcmp(S.net.key, key0) != 0, "bam lan 2 -> doi ma ghep noi");
+
+  // ---- trang Lưu trữ ----
+  tap(371, 294);                         // về trang Thiết bị (tab Ghép nối)
+  tap(423, 56); save(out, "24_store_home");
+  check(S.stv.present && S.stv.nVeh == 3 && S.stv.vehMore && S.stv.veh == 4, "tab Luu tru: hien 3 xe dau, con trang sau");
+  tap(453, 195); save(out, "25_store_page2");
+  check(S.stv.vehSkip == 3 && S.stv.nVeh == 2 && S.stv.vrow[1].id[0] == '-', "trang 2: xe cuoi va nhom 'chua ra xe'");
+  tap(413, 195);
+  check(S.stv.vehSkip == 0, "trang truoc");
+  tap(240, 228);                         // mở xe đầu tiên
+  check(strcmp(S.stv.vid, "v0001") == 0 && S.stv.nSes == 4 && S.stv.sesMore, "mo xe: 4 phien moi nhat, con trang sau");
+  save(out, "26_store_sessions");
+  check(S.stv.srow[0].seq > S.stv.srow[1].seq, "phien moi nhat truoc");
+  uint32_t q0 = S.stv.srow[0].seq;
+  tap(349, 134);                         // Ghim phiên đầu
+  check(g_veh[0].ses.back().seq == q0 && g_veh[0].ses.back().pin && S.stv.srow[0].pinned, "ghim phien");
+  tap(428, 186);                         // Xóa phiên thứ hai
+  save(out, "27_store_confirm");
+  check(g_veh[0].ses.size() == 7, "bam Xoa chi hoi xac nhan");
+  tap(335, 196);
+  check(g_veh[0].ses.size() == 6, "xac nhan -> xoa phien");
+  tap(54, 91);                           // Danh sách
+  check(S.stv.vid[0] == 0 && S.stv.nVeh == 3, "ve danh sach xe");
+  g_stRec = true; run(3100);             // đang ghi phiên: nút xóa bị khóa
+  save(out, "28_store_recording");
+  size_t before = g_veh.size();
+  tap(418, 96); run(200);
+  check(g_veh.size() == before, "dang ghi: khong xoa duoc");
+  g_stRec = false; run(3100);
+  tap(418, 96); tap(335, 196); save(out, "29_store_fmt2");   // xóa sạch hỏi hai lần
+  check(!g_veh.empty(), "xoa sach: moi qua lan 1 chua xoa");
+  tap(335, 196); run(200); save(out, "30_store_empty");
+  check(g_veh.empty() && g_unm.empty() && S.stv.nVeh == 0 && S.stv.veh == 0, "xoa sach lan 2 -> het du lieu");
+  g_stOnSd = false; stSeed(); run(3100); save(out, "31_store_flash");
+  check(!S.stv.onSd && S.stv.totalMb == 320, "khong the SD: hien bo nho trong chip");
 
   printf("%s (%d loi)\n", fails ? "SIM CHECK FAIL" : "SIM CHECK OK", fails);
   return fails ? 1 : 0;

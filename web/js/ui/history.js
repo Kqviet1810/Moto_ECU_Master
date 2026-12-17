@@ -21,7 +21,8 @@ export const historyPage = {
     const body = h('div');
     const seg = h('div', { class: 'seg' }, [['', 'Phiên đo'], ['log', 'Nhật ký']].map(([k, name]) =>
       h('button', { type: 'button', 'aria-pressed': String((sub === 'log') === (k === 'log')), onclick: () => ctx.go(k ? 'history/' + k : 'history') }, name)));
-    root.append(h('div', { class: 'wrap stack' }, h('div', { class: 'row' }, seg), body));
+    const card = ctx.session.canStore ? h('button', { class: 'btn small', onclick: () => ctx.go('store') }, icon('card'), 'Thẻ nhớ thiết bị') : null;
+    root.append(h('div', { class: 'wrap stack' }, h('div', { class: 'row' }, seg, card), body));
     if (sub === 'log') return mountLog(body, ctx);
     if (sub === 's' && id) return mountViewer(body, ctx, id);
     return mountList(body, ctx);

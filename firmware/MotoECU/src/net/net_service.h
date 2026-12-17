@@ -10,6 +10,9 @@ struct NetHooks {
   EcuService* svc;
   void (*ecuCommand)(link::EcuCmd c);   // gọi từ luồng link; chỉ nên xếp hàng rồi xử lý ở loop()
   const char* fw;
+  // Lưu trữ (tùy chọn, null = không có): gọi từ luồng link; yêu cầu được xếp hàng và xử lý ở loop().
+  bool (*storageSubmit)(int client, const char* line);
+  int (*storagePoll)(int* client, char* out, size_t cap);
 };
 
 // Gọi trước mọi lần in: đặt cổng console (và bật chế độ USB TinyUSB nếu cấu hình chọn).

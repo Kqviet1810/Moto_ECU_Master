@@ -70,6 +70,10 @@ class Host {
   virtual bool hasConfig() { return false; }
   virtual void getConfig(NetConfig&) {}
   virtual bool setConfig(const NetConfigSet&) { return false; }
+  // Lưu trữ (docs/16): yêu cầu được xếp hàng để luồng khác (loop) xử lý, câu trả lời lấy lại bằng storagePoll().
+  virtual bool hasStorage() { return false; }
+  virtual bool storageSubmit(int /*client*/, const char* /*line*/) { return false; }   // false = đang bận
+  virtual int storagePoll(int* /*client*/, char* /*out*/, size_t /*cap*/) { return 0; }   // >0: độ dài dòng JSON
 };
 
 class Server {
@@ -97,6 +101,7 @@ class Server {
   void sendCfg(Client& c);
   void sendStat(Client& c);
   void sendErr(Client& c, const char* code, const char* msg);
+  void storageTick();
   bool sendJson(Client& c, bool droppable = false);
   void buildLink(bool withFrames);
   void buildDtc();

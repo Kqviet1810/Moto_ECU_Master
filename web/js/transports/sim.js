@@ -2,6 +2,7 @@
 // SimDevice là phía "thiết bị" (chạy được cả trong Node để kiểm thử); SimTransport nối nó vào phiên như một đường truyền.
 // Dữ liệu là MÔ PHỎNG (hello.sim = true): giao diện luôn hiện banner nói rõ, KHÔNG phải xe thật.
 import { Transport } from './base.js';
+import { SimStorage } from './sim_store.js';
 import { LineJsonCodec, PROTO_VERSION, DEFAULT_METRICS, DEFAULT_SCALE, CMDS, encodeLiveBin } from '../core/protocol.js';
 
 const SCENARIOS = {
@@ -23,6 +24,7 @@ export class SimDevice {
     this.cfg = { ble: true, wifi: 'off', usb: 'serial', ssid: '', pass_set: false };
     this.codec = new LineJsonCodec();
     this.decoder = this.codec.createDecoder();
+    this.store = new SimStorage();
   }
   ms() { return this.now() - this.t0; }
   emit(msg) { this.send(JSON.stringify(msg) + '\n'); }
@@ -33,7 +35,7 @@ export class SimDevice {
       case 'hi':
         this.bin = m.codec === 'bin1';
         this.emit({ t: 'hello', proto: PROTO_VERSION, dev: 'MotoECU-SIM', name: 'MotoECU-SIM', fw: 'sim-0.4', codec: this.bin ? 'bin1' : 'jsonl', codecs: ['jsonl', 'bin1'], sim: true,
-                    metrics: DEFAULT_METRICS, scale: DEFAULT_SCALE, caps: ['live', 'link', 'dtc', 'stat', 'cfg'], hz_max: 20, uptime: this.ms(), auth: true });
+                    metrics: DEFAULT_METRICS, scale: DEFAULT_SCALE, caps: ['live', 'link', 'dtc', 'stat', 'cfg', 'store'], hz_max: 20, uptime: this.ms(), auth: true });
         this._link();
         break;
       case 'sub':
@@ -51,6 +53,7 @@ export class SimDevice {
       case 'stat_get': this.emit({ t: 'stat', heap: 0, heap_min: 0, heap_big: 0, psram: 0, psram_total: 0, uptime: Math.round(this.ms() / 1000), clients: 1 }); break;
       case 'ping': this.emit({ t: 'pong', id: m.id, dts: this.ms() }); break;
       case 'cmd': this._cmd(m); break;
+      case 'st': this.emit(this.store.handle(m)); break;
       default: break;   // loại lạ: bỏ qua
     }
   }

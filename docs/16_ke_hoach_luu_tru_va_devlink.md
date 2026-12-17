@@ -1,6 +1,20 @@
-# 16. Kế hoạch: lưu trữ thẻ SD, EEPROM, trang kết nối, DevLink đầy đủ (ĐỀ XUẤT, chưa làm)
+# 16. Lưu trữ thẻ SD, EEPROM, trang kết nối, DevLink đầy đủ
 
-Trạng thái: **mới là thiết kế để người dùng duyệt**. Chưa có dòng mã nào, chưa thử khe SD / EEPROM trên board. Sau khi duyệt thì làm theo thứ tự ở mục 6.
+## 0. Trạng thái thực hiện (cập nhật 2026-12-17)
+| Bước (mục 10) | Trạng thái |
+|---|---|
+| 1. Trang Kết nối ECU trên web | xong |
+| 2. Lớp lưu trữ C++ thuần + kiểm thử PC | **xong**: `src/storage/` (`store`, `recorder`, `storage_api`, `ui_bridge`), `tools/pc_tests/storage_tests.cpp` (274 kiểm tra, gồm cắt điện ở MỌI thao tác ghi, chạy cả với ASan/UBSan) |
+| 3. Nối vào firmware | **xong, chưa thử trên board**: `src/storage_hw/` (`ArduinoFs` trên SD hoặc LittleFS, mượn bus SPI từ màn hình bằng `lcd.releaseBus()/initBus()`), `EcuService::setChatHook` chụp chat hex, ghi phiên tự động trong `loop()` |
+| 4. "Xe của tôi" + trang Lưu trữ | **xong**: HMI (tab "Lưu trữ" trong Thiết bị và kết nối: dung lượng, danh sách xe, phiên, ghim / xóa / xóa sạch hỏi hai lần, công tắc ghi phiên mô phỏng) và web (`#/store`, mở từ trang Lịch sử: xem, ghim, đổi tên, xóa, tải từng tệp hoặc cả phiên .zip). **Đổi tên xe chỉ làm trên web** (bàn phím HMI chưa có chữ có dấu) |
+| 5. DevLink trace + trạng thái giải mã | chưa làm |
+| 6. EEPROM | chưa làm |
+| 7. Sao lưu zip / Google Drive | zip từng phiên đã có trên web; Google Drive chưa làm |
+
+**Chưa thử trên board thật (phải thử trước khi tin):** (a) dùng chung bus SPI giữa LCD, cảm ứng và SD: nếu màn hình / cảm ứng hỏng sau khi có thẻ thì build với `-DFEATURE_SD_STORE=0` (chỉ dùng LittleFS); (b) tốc độ SD 20 MHz (tự hạ 4 MHz nếu không khởi tạo được); (c) `lcd.releaseBus()` + `SPI.end()/begin()` mỗi khung hình có làm giật màn hình không; (d) mất điện thật khi đang ghi. Thẻ chỉ nhận lúc khởi động (không cắm nóng).
+Không có thẻ → lưu vào LittleFS (320 KB, giữ 3 phiên, đoạn chat ≤ 24 KB). ECU không bao giờ bị dừng vì lỗi lưu trữ. Mặc định **không** lưu phiên ECU mô phỏng (bật ở công tắc trên HMI / web).
+
+Phần dưới là thiết kế gốc đã được duyệt.
 
 ## 1. Sự thật về phần cứng (đã kiểm trong repo)
 - **Thẻ SD 8 GB**: chân CS = G9, dùng chung bus SPI với màn hình (40 MHz) và cảm ứng; SD phải chạy ≤ 25 MHz nên cần khóa bus khi đổi thiết bị.
