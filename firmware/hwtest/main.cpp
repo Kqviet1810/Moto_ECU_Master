@@ -5,6 +5,9 @@
 // và tự tắt sau kOutputMs. Không bao giờ lái G35 (là điểm chia áp, chỉ đọc).
 #include <Arduino.h>
 #include <SD.h>
+#include <USB.h>
+#include <USBMSC.h>
+#include <sd_diskio.h>
 #include <SPI.h>
 #include <Wire.h>
 #include "driver/twai.h"
@@ -185,6 +188,541 @@ static void tSd() {
   SD.remove("/hwtest.txt");
   SD.end();
   verdict(wrote && same, "SD ghi và đọc lại đúng");
+}
+
+static void tSdWrite();
+// ---- sdformat yes: ĐỊNH DẠNG thẻ SD thành FAT (xóa sạch thẻ). Chỉ chạy khi gõ đúng "sdformat yes".
+static void tSdFormat() {
+  digitalWrite(PIN_TFT_CS, HIGH);
+  digitalWrite(PIN_TOUCH_CS, HIGH);
+  console().println("  Đang định dạng thẻ (có thể mất vài chục giây)...");
+  bool ok = false;
+  const uint32_t hzs[] = {4000000, 1000000, 400000};
+  for (uint32_t hz : hzs) {
+    uint32_t t0 = millis();
+    ok = SD.begin(PIN_SD_CS, SPI, hz, "/sd", 5, true);   // lỗi 13 (không có FAT) → thư viện chạy f_mkfs
+    console().printf("  SD.begin(format_if_empty) ở %lu Hz → %s sau %lu ms\n", (unsigned long)hz, ok ? "OK" : "LỖI", (unsigned long)(millis() - t0));
+    if (ok) break;
+    SD.end();
+    delay(200);
+  }
+  if (!ok) tSdWrite();
+  if (ok) {
+    console().printf("  loại thẻ %d, dung lượng %llu MB, đã dùng %llu / %llu MB\n", (int)SD.cardType(), SD.cardSize() >> 20, SD.usedBytes() >> 20, SD.totalBytes() >> 20);
+    SD.end();
+  }
+  digitalWrite(PIN_SD_CS, HIGH);
+  verdict(ok, "định dạng và mount thẻ");
+  if (ok) tSd();
+}
+
+// ---- sdprobe: nói chuyện SPI thẳng với thẻ (không qua thư viện) rồi thử mount ở nhiều tốc độ. Phân biệt: không có thẻ / MISO hở / thẻ cũ FAT16 / lỗi tốc độ.
+static uint8_t sdR1(uint8_t cmd, uint32_t arg, uint8_t crc, uint8_t* ext = nullptr, int next = 0) {
+  digitalWrite(PIN_SD_CS, LOW);
+  SPI.transfer(0xFF);
+  SPI.transfer(0x40 | cmd);
+  for (int s = 24; s >= 0; s -= 8) SPI.transfer((uint8_t)(arg >> s));
+  SPI.transfer(crc);
+  uint8_t r = 0xFF;
+  for (int i = 0; i < 16; i++) { r = SPI.transfer(0xFF); if (!(r & 0x80)) break; }
+  for (int i = 0; i < next; i++) ext[i] = SPI.transfer(0xFF);
+  digitalWrite(PIN_SD_CS, HIGH);
+  SPI.transfer(0xFF);
+  return r;
+}
+static void tSdProbe() {
+  digitalWrite(PIN_TFT_CS, HIGH);
+  digitalWrite(PIN_TOUCH_CS, HIGH);
+  digitalWrite(PIN_SD_CS, HIGH);
+  // 1) Mức chân MISO khi không ai kéo: nối thẻ sẽ khác khi hở
+  SPI.end();
+  pinMode(PIN_SPI_MISO, INPUT_PULLUP); delay(2); int up = digitalRead(PIN_SPI_MISO);
+  pinMode(PIN_SPI_MISO, INPUT_PULLDOWN); delay(2); int dn = digitalRead(PIN_SPI_MISO);
+  console().printf("  MISO(G13): kéo lên→%d, kéo xuống→%d  %s\n", up, dn,
+                   (up == 1 && dn == 0) ? "(hở, không ai kéo: thẻ chưa trả lời hoặc không nối)" : (up == dn ? "(có thiết bị kéo cứng mức này)" : ""));
+  SPI.begin(PIN_SPI_SCK, PIN_SPI_MISO, PIN_SPI_MOSI);
+  // 2) Giao thức thô ở 250 kHz
+  SPI.beginTransaction(SPISettings(250000, MSBFIRST, SPI_MODE0));
+  for (int i = 0; i < 10; i++) SPI.transfer(0xFF);   // ≥ 74 xung với CS cao
+  uint8_t r = 0xFF;
+  for (int t = 0; t < 6; t++) { r = sdR1(0, 0, 0x95); if (r == 0x01) break; delay(10); }
+  console().printf("  CMD0 → R1=0x%02X  %s\n", r,
+                   r == 0x01 ? "(thẻ trả lời, đang ở trạng thái idle: nối dây ĐÚNG)"
+                             : r == 0xFF ? "(không ai trả lời: không có thẻ, tiếp xúc kém, hoặc MISO/CS/CLK/MOSI hở)"
+                                         : r == 0x00 ? "(MISO bị kéo thấp: có thể chập GND)" : "(trả lời lạ)");
+  bool v2 = false;
+  if (r == 0x01) {
+    uint8_t e[4] = {0};
+    uint8_t r8 = sdR1(8, 0x1AA, 0x87, e, 4);
+    v2 = (r8 == 0x01 && e[2] == 0x01 && e[3] == 0xAA);
+    console().printf("  CMD8 → R1=0x%02X %02X%02X%02X%02X  %s\n", r8, e[0], e[1], e[2], e[3], v2 ? "(thẻ chuẩn v2)" : "(thẻ cũ v1/SDSC, thường ≤ 2 GB)");
+    uint8_t a = 0xFF;
+    uint32_t t0 = millis();
+    while (millis() - t0 < 1500) {
+      sdR1(55, 0, 0x65);
+      a = sdR1(41, v2 ? 0x40000000UL : 0, 0x77);
+      if (a == 0x00) break;
+      delay(5);
+    }
+    console().printf("  ACMD41 → R1=0x%02X  %s (%lu ms)\n", a, a == 0 ? "(thẻ sẵn sàng)" : "(thẻ không chịu khởi động)", (unsigned long)(millis() - t0));
+    if (a == 0) {
+      uint8_t o[4] = {0};
+      uint8_t r58 = sdR1(58, 0, 0xFD, o, 4);
+      console().printf("  CMD58 → R1=0x%02X OCR=%02X%02X%02X%02X  %s\n", r58, o[0], o[1], o[2], o[3], (o[0] & 0x40) ? "(SDHC/SDXC)" : "(SDSC)");
+      // CSD: dung lượng thật của thẻ
+      digitalWrite(PIN_SD_CS, LOW);
+      SPI.transfer(0xFF); SPI.transfer(0x40 | 9);
+      for (int k = 0; k < 4; k++) SPI.transfer(0);
+      SPI.transfer(0xFF);
+      uint8_t rr = 0xFF; for (int i = 0; i < 16 && (rr & 0x80); i++) rr = SPI.transfer(0xFF);
+      uint8_t tok = 0xFF; for (int i = 0; i < 4000 && tok == 0xFF; i++) tok = SPI.transfer(0xFF);
+      uint8_t csd[16] = {0};
+      if (rr == 0x00 && tok == 0xFE) for (int i = 0; i < 16; i++) csd[i] = SPI.transfer(0xFF);
+      SPI.transfer(0xFF); SPI.transfer(0xFF);
+      digitalWrite(PIN_SD_CS, HIGH); SPI.transfer(0xFF);
+      if (tok == 0xFE) {
+        uint64_t cap;
+        if ((csd[0] >> 6) == 1) cap = ((uint64_t)(((csd[7] & 0x3F) << 16) | (csd[8] << 8) | csd[9]) + 1) * 512ULL * 1024ULL;
+        else {
+          uint32_t cs = ((csd[6] & 3) << 10) | (csd[7] << 2) | (csd[8] >> 6), mult = ((csd[9] & 3) << 1) | (csd[10] >> 7);
+          cap = (uint64_t)(cs + 1) << (mult + 2) << (csd[5] & 0x0F);
+        }
+        console().printf("  CSD: dung lượng thẻ ≈ %llu MB, CSD =", cap >> 20);
+        for (int i = 0; i < 16; i++) console().printf(" %02X", csd[i]);
+        console().println();
+      } else console().printf("  CSD: không đọc được (R1=0x%02X token=0x%02X)\n", rr, tok);
+      // Đọc thẳng sector 0 (SDSC dùng địa chỉ byte, SDHC dùng địa chỉ khối)
+      uint8_t r16 = sdR1(16, 512, 0x15);
+      digitalWrite(PIN_SD_CS, LOW);
+      SPI.transfer(0xFF); SPI.transfer(0x40 | 17);
+      for (int k = 0; k < 4; k++) SPI.transfer(0);
+      SPI.transfer(0xFF);
+      uint8_t r17 = 0xFF; for (int i = 0; i < 16 && (r17 & 0x80); i++) r17 = SPI.transfer(0xFF);
+      uint8_t tk = 0xFF; for (int i = 0; i < 20000 && tk == 0xFF; i++) tk = SPI.transfer(0xFF);
+      static uint8_t sec[512];
+      if (r17 == 0x00 && tk == 0xFE) for (int i = 0; i < 512; i++) sec[i] = SPI.transfer(0xFF);
+      SPI.transfer(0xFF); SPI.transfer(0xFF);
+      digitalWrite(PIN_SD_CS, HIGH); SPI.transfer(0xFF);
+      console().printf("  CMD16 → 0x%02X, CMD17 sector 0 → R1=0x%02X token=0x%02X\n", r16, r17, tk);
+      if (tk == 0xFE) {
+        console().print("  sector 0, 16 byte đầu:");
+        for (int i = 0; i < 16; i++) console().printf(" %02X", sec[i]);
+        console().printf("\n  chữ ký 0x55AA ở byte 510-511: %02X %02X %s; loại phân vùng #1 (byte 450) = 0x%02X\n", sec[510], sec[511],
+                         (sec[510] == 0x55 && sec[511] == 0xAA) ? "(có)" : "(THIẾU: thẻ chưa định dạng hoặc dữ liệu hỏng)", sec[450]);
+        bool f16 = memcmp(sec + 54, "FAT16", 5) == 0, f32 = memcmp(sec + 82, "FAT32", 5) == 0;
+        console().printf("  boot sector tại 0: %s\n", f16 ? "FAT16 (không có bảng phân vùng)" : f32 ? "FAT32 (không có bảng phân vùng)" : "không phải boot sector FAT, có thể là MBR");
+      }
+    }
+  }
+  SPI.endTransaction();
+  // 3) Thư viện SD ở nhiều tốc độ
+  const uint32_t hz[] = {400000, 1000000, 4000000, 10000000, 20000000};
+  bool any = false;
+  for (uint32_t f : hz) {
+    bool ok = SD.begin(PIN_SD_CS, SPI, f);
+    if (ok) {
+      any = true;
+      console().printf("  SD.begin %lu Hz: OK, loại %d, %llu MB\n", (unsigned long)f, (int)SD.cardType(), SD.cardSize() >> 20);
+      SD.end();
+    } else {
+      console().printf("  SD.begin %lu Hz: lỗi\n", (unsigned long)f);
+      SD.end();
+    }
+  }
+  digitalWrite(PIN_SD_CS, HIGH);
+  verdict(any, "SD mount được ít nhất ở một tốc độ");
+}
+
+static bool sdInitRaw();
+// ---- Đọc nhiều sector (CMD18 + CMD12) ở vài tốc độ: thư viện SD dùng đúng chuỗi này và lỗi "Card Failed cmd 0x0c" nằm ở lệnh dừng CMD12.
+static void tSdMulti() {
+  static uint8_t blk[512];
+  digitalWrite(PIN_TFT_CS, HIGH);
+  digitalWrite(PIN_TOUCH_CS, HIGH);
+  const uint32_t hzs[] = {250000, 1000000, 4000000};
+  for (uint32_t hz : hzs) {
+    if (!sdInitRaw()) { console().printf("  [%lu Hz] khởi tạo thẻ lỗi\n", (unsigned long)hz); SPI.endTransaction(); continue; }
+    SPI.endTransaction();
+    SPI.beginTransaction(SPISettings(hz, MSBFIRST, SPI_MODE0));
+    sdR1(16, 512, 0x15);
+    {   // đọc một khối (CMD17) ở cùng tốc độ để tách lỗi tốc độ khỏi lỗi đọc nhiều khối
+      digitalWrite(PIN_SD_CS, LOW);
+      SPI.transfer(0xFF); SPI.transfer(0x40 | 17);
+      for (int k = 0; k < 4; k++) SPI.transfer(0);
+      SPI.transfer(0xFF);
+      uint8_t q = 0xFF; for (int i = 0; i < 16 && (q & 0x80); i++) q = SPI.transfer(0xFF);
+      uint8_t qt = 0xFF; for (int i = 0; i < 20000 && qt == 0xFF; i++) qt = SPI.transfer(0xFF);
+      if (qt == 0xFE) { for (int i = 0; i < 514; i++) SPI.transfer(0xFF); }
+      digitalWrite(PIN_SD_CS, HIGH); SPI.transfer(0xFF);
+      console().printf("  [%lu Hz] CMD17 (1 khối): R1=0x%02X token=0x%02X %s\n", (unsigned long)hz, q, qt, qt == 0xFE ? "(đọc được)" : "(KHÔNG có dữ liệu)");
+    }
+    digitalWrite(PIN_SD_CS, LOW);
+    SPI.transfer(0xFF); SPI.transfer(0x40 | 18);
+    for (int k = 0; k < 4; k++) SPI.transfer(0);
+    SPI.transfer(0xFF);
+    uint8_t r = 0xFF; for (int i = 0; i < 16 && (r & 0x80); i++) r = SPI.transfer(0xFF);
+    int got = 0; uint8_t tk = 0xFF;
+    for (int b = 0; b < 4 && r == 0x00; b++) {
+      tk = 0xFF; for (int i = 0; i < 20000 && tk == 0xFF; i++) tk = SPI.transfer(0xFF);
+      if (tk != 0xFE) break;
+      for (int i = 0; i < 512; i++) blk[i] = SPI.transfer(0xFF);
+      SPI.transfer(0xFF); SPI.transfer(0xFF);
+      got++;
+    }
+    // CMD12 dừng đọc
+    SPI.transfer(0x4C); for (int k = 0; k < 4; k++) SPI.transfer(0); SPI.transfer(0x61);
+    SPI.transfer(0xFF);   // byte đệm sau CMD12
+    uint8_t r12 = 0xFF; for (int i = 0; i < 16 && (r12 & 0x80); i++) r12 = SPI.transfer(0xFF);
+    uint32_t t0 = millis(); while (SPI.transfer(0xFF) == 0x00 && millis() - t0 < 1000) {}
+    uint32_t busy = millis() - t0;
+    digitalWrite(PIN_SD_CS, HIGH); SPI.transfer(0xFF);
+    console().printf("  [%lu Hz] CMD18: R1=0x%02X, đọc được %d/4 khối (token cuối 0x%02X); CMD12: R1=0x%02X, bận %lu ms\n",
+                     (unsigned long)hz, r, got, tk, r12, (unsigned long)busy);
+    SPI.endTransaction();
+  }
+}
+
+// Chờ thẻ ghi xong sau token phản hồi: thẻ kéo MISO xuống (bận) hơi trễ vài chục µs, nên phải đợi thấy "bận" rồi mới chờ hết bận.
+static bool sdWaitProgrammed(uint32_t* busyMs) {
+  uint32_t t0 = millis(), u0 = micros();
+  bool saw = false;
+  while (micros() - u0 < 3000) { if (SPI.transfer(0xFF) != 0xFF) { saw = true; break; } }
+  if (saw) while (SPI.transfer(0xFF) != 0xFF && millis() - t0 < 1500) {}
+  if (busyMs) *busyMs = saw ? (millis() - t0) : 0;
+  return millis() - t0 < 1500;
+}
+// ---- Ghi thô một sector (CMD24) rồi đọc lại (CMD17) ở vài tốc độ: tách lỗi "không ghi được" khỏi lỗi định dạng. XÓA sector 8192-8194 của thẻ.
+static bool sdInitRaw() {
+  SPI.beginTransaction(SPISettings(250000, MSBFIRST, SPI_MODE0));
+  digitalWrite(PIN_SD_CS, HIGH);
+  for (int i = 0; i < 10; i++) SPI.transfer(0xFF);
+  uint8_t r = 0xFF;
+  for (int t = 0; t < 6; t++) { r = sdR1(0, 0, 0x95); if (r == 0x01) break; delay(10); }
+  if (r != 0x01) return false;
+  uint8_t e[4];
+  sdR1(8, 0x1AA, 0x87, e, 4);
+  uint32_t t0 = millis();
+  while (millis() - t0 < 1500) { sdR1(55, 0, 0x65); if (sdR1(41, 0x40000000UL, 0x77) == 0) return true; delay(5); }
+  return false;
+}
+static void tSdWrite() {
+  static uint8_t buf[512], back[512];
+  digitalWrite(PIN_TFT_CS, HIGH);
+  digitalWrite(PIN_TOUCH_CS, HIGH);
+  const uint32_t hzs[] = {250000, 1000000, 4000000};
+  int idx = 0;
+  for (uint32_t hz : hzs) {
+    if (!sdInitRaw()) { console().printf("  [%lu Hz] khởi tạo thẻ lỗi\n", (unsigned long)hz); SPI.endTransaction(); continue; }
+    SPI.endTransaction();
+    SPI.beginTransaction(SPISettings(hz, MSBFIRST, SPI_MODE0));
+    uint32_t sec = 8192 + idx++;
+    for (int i = 0; i < 512; i++) buf[i] = (uint8_t)(i * 7 + sec);
+    sdR1(16, 512, 0x15);
+    digitalWrite(PIN_SD_CS, LOW);
+    SPI.transfer(0xFF); SPI.transfer(0x40 | 24);
+    for (int s = 24; s >= 0; s -= 8) SPI.transfer((uint8_t)(sec >> s));
+    SPI.transfer(0xFF);
+    uint8_t r = 0xFF; for (int i = 0; i < 16 && (r & 0x80); i++) r = SPI.transfer(0xFF);
+    uint8_t resp = 0xFF; uint32_t busy = 0;
+    if (r == 0x00) {
+      SPI.transfer(0xFF); SPI.transfer(0xFE);
+      for (int i = 0; i < 512; i++) SPI.transfer(buf[i]);
+      SPI.transfer(0xFF); SPI.transfer(0xFF);
+      resp = SPI.transfer(0xFF) & 0x1F;
+      sdWaitProgrammed(&busy);
+    }
+    digitalWrite(PIN_SD_CS, HIGH); SPI.transfer(0xFF);
+    {   // CMD13: trạng thái thẻ sau khi ghi (byte 2: bit0 bị khóa, bit1 WP erase skip, bit2 lỗi, bit3 lỗi CC, bit4 lỗi ECC, bit5 vi phạm WP, bit7 vượt vùng)
+      digitalWrite(PIN_SD_CS, LOW);
+      SPI.transfer(0xFF); SPI.transfer(0x40 | 13);
+      for (int k = 0; k < 4; k++) SPI.transfer(0);
+      SPI.transfer(0xFF);
+      uint8_t s1 = 0xFF; for (int i = 0; i < 16 && (s1 & 0x80); i++) s1 = SPI.transfer(0xFF);
+      uint8_t s2 = SPI.transfer(0xFF);
+      digitalWrite(PIN_SD_CS, HIGH); SPI.transfer(0xFF);
+      console().printf("    CMD13 sau khi ghi: R1=0x%02X, byte trạng thái 2=0x%02X\n", s1, s2);
+    }
+    // đọc lại
+    digitalWrite(PIN_SD_CS, LOW);
+    SPI.transfer(0xFF); SPI.transfer(0x40 | 17);
+    for (int s = 24; s >= 0; s -= 8) SPI.transfer((uint8_t)(sec >> s));
+    SPI.transfer(0xFF);
+    uint8_t r17 = 0xFF; for (int i = 0; i < 16 && (r17 & 0x80); i++) r17 = SPI.transfer(0xFF);
+    uint8_t tk = 0xFF; for (int i = 0; i < 20000 && tk == 0xFF; i++) tk = SPI.transfer(0xFF);
+    bool same = false;
+    if (tk == 0xFE) { for (int i = 0; i < 512; i++) back[i] = SPI.transfer(0xFF); same = memcmp(buf, back, 512) == 0; }
+    SPI.transfer(0xFF); SPI.transfer(0xFF);
+    digitalWrite(PIN_SD_CS, HIGH); SPI.transfer(0xFF);
+    console().printf("  [%lu Hz] ghi sector %lu: CMD24 R1=0x%02X, phản hồi dữ liệu=0x%02X (0x05 = nhận), bận %lu ms; đọc lại token=0x%02X → %s\n",
+                     (unsigned long)hz, (unsigned long)sec, r, resp, (unsigned long)busy, tk, same ? "KHỚP" : "KHÔNG khớp");
+    if (!same && tk == 0xFE) {
+      int diff = 0, firstDiff = -1, ffs = 0, zeros = 0;
+      for (int i = 0; i < 512; i++) { if (buf[i] != back[i]) { diff++; if (firstDiff < 0) firstDiff = i; } if (back[i] == 0xFF) ffs++; if (back[i] == 0x00) zeros++; }
+      console().printf("    khác %d/512 byte (byte đầu tiên khác: %d); đã ghi:", diff, firstDiff);
+      for (int i = 0; i < 12; i++) console().printf(" %02X", buf[i]);
+      console().print("\n    đọc lại:  ");
+      for (int i = 0; i < 12; i++) console().printf(" %02X", back[i]);
+      console().printf("\n    trong dữ liệu đọc lại: %d byte 0xFF, %d byte 0x00\n", ffs, zeros);
+    }
+    SPI.endTransaction();
+  }
+}
+
+// ---- sdtry yes: thử nhiều cách ghi khác nhau + đọc CID/trạng thái SD để nhận diện thẻ giả. XÓA vài sector của thẻ.
+static uint8_t crc7(const uint8_t* d, int n) {
+  uint8_t c = 0;
+  for (int i = 0; i < n; i++) { uint8_t b = d[i]; for (int k = 0; k < 8; k++) { c <<= 1; if ((b ^ c) & 0x80) c ^= 0x09; b <<= 1; } }
+  return c & 0x7F;
+}
+static uint16_t crc16x(const uint8_t* d, int n) {
+  uint16_t c = 0;
+  for (int i = 0; i < n; i++) { c ^= (uint16_t)d[i] << 8; for (int k = 0; k < 8; k++) c = (c & 0x8000) ? (uint16_t)((c << 1) ^ 0x1021) : (uint16_t)(c << 1); }
+  return c;
+}
+static void sdSendCmd(uint8_t cmd, uint32_t arg) {   // CS đã LOW; gửi khung lệnh có CRC7 đúng
+  uint8_t f[5] = {(uint8_t)(0x40 | cmd), (uint8_t)(arg >> 24), (uint8_t)(arg >> 16), (uint8_t)(arg >> 8), (uint8_t)arg};
+  SPI.transfer(0xFF);
+  for (int i = 0; i < 5; i++) SPI.transfer(f[i]);
+  SPI.transfer((crc7(f, 5) << 1) | 1);
+}
+static uint8_t sdCmdC(uint8_t cmd, uint32_t arg) {
+  digitalWrite(PIN_SD_CS, LOW);
+  sdSendCmd(cmd, arg);
+  uint8_t r = 0xFF; for (int i = 0; i < 16 && (r & 0x80); i++) r = SPI.transfer(0xFF);
+  digitalWrite(PIN_SD_CS, HIGH); SPI.transfer(0xFF);
+  return r;
+}
+static bool sdWaitIdle(uint32_t ms) {   // CS phải LOW
+  uint32_t t0 = millis();
+  while (SPI.transfer(0xFF) != 0xFF) if (millis() - t0 > ms) return false;
+  return true;
+}
+static bool sdReadReg(uint8_t cmd, bool acmd, uint8_t* out, int n) {
+  if (acmd) sdCmdC(55, 0);
+  digitalWrite(PIN_SD_CS, LOW);
+  sdSendCmd(cmd, 0);
+  uint8_t r = 0xFF; for (int i = 0; i < 16 && (r & 0x80); i++) r = SPI.transfer(0xFF);
+  uint8_t tk = 0xFF; if (r == 0) for (int i = 0; i < 20000 && tk == 0xFF; i++) tk = SPI.transfer(0xFF);
+  bool ok = (r == 0 && tk == 0xFE);
+  if (ok) { for (int i = 0; i < n; i++) out[i] = SPI.transfer(0xFF); SPI.transfer(0xFF); SPI.transfer(0xFF); }
+  digitalWrite(PIN_SD_CS, HIGH); SPI.transfer(0xFF);
+  return ok;
+}
+static int sdReadBlk(uint32_t sec, uint8_t* back) {   // trả token (0xFE = tốt), -1 nếu lệnh bị từ chối
+  digitalWrite(PIN_SD_CS, LOW);
+  sdSendCmd(17, sec);
+  uint8_t r = 0xFF; for (int i = 0; i < 16 && (r & 0x80); i++) r = SPI.transfer(0xFF);
+  int res = -1;
+  if (r == 0) {
+    uint8_t tk = 0xFF; for (int i = 0; i < 20000 && tk == 0xFF; i++) tk = SPI.transfer(0xFF);
+    if (tk == 0xFE) for (int i = 0; i < 512; i++) back[i] = SPI.transfer(0xFF);
+    if (tk == 0xFE) { SPI.transfer(0xFF); SPI.transfer(0xFF); }
+    res = tk;
+  }
+  digitalWrite(PIN_SD_CS, HIGH); SPI.transfer(0xFF);
+  return res;
+}
+struct TryOpt { const char* name; uint32_t hz; uint32_t sec; bool crc; bool erase; bool multi; uint32_t settle; };
+static void sdTryOne(const TryOpt& o) {
+  static uint8_t buf[1024], back[512];
+  if (!sdInitRaw()) { console().printf("  [%s] khởi tạo thẻ lỗi\n", o.name); SPI.endTransaction(); return; }
+  SPI.endTransaction();
+  SPI.beginTransaction(SPISettings(o.hz, MSBFIRST, SPI_MODE0));
+  if (o.settle) delay(o.settle);
+  if (o.crc) sdCmdC(59, 1);
+  uint8_t er = 0xFF;
+  if (o.erase) {
+    sdCmdC(32, o.sec); sdCmdC(33, o.sec);
+    digitalWrite(PIN_SD_CS, LOW); sdSendCmd(38, 0);
+    uint8_t r = 0xFF; for (int i = 0; i < 16 && (r & 0x80); i++) r = SPI.transfer(0xFF);
+    er = r; if (r == 0) sdWaitIdle(3000);
+    digitalWrite(PIN_SD_CS, HIGH); SPI.transfer(0xFF);
+  }
+  int blocks = o.multi ? 2 : 1;
+  for (int i = 0; i < 1024; i++) buf[i] = (uint8_t)(i * 7 + o.sec + 1);
+  uint8_t r1 = 0xFF, resp0 = 0xFF, resp1 = 0xFF;
+  if (o.multi) sdCmdC(55, 0), sdCmdC(23, 2);
+  digitalWrite(PIN_SD_CS, LOW);
+  sdSendCmd(o.multi ? 25 : 24, o.sec);
+  for (int i = 0; i < 16 && (r1 & 0x80); i++) r1 = SPI.transfer(0xFF);
+  if (r1 == 0) {
+    for (int b = 0; b < blocks; b++) {
+      SPI.transfer(0xFF); SPI.transfer(o.multi ? 0xFC : 0xFE);
+      for (int i = 0; i < 512; i++) SPI.transfer(buf[b * 512 + i]);
+      uint16_t c = o.crc ? crc16x(buf + b * 512, 512) : 0xFFFF;
+      SPI.transfer(c >> 8); SPI.transfer(c & 0xFF);
+      uint8_t rp = SPI.transfer(0xFF) & 0x1F;
+      (b == 0 ? resp0 : resp1) = rp;
+      if (rp != 0x05) break;
+      sdWaitProgrammed(nullptr);
+    }
+    if (o.multi) { SPI.transfer(0xFF); SPI.transfer(0xFD); SPI.transfer(0xFF); sdWaitProgrammed(nullptr); }
+  }
+  digitalWrite(PIN_SD_CS, HIGH); SPI.transfer(0xFF);
+  uint8_t st[2] = {0xFF, 0xFF};
+  { digitalWrite(PIN_SD_CS, LOW); sdSendCmd(13, 0);
+    uint8_t r = 0xFF; for (int i = 0; i < 16 && (r & 0x80); i++) r = SPI.transfer(0xFF);
+    st[0] = r; st[1] = SPI.transfer(0xFF); digitalWrite(PIN_SD_CS, HIGH); SPI.transfer(0xFF); }
+  int tk = sdReadBlk(o.sec, back);
+  bool same = (tk == 0xFE) && memcmp(buf, back, 512) == 0;
+  console().printf("  [%-26s] ghi: R1=0x%02X phản hồi=0x%02X%s; CMD13=%02X %02X; đọc lại token=%d → %s%s\n", o.name, r1, resp0,
+                   o.multi ? (resp1 == 0xFF ? "" : "/ok") : "", st[0], st[1], tk, same ? "KHỚP !!!" : "không khớp",
+                   o.erase ? (er == 0 ? " (xóa trước: R1=0)" : " (xóa trước bị từ chối)") : "");
+  SPI.endTransaction();
+}
+static void tSdTry() {
+  digitalWrite(PIN_TFT_CS, HIGH); digitalWrite(PIN_TOUCH_CS, HIGH);
+  uint8_t chk[5] = {0x40, 0, 0, 0, 0};
+  console().printf("  kiểm CRC7(CMD0)=0x%02X (đúng = 0x95)\n", (crc7(chk, 5) << 1) | 1);
+  if (!sdInitRaw()) { console().println("  khởi tạo thẻ lỗi"); SPI.endTransaction(); return; }
+  uint8_t reg[64] = {0};
+  if (sdReadReg(10, false, reg, 16)) {
+    console().printf("  CID: nhà SX 0x%02X, OEM '%c%c', tên '%c%c%c%c%c', rev %d.%d, serial %02X%02X%02X%02X, ngày %d/%d\n", reg[0], reg[1], reg[2],
+                     reg[3], reg[4], reg[5], reg[6], reg[7], reg[8] >> 4, reg[8] & 15, reg[9], reg[10], reg[11], reg[12], (reg[14] >> 4) + 0, 2000 + ((reg[13] & 0x0F) << 4 | reg[14] >> 4));
+    console().print("  CID thô:"); for (int i = 0; i < 16; i++) console().printf(" %02X", reg[i]); console().println();
+  } else console().println("  đọc CID lỗi");
+  memset(reg, 0, sizeof reg);
+  if (sdReadReg(13, true, reg, 64)) {
+    console().printf("  SD status: loại thẻ=0x%02X%02X, speed class=%d, performance move=%d, AU=%d\n  thô:", reg[2], reg[3], reg[8], reg[9], reg[10] >> 4);
+    for (int i = 0; i < 16; i++) console().printf(" %02X", reg[i]); console().println();
+  } else console().println("  đọc SD status (ACMD13) lỗi");
+  console().println("  -- đọc các vị trí rải trên thẻ (phát hiện thẻ giả dung lượng):");
+  const uint32_t secs[] = {0, 1, 8192, 1000000, 4000000, 7864320, 15728638, 15728639};
+  for (uint32_t s : secs) {
+    static uint8_t b[512]; memset(b, 0xEE, 4);
+    int tk = sdReadBlk(s, b);
+    console().printf("    sector %lu: token=%d  %02X %02X %02X %02X\n", (unsigned long)s, tk, b[0], b[1], b[2], b[3]);
+  }
+  SPI.endTransaction();
+  console().println("  -- thử các cách ghi:");
+  const TryOpt opts[] = {
+    {"cơ bản 250k",         250000, 20000, false, false, false, 0},
+    {"CRC bật 250k",        250000, 20001, true,  false, false, 0},
+    {"xóa trước 250k",      250000, 20002, false, true,  false, 0},
+    {"nhiều khối CMD25",    250000, 20010, false, false, true,  0},
+    {"chờ 300ms sau init",  250000, 20003, false, false, false, 300},
+    {"100 kHz",             100000, 20004, false, false, false, 0},
+    {"sector 0",            250000, 0,     false, false, false, 0},
+    {"sector cuối",         250000, 15728639, false, false, false, 0},
+    {"CRC + xóa trước + 100k", 100000, 20005, true, true, false, 100},
+  };
+  for (const TryOpt& o : opts) sdTryOne(o);
+}
+// Dung lượng thẻ đọc thẳng từ CSD (thư viện SD tính sai số sector với thẻ này: Windows thấy ~495 GB thay vì 8 GB).
+static uint64_t sdCapacityRaw() {
+  if (!sdInitRaw()) { SPI.endTransaction(); return 0; }
+  digitalWrite(PIN_SD_CS, LOW);
+  SPI.transfer(0xFF); SPI.transfer(0x40 | 9);
+  for (int k = 0; k < 4; k++) SPI.transfer(0);
+  SPI.transfer(0xFF);
+  uint8_t rr = 0xFF; for (int i = 0; i < 16 && (rr & 0x80); i++) rr = SPI.transfer(0xFF);
+  uint8_t tok = 0xFF; for (int i = 0; i < 4000 && tok == 0xFF; i++) tok = SPI.transfer(0xFF);
+  uint8_t csd[16] = {0};
+  if (rr == 0x00 && tok == 0xFE) for (int i = 0; i < 16; i++) csd[i] = SPI.transfer(0xFF);
+  SPI.transfer(0xFF); SPI.transfer(0xFF);
+  digitalWrite(PIN_SD_CS, HIGH); SPI.transfer(0xFF);
+  SPI.endTransaction();
+  if (tok != 0xFE) return 0;
+  if ((csd[0] >> 6) == 1) return ((uint64_t)(((csd[7] & 0x3F) << 16) | (csd[8] << 8) | csd[9]) + 1) * 512ULL * 1024ULL;
+  uint32_t cs = ((csd[6] & 3) << 10) | (csd[7] << 2) | (csd[8] >> 6), mult = ((csd[9] & 3) << 1) | (csd[10] >> 7);
+  return (uint64_t)(cs + 1) << (mult + 2) << (csd[5] & 0x0F);
+}
+// ---- msc yes: biến board thành "đầu đọc thẻ" USB. Máy tính thấy một ổ đĩa (có thể định dạng FAT32 bằng Windows). Chỉ dùng ghi/đọc từng sector đơn.
+// Chuyển cổng USB sang chế độ ổ đĩa nên COM9 biến mất; rút cáp USB rồi cắm lại để trở về bình thường.
+static USBMSC g_msc;
+static uint8_t g_mscPdrv = 0xFF;
+static volatile uint32_t g_mRd = 0, g_mWr = 0, g_mRdErr = 0, g_mWrErr = 0, g_mErrLba = 0, g_mWrMaxMs = 0, g_mWrSectors = 0;
+static volatile uint8_t g_mLastResp = 0;   // phản hồi dữ liệu của lần ghi lỗi gần nhất (0x05 = thẻ nhận)
+// Đọc/ghi một sector bằng CMD17/CMD24 của mình (SDHC: địa chỉ theo sector). Giữ transaction SPI mở suốt phiên.
+static bool rawReadSector(uint32_t sec, uint8_t* b) {
+  SPI.beginTransaction(SPISettings(4000000, MSBFIRST, SPI_MODE0));
+  digitalWrite(PIN_SD_CS, LOW);
+  SPI.transfer(0xFF); SPI.transfer(0x40 | 17);
+  for (int s = 24; s >= 0; s -= 8) SPI.transfer((uint8_t)(sec >> s));
+  SPI.transfer(0xFF);
+  uint8_t r = 0xFF; for (int i = 0; i < 16 && (r & 0x80); i++) r = SPI.transfer(0xFF);
+  bool ok = false;
+  if (r == 0x00) {
+    uint8_t tk = 0xFF; uint32_t t0 = millis();
+    while (tk == 0xFF && millis() - t0 < 200) tk = SPI.transfer(0xFF);
+    if (tk == 0xFE) { for (int i = 0; i < 512; i++) b[i] = SPI.transfer(0xFF); SPI.transfer(0xFF); SPI.transfer(0xFF); ok = true; }
+  }
+  digitalWrite(PIN_SD_CS, HIGH); SPI.transfer(0xFF);
+  SPI.endTransaction();
+  return ok;
+}
+static bool rawWriteSector(uint32_t sec, const uint8_t* b) {
+  SPI.beginTransaction(SPISettings(4000000, MSBFIRST, SPI_MODE0));
+  digitalWrite(PIN_SD_CS, LOW);
+  SPI.transfer(0xFF); SPI.transfer(0x40 | 24);
+  for (int s = 24; s >= 0; s -= 8) SPI.transfer((uint8_t)(sec >> s));
+  SPI.transfer(0xFF);
+  uint8_t r = 0xFF; for (int i = 0; i < 16 && (r & 0x80); i++) r = SPI.transfer(0xFF);
+  bool ok = false;
+  if (r == 0x00) {
+    SPI.transfer(0xFF); SPI.transfer(0xFE);
+    for (int i = 0; i < 512; i++) SPI.transfer(b[i]);
+    SPI.transfer(0xFF); SPI.transfer(0xFF);
+    uint8_t resp = SPI.transfer(0xFF) & 0x1F;
+    g_mLastResp = resp;
+    uint32_t busyMs = 0;
+    bool done = sdWaitProgrammed(&busyMs);
+    ok = (resp == 0x05) && done;
+  } else g_mLastResp = 0x80 | r;
+  digitalWrite(PIN_SD_CS, HIGH); SPI.transfer(0xFF);
+  SPI.endTransaction();
+  return ok;
+}
+static int32_t mscRead(uint32_t lba, uint32_t, void* buf, uint32_t size) {
+  g_mRd++;
+  uint8_t* p = (uint8_t*)buf;
+  for (uint32_t d = 0; d < size; d += 512)
+    if (!rawReadSector(lba + d / 512, p + d)) { g_mRdErr++; g_mErrLba = lba + d / 512; return -1; }
+  return (int32_t)size;
+}
+static int32_t mscWrite(uint32_t lba, uint32_t, uint8_t* buf, uint32_t size) {
+  g_mWr++;
+  uint32_t t0 = millis();
+  for (uint32_t d = 0; d < size; d += 512) {
+    if (!rawWriteSector(lba + d / 512, buf + d)) { g_mWrErr++; g_mErrLba = lba + d / 512; return -1; }
+    g_mWrSectors++;
+  }
+  uint32_t dt = millis() - t0;
+  if (dt > g_mWrMaxMs) g_mWrMaxMs = dt;
+  return (int32_t)size;
+}
+static bool mscStartStop(uint8_t, bool, bool) { return true; }
+static void tMsc() {
+  digitalWrite(PIN_TFT_CS, HIGH);
+  digitalWrite(PIN_TOUCH_CS, HIGH);
+  uint64_t capBytes = sdCapacityRaw();   // đọc CSD thô trước khi thư viện khởi tạo thẻ
+  if (capBytes < (8ULL << 20) || capBytes > (256ULL << 30)) { verdict(false, "đọc dung lượng thẻ từ CSD (thẻ không trả lời: rút cắm thẻ và cáp USB rồi thử lại)"); return; }
+  uint32_t sectors = (uint32_t)(capBytes / 512);
+  console().printf("  thẻ (CSD): %lu sector = %llu MB (không dùng thư viện SD, đọc/ghi sector thô)\n", (unsigned long)sectors, capBytes >> 20);
+  console().println("  CHUYỂN SANG CHẾ ĐỘ Ổ ĐĨA USB. COM9 sẽ biến mất. Trên Windows sẽ hiện ổ mới: định dạng FAT32 rồi RÚT CÁP USB và cắm lại.");
+  console().flush();
+  delay(300);
+  g_msc.vendorID("MotoECU");
+  g_msc.productID("SD reader");
+  g_msc.productRevision("1.0");
+  g_msc.onRead(mscRead);
+  g_msc.onWrite(mscWrite);
+  g_msc.onStartStop(mscStartStop);
+  g_msc.mediaPresent(true);
+  g_msc.begin(sectors, 512);
+  USB.productName("MotoECU SD reader");
+  USB.begin();
+  uint32_t last = 0;
+  for (;;) {   // ở lại chế độ này cho đến khi rút cáp / reset; báo thống kê qua console (DevLink/WiFi vẫn chạy)
+    delay(1000);
+    uint32_t sig = g_mRd + g_mWr + g_mRdErr + g_mWrErr;
+    if (sig != last) {
+      last = sig;
+      console().printf("[MSC] đọc %lu (lỗi %lu), ghi %lu lệnh/%lu sector (lỗi %lu), lba lỗi gần nhất %lu, lệnh ghi lâu nhất %lu ms, phản hồi ghi cuối 0x%02X\n",
+                       (unsigned long)g_mRd, (unsigned long)g_mRdErr, (unsigned long)g_mWr, (unsigned long)g_mWrSectors,
+                       (unsigned long)g_mWrErr, (unsigned long)g_mErrLba, (unsigned long)g_mWrMaxMs, (unsigned)g_mLastResp);
+    }
+  }
 }
 
 // ---------------------------------------------------------------- CAN tự phát tự nhận qua SN65HVD230
@@ -628,6 +1166,7 @@ static void help() {
       "  uart     vòng lại J1.8 → J1.6      cn1      vòng lại CN1\n"
       "  chg off | chg on                   poweroff thử thả G37\n"
       "  pwrbtn   thử logic giữ SW1 → tắt (không tắt thật)\n"
+      "  sdprobe  nói chuyện SPI thẳng với thẻ SD + thử mount nhiều tốc độ\n"
       "  btnlog   ghi từng lần đổi mức SW1 (G47) 25 s: đo nảy và thời gian giữ\n"
       "  off      tắt mọi ngõ ra            help");
 }
@@ -639,6 +1178,12 @@ static void run(const String& c) {
   else if (c == "ina") tIna();
   else if (c == "xpt") tXpt();
   else if (c == "sd") tSd();
+  else if (c == "sdprobe") tSdProbe();
+  else if (c == "sdformat yes") tSdFormat();
+  else if (c == "sdmulti") tSdMulti();
+  else if (c == "msc yes") tMsc();
+  else if (c == "sdwrite yes") tSdWrite();
+  else if (c == "sdtry yes") tSdTry();
   else if (c == "can") tCan();
   else if (c == "adc") tAdc();
   else if (c == "pins") tPins();
