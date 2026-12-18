@@ -874,6 +874,24 @@ static void lcdFill(uint16_t rgb565) {
   digitalWrite(PIN_TFT_CS, HIGH);
   SPI.endTransaction();
 }
+// Thử đèn nền (Q7 + PWM): màn TRẮNG toàn bộ, đổi độ rộng xung G15 từng bước 4 s. Nếu Q7 và dây đèn nền tốt thì độ sáng PHẢI tối dần
+// khi xung hẹp lại và TẮT hẳn (màn gần đen) ở bước 0 %.
+static bool g_blTest = false;
+static void tBlSteps() {
+  lcdFill(0xFFFF);
+  ledcSetup(7, 12000, 9);
+  ledcAttachPin(PIN_TFT_BL, 7);
+  const int pct[] = {0, 2, 5, 10, 25, 50, 100, 0};
+  for (int p : pct) {
+    ledcWrite(7, (uint32_t)(511 * p / 100));
+    Serial.printf("  >>> G15 PWM %3d %%  (màn trắng) - quan sát độ sáng 4 s\n", p);
+    delay(4000);
+  }
+  ledcWrite(7, 0);
+  ledcDetachPin(PIN_TFT_BL);
+  drive(PIN_TFT_BL, LOW);
+  Serial.println("  Xong. Báo lại: bước nào sáng nhất, bước nào tối nhất, 0 % có tắt hẳn không?");
+}
 static void tLcdTest(bool invert, uint32_t hz = 10000000, uint8_t mode = SPI_MODE0) {
   g_lcdHz = hz;
   g_lcdMode = mode;
@@ -907,6 +925,7 @@ static void tLcdTest(bool invert, uint32_t hz = 10000000, uint8_t mode = SPI_MOD
   lcdCmd(invert ? 0x21 : 0x20);             // INVON / INVOFF
   lcdCmd(0x13);                             // NORON
   lcdCmd(0x29); delay(50);                  // DISPON
+  if (g_blTest) { tBlSteps(); return; }
   const struct { uint16_t c; const char* n; } colors[] = {{0xF800, "ĐỎ"}, {0x07E0, "XANH LÁ"}, {0x001F, "XANH DƯƠNG"}, {0xFFFF, "TRẮNG"}, {0x0000, "ĐEN"}};
   for (const auto& col : colors) {
     Serial.printf("  → %s\n", col.n);
@@ -1159,6 +1178,7 @@ static void help() {
       "  btn      thử SW1, SW2\n"
       "  pinscan  kiểm tra chập/hở mức chân (J1, CN1, K, CAN không nối xe)\n"
       "  lcdpins  nhấp nháy chân màn hình và đèn nền\n"
+      "  bltest   màn trắng + đổi độ rộng xung đèn nền G15 (0..100 %), kiểm tra Q7\n"
       "  lcdtest  khởi tạo ST7796 thẳng qua SPI, tô màu  (lcdtest inv = bật INVON)\n"
       "  kline    tự kiểm K-line B1-B5 (cần 12 V, K không nối xe)\n"
       "  ecu12    bật 12V_ECU 10 s\n"
@@ -1201,6 +1221,7 @@ static void run(const String& c) {
     ledcWrite(7, 128);
     Serial.println("  G15 = PWM 12 kHz 50 %. Đèn nền phải sáng (mờ hơn).");
   } else if (c == "touch") tTouch();
+  else if (c == "bltest") { g_blTest = true; tLcdTest(false); g_blTest = false; }
   else if (c == "lcdtest slow") tLcdTest(false, 1000000, SPI_MODE0);
   else if (c == "lcdtest m3") tLcdTest(false, 1000000, SPI_MODE3);
   else if (c == "lcdtest") tLcdTest(false);

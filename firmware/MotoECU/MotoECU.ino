@@ -27,6 +27,9 @@
 #include <Arduino.h>
 #include <new>
 #include <Preferences.h>
+#include <time.h>
+#include <math.h>
+#include "driver/gpio.h"
 #include <LittleFS.h>
 
 #define LGFX_USE_V1
@@ -235,9 +238,13 @@ static void headlessKey(int c);   // định nghĩa phía dưới
 #if FEATURE_KLINE_BENCH
 // Tự kiểm bàn KLineTransport (docs/06 mục 4). Hai bước để tránh chạy nhầm khi K đang nối xe: gõ 'b' → đọc cảnh báo → gõ 'y' trong 15 s.
 static uint32_t g_benchArmedAt = 0;
+static bool g_calReq = false;   // phím 'c' trên console: hiệu chỉnh cảm ứng khi chưa chạm trúng nút trong giao diện
 static void pollSerialCommands(const ui::LinkInfo& link) {
   for (int c; (c = moto::netReadKey()) >= 0;) {   // dòng web '{...}' và lệnh ':...' đã được lớp liên lạc tách riêng
-    if (c == 'b') {
+    if (c == 'c') {
+      g_calReq = true;
+      console().println("[UI] hieu chinh cam ung: cham vao tam chu thap tren man hinh");
+    } else if (c == 'b') {
       g_benchArmedAt = millis() ? millis() : 1;
       console().println("[BENCH] CANH BAO: chi chay khi day K KHONG noi vao xe, L9637D co 12 V. Go 'y' trong 15 s de chay, ky tu khac de huy.");
     } else if (c == 'y' && g_benchArmedAt && millis() - g_benchArmedAt < 15000) {
@@ -298,6 +305,23 @@ static void webCommandTick() {
     }
   }
 }
+// Giờ thật từ mạng (SNTP, múi giờ +7): chỉ khi người dùng bật "Hiển thị giờ" và WiFi nhà đã vào mạng (wifiState 3).
+// Đã có giờ thật thì giữ (đồng hồ chip tự chạy tiếp), rớt WiFi cũng không mất.
+static void syncWallClock(bool wifiUp) {
+  static bool started = false;
+  if (!app->cfg.showClock) return;
+  if (wifiUp && !started) {
+    configTime(7 * 3600, 0, "pool.ntp.org", "time.google.com");
+    started = true;
+  }
+  if (!wifiUp) started = false;   // vào mạng lại thì xin giờ lại
+  time_t t = time(nullptr);
+  if (t > 1700000000) {
+    struct tm tmv;
+    localtime_r(&t, &tmv);
+    app->feedWallClock(tmv.tm_hour * 60 + tmv.tm_min, tmv.tm_sec);
+  }
+}
 // Trang "Thiết bị và kết nối" của màn hình: đọc trạng thái từ lớp liên lạc (nửa giây một lần) và áp dụng thay đổi người dùng bấm.
 static void feedNetInfo(uint32_t now) {
   static uint32_t last = 0;
@@ -329,6 +353,7 @@ static void feedNetInfo(uint32_t now) {
   ni.psramTotal = ESP.getPsramSize();
   ni.uptime = now / 1000;
   app->feedNet(ni);
+  syncWallClock(s.wifiState == 3);
 }
 static void netActionsTick() {
   ui::NetEdit e;
@@ -378,18 +403,21 @@ static void showPairScreen() {
   lcd.setTextColor(TFT_BLACK, TFT_WHITE);
   lcd.setTextSize(2);
   lcd.setTextDatum(lgfx::textdatum_t::top_center);
-  lcd.drawString("QUET MA DE KET NOI", 240, 12);
+  const bool port = lcd.width() < lcd.height();   // màn hình dọc 320x480: hai mã xếp chồng
+  const int cx = lcd.width() / 2, H = lcd.height();
+  lcd.drawString("QUET MA DE KET NOI", cx, 12);
   if (wifi[0] && local[0]) {
-    qrPanel(wifi, 22, 46, 206, "1. Vao WiFi");
-    qrPanel(local, 252, 46, 206, "2. Mo trang");
+    if (port) { qrPanel(wifi, 70, 36, 180, "1. Vao WiFi"); qrPanel(local, 70, 250, 180, "2. Mo trang"); }
+    else { qrPanel(wifi, 22, 46, 206, "1. Vao WiFi"); qrPanel(local, 252, 46, 206, "2. Mo trang"); }
   } else if (local[0]) {
-    qrPanel(local, 22, 46, 206, "Cung mang WiFi");
-    qrPanel(pub, 252, 46, 206, "Bluetooth / USB");
+    if (port) { qrPanel(local, 70, 36, 180, "Cung mang WiFi"); qrPanel(pub, 70, 250, 180, "Bluetooth / USB"); }
+    else { qrPanel(local, 22, 46, 206, "Cung mang WiFi"); qrPanel(pub, 252, 46, 206, "Bluetooth / USB"); }
   } else {
-    qrPanel(pub, 134, 46, 212, "Bluetooth / USB");
+    if (port) qrPanel(pub, 30, 70, 260, "Bluetooth / USB");
+    else qrPanel(pub, 134, 46, 212, "Bluetooth / USB");
   }
   lcd.setTextDatum(lgfx::textdatum_t::bottom_center);
-  lcd.drawString(moto::netIdentText(), 240, 314);
+  lcd.drawString(moto::netIdentText(), cx, H - 6);
   lcd.setTextDatum(lgfx::textdatum_t::top_left);
   lcd.setTextSize(1);
 }
@@ -535,33 +563,127 @@ static void saveConfig() {
   prefs.putBytes("cfg", &app->cfg, sizeof(ui::Config));
   prefs.end();
 }
+// Hiệu chuẩn cảm ứng: khóa "cal2" (cách hiệu chuẩn mới, chấm cách mép). Khóa "cal" cũ (chấm đúng góc) bị bỏ vì lệch ở mép/góc.
+// Hiệu chuẩn tính theo hướng gốc của tấm cảm ứng nên dùng chung cho cả hai chiều màn hình (thường / lật 180°).
 static bool loadCalibration() {
   prefs.begin("motoecu_ui", true);
-  bool ok = prefs.getBytesLength("cal") == sizeof(calData);
-  if (ok) prefs.getBytes("cal", calData, sizeof(calData));
+  bool ok = prefs.getBytesLength("cal2") == sizeof(calData);
+  if (ok) prefs.getBytes("cal2", calData, sizeof(calData));
   prefs.end();
   return ok;
 }
 static void saveCalibration() {
   prefs.begin("motoecu_ui", false);
-  prefs.putBytes("cal", calData, sizeof(calData));
+  prefs.putBytes("cal2", calData, sizeof(calData));
   prefs.end();
 }
 
-static void applyBrightness() {
-  // 10..100 % → 25..255. Q7 là MOSFET đóng/ngắt nên PWM 12 kHz điều chỉnh độ sáng bình thường.
-  lcd.setBrightness((uint8_t)(25 + (app->cfg.brightness - 10) * 230 / 90));
+// Độ sáng 10..100 % → độ rộng xung PWM 6..255, theo đường cong gamma 2,2: mắt người cảm nhận độ sáng theo lôgarit nên PWM tuyến tính
+// (cũ: 25..255) khiến thanh trượt gần như không có tác dụng (10 % xung vẫn trông ~40 % sáng). Q7 là MOSFET đóng/ngắt nên PWM 12 kHz dùng tốt.
+static uint8_t brightnessDuty() {
+  int b = app->cfg.brightness;
+  if (b < 10) b = 10;
+  if (b > 100) b = 100;
+  float x = (float)(b - 10) / 90.0f;
+  return (uint8_t)(6.5f + powf(x, 2.2f) * (255.0f - 6.5f));
+}
+static void applyBrightness() { lcd.setBrightness(brightnessDuty()); }
+static bool g_blOn = false;   // đèn nền chỉ bật sau khi khung hình đầu tiên (màn chào) đã lên màn hình
+// Bật đèn nền từ từ (khoảng 0,25 s) tới độ sáng đã chọn.
+static void backlightFadeIn() {
+  const uint8_t target = brightnessDuty();
+  for (int i = 1; i <= 10; i++) {
+    lcd.setBrightness((uint8_t)((int)target * i / 10));
+    delay(25);
+  }
+  g_blOn = true;
 }
 
-static void runCalibration() {
+// Hiệu chuẩn 4 điểm CÁCH MÉP kCalInset px rồi ngoại suy ra bốn góc. Thư viện chạm đúng góc màn hình: tấm điện trở kém chính xác
+// ở sát mép và góc nên cả vùng gần mép bị lệch; chấm nằm trong vùng chạm đáng tin sẽ cho đường chuyển đổi chính xác hơn ở mọi nơi.
+// Mỗi điểm đo 8 cặp mẫu ổn định (như thư viện). Làm trong hướng gốc của cảm ứng (rotation 0, dọc 320×480), nên màn hình hiện ngang tạm thời.
+static const int kCalInset = 36;
+static bool calibrateInset(uint16_t out[8]) {
+  const uint32_t FG = TFT_WHITE, BG = TFT_BLACK;
+  const int rot = lcd.getRotation();
+  lcd.setRotation(0);
+  const int w = lcd.width(), h = lcd.height();
+  const int sx = w - 1 - 2 * kCalInset, sy = h - 1 - 2 * kCalInset;
+  int32_t raw[4][2];
+  bool ok = true;
+  for (int i = 0; i < 4 && ok; i++) {
+    int px = kCalInset + sx * ((i >> 1) & 1), py = kCalInset + sy * (i & 1);
+    lcd.fillScreen(BG);
+    lcd.setTextColor(FG, BG);
+    lcd.setTextSize(1);
+    lcd.setCursor(20, h / 2 - 8);
+    lcd.print("Cham vao tam dau thap");
+    lcd.drawCircle(px, py, 14, FG);
+    lcd.drawFastHLine(px - 20, py, 41, FG);
+    lcd.drawFastVLine(px, py - 20, 41, FG);
+    delay(512);
+    int32_t xs = 0, ys = 0;
+    for (int j = 0; j < 8; j++) {
+      lgfx::touch_point_t a, b;
+      uint32_t t0 = millis();
+      for (;;) {
+        while (!lcd.getTouchRaw(&a)) delay(2);
+        delay(10);
+        if (lcd.getTouchRaw(&b) && abs(a.x - b.x) <= 20 && abs(a.y - b.y) <= 20) break;
+        if (millis() - t0 > 60000) { ok = false; break; }   // 60 s không chạm: bỏ
+      }
+      if (!ok) break;
+      xs += a.x + b.x;
+      ys += a.y + b.y;
+    }
+    raw[i][0] = xs / 16;
+    raw[i][1] = ys / 16;
+    lgfx::touch_point_t tp;
+    while (lcd.getTouchRaw(&tp)) delay(1);   // đợi nhấc tay
+  }
+  if (ok) {
+    // ngoại suy song tuyến từ 4 điểm trong ra 4 góc: u,v ∈ {-a, 1+a}
+    const float ax = (float)kCalInset / sx, ay = (float)kCalInset / sy;
+    for (int i = 0; i < 4; i++) {
+      float u = (i & 2) ? 1.0f + ax : -ax, v = (i & 1) ? 1.0f + ay : -ay;
+      for (int k = 0; k < 2; k++) {
+        float r = (1 - u) * (1 - v) * raw[0][k] + (1 - u) * v * raw[1][k] + u * (1 - v) * raw[2][k] + u * v * raw[3][k];
+        out[i * 2 + k] = (uint16_t)(r < 0 ? 0 : (r > 65535 ? 65535 : r));
+      }
+    }
+    // kiểm tra: hai cạnh phải cách nhau đủ xa theo ít nhất một trục thô (tránh chạm cùng một chỗ bốn lần)
+    int dx = abs((int)out[4] - (int)out[0]) + abs((int)out[6] - (int)out[2]);
+    int dy = abs((int)out[1] - (int)out[3]) + abs((int)out[5] - (int)out[7]);
+    if (dx < 1000 && dy < 1000) ok = false;
+  }
+  lcd.setRotation(rot);
+  return ok;
+}
+// Đặt lại rotation theo giao diện; bộ đệm hình đổi kích thước 480x320 <-> 320x480
+static void applyOrientation() {
+  lcd.setRotation(app->lcdRotation());
   lcd.fillScreen(TFT_BLACK);
-  lcd.setTextSize(1);
-  lcd.setTextColor(TFT_WHITE, TFT_BLACK);
-  lcd.setCursor(60, 150);
-  lcd.print("Cham vao tam chu thap tren man hinh");
-  lcd.calibrateTouch(calData, (uint32_t)TFT_WHITE, (uint32_t)TFT_BLACK, 15);
-  saveCalibration();
-  lcd.setTouchCalibrate(calData);
+  if (useCanvas) {
+    if (canvas.width() != app->curW() || canvas.height() != app->curH()) {
+      canvas.deleteSprite();
+      canvas.setColorDepth(16);
+      canvas.setPsram(true);
+      useCanvas = (canvas.createSprite(app->curW(), app->curH()) != nullptr);
+    }
+    app->setTarget(useCanvas ? (lgfx::LovyanGFX*)&canvas : (lgfx::LovyanGFX*)&lcd);
+  }
+  app->forceFull();
+}
+static void runCalibration() {
+  uint16_t cal[8];
+  if (calibrateInset(cal)) {
+    memcpy(calData, cal, sizeof(calData));
+    saveCalibration();
+    lcd.setTouchCalibrate(calData);
+    console().println("[UI] hieu chinh cam ung: xong");
+  } else {
+    console().println("[UI] hieu chinh cam ung: that bai, giu gia tri cu");
+  }
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -579,12 +701,20 @@ static void pushDirty() {
   lcd.endWrite();
 }
 
+// Đèn nền tắt ngay khi mã chương trình bắt đầu chạy (trước cả khởi tạo PSRAM và Arduino): chân G15 lúc mới cấp điện để hở.
+__attribute__((constructor)) static void earlyBacklightOff() {
+  gpio_set_direction((gpio_num_t)PIN_TFT_BL, GPIO_MODE_OUTPUT);
+  gpio_set_level((gpio_num_t)PIN_TFT_BL, 0);
+}
+
 // ------------------------------------------------------------------------------------------------
 void setup() {
   // Giữ nguồn 3,3 V: G37 → Q14 kéo G-P xuống (chốt nguồn mềm, theo sơ đồ 12/12). Phải là việc ĐẦU TIÊN, trước khi người dùng nhả SW1,
   // nếu không nhả nút là mất 3,3 V và ESP32 reset. [CẦN KIỂM trên board: mức cao = giữ nguồn]
   pinMode(PIN_PWR_HOLD, OUTPUT);
   digitalWrite(PIN_PWR_HOLD, HIGH);
+  pinMode(PIN_TFT_BL, OUTPUT);   // đèn nền TẮT ngay từ đầu (màn hình chưa khởi tạo thì chỉ hiện trắng); bật sau khung hình đầu tiên
+  digitalWrite(PIN_TFT_BL, LOW);
   moto::devBootCheck();          // firmware nạp qua mạng mà khởi động lỗi liên tục → tự quay về bản trước
   moto::netConsoleBegin();
   pinMode(PIN_BTN_BOOT, INPUT_PULLUP);
@@ -602,7 +732,9 @@ void setup() {
   memset(mem, 0, sizeof(ui::App));   // như biến tĩnh: mọi trường bắt đầu từ 0 trước khi khởi tạo
   app = new (mem) ui::App();
   loadConfig();
-  applyBrightness();
+  app->initOrient();
+  lcd.setRotation(app->lcdRotation());   // hướng đã chọn ở Cài đặt → Màn hình (ngang/dọc, lật 180°)
+  // đèn nền vẫn tắt: bật trong loop() sau khi màn chào đã vẽ (không còn cảnh màn đen sáng lên rất lâu trước khi có hình)
 
   g_fsOk = LittleFS.begin(true);   // true = tự định dạng lần đầu; dùng cho nhật ký thô
   console().printf("[FS] LittleFS: %s\n", g_fsOk ? "OK" : "LOI (khong luu duoc log vao flash)");
@@ -636,7 +768,7 @@ void setup() {
 
   canvas.setColorDepth(16);
   canvas.setPsram(true);
-  useCanvas = (canvas.createSprite(ui::SCR_W, ui::SCR_H) != nullptr);
+  useCanvas = (canvas.createSprite(app->curW(), app->curH()) != nullptr);
   console().printf("[UI] back-buffer PSRAM: %s (PSRAM free %u)\n", useCanvas ? "OK" : "KHONG CO -> ve thang",
                 (unsigned)ESP.getFreePsram());
   app->begin(useCanvas ? (lgfx::LovyanGFX*)&canvas : (lgfx::LovyanGFX*)&lcd, millis());
@@ -654,6 +786,34 @@ void loop() {
   bool t = false;   // không có tấm cảm ứng: chân hở có thể tạo chạm giả
 #else
   bool t = lcd.getTouch(&tx, &ty);
+  {
+    // Lọc chạm: tấm điện trở trả tọa độ chưa ổn ở vài mẫu đầu lúc đặt tay (vọt ra khỏi nút) và có thể mất mẫu giữa chừng.
+    // Chỉ coi là chạm khi 3 mẫu liên tiếp gần nhau (vị trí = trung vị), và chỉ coi là nhả khi mất 3 mẫu liên tiếp.
+    static int hx[3], hy[3], hn = 0, miss = 0;
+    static bool held = false;
+    static int fx = 0, fy = 0;
+    if (t) {
+      miss = 0;
+      if (hn < 3) { hx[hn] = tx; hy[hn] = ty; hn++; }
+      else { hx[0] = hx[1]; hx[1] = hx[2]; hx[2] = tx; hy[0] = hy[1]; hy[1] = hy[2]; hy[2] = ty; }
+      if (hn >= 3) {
+        auto med = [](int a, int b, int c) { return a > b ? (b > c ? b : (a > c ? c : a)) : (a > c ? a : (b > c ? c : b)); };
+        auto spread = [](int a, int b, int c) { int lo = a < b ? (a < c ? a : c) : (b < c ? b : c); int hi = a > b ? (a > c ? a : c) : (b > c ? b : c); return hi - lo; };
+        if (held || (spread(hx[0], hx[1], hx[2]) <= 24 && spread(hy[0], hy[1], hy[2]) <= 24)) {
+          held = true;
+          fx = med(hx[0], hx[1], hx[2]);
+          fy = med(hy[0], hy[1], hy[2]);
+        }
+      }
+    } else if (++miss >= 3) {
+      miss = 3;
+      hn = 0;
+      held = false;
+    }
+    t = held;
+    tx = fx;
+    ty = fy;
+  }
 #endif
   if (t) { lx = tx; ly = ty; }
   if (g_qrSince) {
@@ -732,10 +892,14 @@ void loop() {
 
   // --- yêu cầu khác từ giao diện ---
   if (app->takeBrightnessChanged()) applyBrightness();
-  if (app->takeCalibrateRequest()) {
+  if (app->takeCalibrateRequest() || g_calReq) {
+    g_calReq = false;
     runCalibration();
     app->forceFull();
   }
+  // đổi chiều màn hình (Cài đặt → Màn hình → Xoay / Hướng, hoặc sang trang chỉ có bản ngang): đặt lại rotation + bộ đệm hình;
+  // cảm ứng tự theo vì hiệu chuẩn tính ở hướng gốc
+  if (app->takeRotChanged() | app->syncOrient()) applyOrientation();
   if (app->takeSaveRequest(now)) saveConfig();
 
   moto::storageFrameEnd();        // trả bus SPI cho màn hình trước khi vẽ
@@ -744,4 +908,5 @@ void loop() {
   if (g_qrSince) return;          // màn hình ghép nối đang che
   app->render();
   pushDirty();
+  if (!g_blOn && app->dirtyCount() > 0) backlightFadeIn();
 }

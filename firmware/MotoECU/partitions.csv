@@ -1,7 +1,7 @@
-# Flash 4 MB: hai khe ứng dụng 1,81 MB (nạp qua mạng có đường lui) + 320 KB LittleFS cho nhật ký thô.
+# Flash 4 MB: hai khe ứng dụng 1,875 MB (nạp qua mạng có đường lui) + 192 KB LittleFS (nhật ký thô, phiên đo khi không có thẻ SD).
 # Name,   Type, SubType, Offset,   Size
 nvs,      data, nvs,     0x9000,   0x5000
 otadata,  data, ota,     0xe000,   0x2000
-app0,     app,  ota_0,   0x10000,  0x1D0000
-app1,     app,  ota_1,   0x1E0000, 0x1D0000
-spiffs,   data, spiffs,  0x3B0000, 0x50000
+app0,     app,  ota_0,   0x10000,  0x1E0000
+app1,     app,  ota_1,   0x1F0000, 0x1E0000
+spiffs,   data, spiffs,  0x3D0000, 0x30000

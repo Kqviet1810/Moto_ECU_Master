@@ -1,7 +1,12 @@
 // sim_shot.cpp - kiểm tra bản mô phỏng (ui_sim.cpp) trên PC: chạy kịch bản cảm ứng rồi ghi ảnh PPM + kiểm các điều kiện.
 //   build: tools/ui_preview/build_sim.sh native   ->   ./sim_shot <thư mục ra>
-#include "ui_sim.cpp"
+#define UI_AUDIT
 #include <string>
+#include <vector>
+struct AuditBox { int x, y, w, h; };
+static std::vector<AuditBox> g_boxes;
+namespace ui { void uiAuditHook(int x, int y, int w, int h, int) { g_boxes.push_back({x, y, w, h}); } }
+#include "ui_sim.cpp"
 
 using App = ui::App;
 static uint32_t g_now = 1000;
@@ -10,13 +15,41 @@ static void tap(int x, int y, uint32_t holdMs = 80) {
   sim_touch(1, x, y); run(holdMs);
   sim_touch(0, x, y); run(80);
 }
+// Kiểm bố cục: vẽ lại cả trang rồi báo chữ/biểu tượng đè lên nhau hoặc tràn ra ngoài màn hình (hộp bao mực của từng nhãn).
+static int g_auditIssues = 0;
+static void audit(const char* name) {
+  g_boxes.clear();
+  S.app->forceFull();
+  run(60);
+  std::vector<AuditBox> u;
+  for (auto& b : g_boxes) {
+    bool dup = false;
+    for (auto& c : u) if (c.x == b.x && c.y == b.y && c.w == b.w && c.h == b.h) { dup = true; break; }
+    if (!dup) u.push_back(b);
+  }
+  for (auto& b : u)
+    if (b.x < 0 || b.y < 0 || b.x + b.w > S.app->curW() || b.y + b.h > S.app->curH()) {
+      printf("AUDIT %s: ngoai man hinh (%d,%d %dx%d)\n", name, b.x, b.y, b.w, b.h);
+      g_auditIssues++;
+    }
+  for (size_t i = 0; i < u.size(); i++)
+    for (size_t j = i + 1; j < u.size(); j++) {
+      int ox = std::min(u[i].x + u[i].w, u[j].x + u[j].w) - std::max(u[i].x, u[j].x);
+      int oy = std::min(u[i].y + u[i].h, u[j].y + u[j].h) - std::max(u[i].y, u[j].y);
+      if (ox >= 2 && oy >= 2) {
+        printf("AUDIT %s: de nhau (%d,%d %dx%d) va (%d,%d %dx%d)\n", name, u[i].x, u[i].y, u[i].w, u[i].h, u[j].x, u[j].y, u[j].w, u[j].h);
+        g_auditIssues++;
+      }
+    }
+}
 static void save(const std::string& out, const char* name) {
   run(100);
+  audit(name);
   std::string p = out + "/" + name + ".ppm";
   FILE* f = fopen(p.c_str(), "wb");
-  fprintf(f, "P6\n%d %d\n255\n", ui::SCR_W, ui::SCR_H);
+  fprintf(f, "P6\n%d %d\n255\n", S.app->curW(), S.app->curH());
   const uint8_t* q = sim_rgba();
-  for (int i = 0; i < ui::SCR_W * ui::SCR_H; i++) fwrite(q + i * 4, 1, 3, f);
+  for (int i = 0; i < S.app->curW() * S.app->curH(); i++) fwrite(q + i * 4, 1, 3, f);
   fclose(f);
 }
 static int fails = 0;
@@ -24,7 +57,7 @@ static void check(bool ok, const char* what) { if (!ok) { fails++; printf("FAIL:
 static ui::Config& cfg() { return S.app->cfg; }
 static int page() { return sim_page(); }
 static void skipSplash() { if (page() == App::P_SPLASH) tap(240, 160); }   // sau khoi dong lai co man chao: cham de bo qua
-static uint32_t px(int x, int y) { const uint8_t* o = sim_rgba() + (y * ui::SCR_W + x) * 4; return ((uint32_t)o[0] << 16) | ((uint32_t)o[1] << 8) | o[2]; }
+static uint32_t px(int x, int y) { const uint8_t* o = sim_rgba() + (y * S.app->curW() + x) * 4; return ((uint32_t)o[0] << 16) | ((uint32_t)o[1] << 8) | o[2]; }
 static bool near(uint32_t a, uint32_t b, int tol = 10) {
   return abs((int)((a >> 16) & 255) - (int)((b >> 16) & 255)) <= tol && abs((int)((a >> 8) & 255) - (int)((b >> 8) & 255)) <= tol &&
          abs((int)(a & 255) - (int)(b & 255)) <= tol;
@@ -85,10 +118,10 @@ int main(int argc, char** argv) {
   check(cfg().demo == 0 && sim_ecu_state() == E_IDLE, "khong tu do ECU, DEMO tat khi khoi dong");
   // đối chiếu bộ đệm: điểm ảnh RGBA phải khớp readPixelRGB của chính LovyanGFX
   int bad = 0;
-  for (int y = 0; y < ui::SCR_H; y += 7)
-    for (int x = 0; x < ui::SCR_W; x += 5) {
+  for (int y = 0; y < S.app->curH(); y += 7)
+    for (int x = 0; x < S.app->curW(); x += 5) {
       auto c = S.spr.readPixelRGB(x, y);
-      const uint8_t* o = sim_rgba() + (y * ui::SCR_W + x) * 4;
+      const uint8_t* o = sim_rgba() + (y * S.app->curW() + x) * 4;
       int dr = abs((int)c.R8() - o[0]), dg = abs((int)c.G8() - o[1]), db = abs((int)c.B8() - o[2]);
       if (dr > 8 || dg > 4 || db > 8) bad++;
     }
@@ -173,11 +206,11 @@ int main(int argc, char** argv) {
   check(page() == App::P_DASH && cfg().demo == 1, "Xem thu DEMO -> man hinh so lieu");
   run(2000); save(out, "10_dash_demo");
 
-  // ---- cài đặt: sáu tab, tab Kết nối sang trang Thiết bị ----
+  // ---- cài đặt: lưới 8 ô, ô Kết nối sang trang Thiết bị ----
   tap(455, 17); save(out, "11_settings");
   check(page() == App::P_SET, "banh rang -> cai dat");
-  tap(435, 56); save(out, "12_net_links");
-  check(page() == App::P_NET, "tab Ket noi -> trang Thiet bi va ket noi");
+  tap(122, 273); save(out, "12_net_links");
+  check(page() == App::P_NET, "o Ket noi -> trang Thiet bi va ket noi");
   tap(45, 17);
   check(page() == App::P_SET, "Quay lai -> cai dat");
   tap(45, 17);                           // về trang số liệu
@@ -311,17 +344,150 @@ int main(int argc, char** argv) {
   check(page() == App::P_SET, "banh rang -> Cai dat");
   save(out, "40_settings_dark");
   check(cfg().light == 0, "mac dinh giao dien toi");
-  tap(431, 162);
+  check(S.app->settingsCat() == -1, "Cai dat mo ra luoi");
+  tap(122, 81); check(S.app->settingsCat() == 0, "o Man hinh -> trang Man hinh"); save(out, "40b_cat_screen");
+  tap(432, 119);
   check(cfg().light == 1 && ui::col::isLight && near(px(5, 150), ui::col::BG), "chon Sang -> doi mau toan man hinh");
   save(out, "41_settings_light");
-  tap(45, 17); run(100); save(out, "42_home_light");
+  tap(45, 17); check(S.app->settingsCat() == -1, "Quay lai tu trang nhom -> luoi"); tap(45, 17); run(100); save(out, "42_home_light");
   tap(302, 250); run(100); save(out, "43_net_light");
   tap(45, 17);
   S.app->afterReboot(); run(500); save(out, "44_splash_light_a"); run(800); save(out, "44_splash_light_b"); run(1200);
   skipSplash();
-  tap(455, 17); tap(380, 162);
+  tap(455, 17); tap(122, 81); tap(364, 119);
   check(cfg().light == 0 && !ui::col::isLight, "chon Toi -> ve lai giao dien toi");
   save(out, "45_settings_back_dark");
+
+  // ---- trang Màn hình: xoay 180° và vùng bấm rộng hơn nút (chạm hụt sát mép vẫn trúng nút gần nhất) ----
+  tap(432, 192);   // y=192 nằm trong khe giữa hai hàng: vẫn chọn nút xoay gần nhất
+  check(cfg().rot == 1 && S.app->takeRotChanged(), "chon Lat 180 -> cfg.rot=1 va bao doi chieu");
+  tap(364, 211);
+  check(cfg().rot == 0 && S.app->takeRotChanged(), "chon Thuong -> cfg.rot=0");
+
+  // ---- màn hình dọc: Cài đặt → Màn hình → Hướng → Dọc; các nhóm Cài đặt có bản dọc ----
+  tap(432, 165);
+  check(cfg().port == 1 && S.app->isPortrait() && S.app->curW() == 320 && S.app->curH() == 480, "chon Doc -> man hinh 320x480");
+  run(100); save(out, "80_port_screen");
+  tap(45, 17); run(100);
+  check(S.app->settingsCat() == -1 && S.app->isPortrait(), "Quay lai -> luoi cai dat (doc)");
+  save(out, "81_port_set_home");
+  {
+    static const char* pn[8] = {"", "82_p_general", "83_p_slots", "84_p_alarm", "85_p_gauge", "86_p_sensor", "", ""};
+    for (int i = 1; i <= 5; i++) {
+      tap(160, 52 + 53 * i + 24); run(100);
+      check(S.app->settingsCat() == i && S.app->isPortrait(), "nhom cai dat mo o man hinh doc");
+      save(out, pn[i]);
+      tap(45, 17);
+    }
+  }
+  tap(160, 52 + 24); run(100);
+  check(S.app->settingsCat() == 0, "ve trang Man hinh (doc)");
+  tap(204, 198); run(100);
+  check(cfg().port == 0 && !S.app->isPortrait() && S.app->curW() == 480, "chon Ngang -> ve 480x320");
+
+  // ---- các nhóm Cài đặt còn lại, trang chi tiết thông số: cho bộ kiểm bố cục xem ----
+  {
+    static const char* nm[5] = {"60_set_general", "61_set_slots", "62_set_alarm", "63_set_gauge", "64_set_sensor"};
+    static const int tx[5] = {358, 122, 358, 122, 358}, ty[5] = {81, 145, 145, 209, 209};
+    for (int i = 0; i < 5; i++) {
+      tap(45, 17);                                           // về lưới
+      tap(tx[i], ty[i]); run(100); save(out, nm[i]);
+    }
+    tap(45, 17); tap(358, 145); tap(444, 70); save(out, "65_set_alarm_o2");   // chuyển thông số cảnh báo
+    check(S.app->settingsCat() == 3, "o Canh bao");
+    tap(45, 17); check(S.app->settingsCat() == -1, "Quay lai -> luoi");
+    // Hiển thị giờ: mặc định tắt (thanh trên không có giờ); bật thì nhắc WiFi nếu chưa có giờ mạng; có giờ mạng thì hiện
+    tap(358, 81); check(cfg().showClock == 0, "mac dinh khong hien gio");
+    tap(434, 241); check(cfg().showClock == 1, "bat Hien thi gio"); save(out, "66_clock_on_nowall");
+    S.app->feedWallClock(8 * 60 + 30, 0); run(300); save(out, "67_clock_on_synced");
+    tap(45, 17); tap(45, 17); run(200); save(out, "68_dash_clock");
+    tap(455, 17); tap(358, 81); tap(434, 241); check(cfg().showClock == 0, "tat Hien thi gio");
+    tap(45, 17);
+    tap(46, 20); run(200);
+    tap(135, 292); run(600); save(out, "70_dash_demo");
+    tap(60, 100); run(600); save(out, "71_detail");
+    tap(240, 160); run(300);
+  }
+
+  // ---- màn hình dọc: màn chào, màn hình mở đầu, số liệu, chi tiết ----
+  {
+    cfg().port = 1;
+    S.app->afterReboot(); run(500);
+    check(S.app->isPortrait(), "port=1: man chao o che do doc");
+    save(out, "90_p_splash_a"); run(1500); save(out, "90_p_splash_b"); run(1200);
+    check(page() == App::P_HOME && S.app->isPortrait(), "man hinh mo dau (doc)");
+    save(out, "91_p_home");
+    run(3500); save(out, "91b_p_nudge");
+    tap(160, 271); run(900);
+    check(page() == App::P_DASH && S.app->isPortrait(), "DEMO -> dong ho (doc)");
+    save(out, "92_p_dash");
+    tap(83, 260); run(600);
+    check(page() == App::P_DETAIL && S.app->isPortrait(), "cham o so lieu -> chi tiet (doc)");
+    save(out, "93_p_detail");
+    tap(160, 240); run(200);
+
+    // ---- các trang còn lại ở màn hình dọc: Kết nối ECU (5 tab), Thiết bị và kết nối (5 tab), chọn xe, bàn phím, điều khoản ----
+    S.app->afterReboot(); run(3300);
+    check(page() == App::P_HOME && S.app->isPortrait(), "ve man hinh mo dau (doc)");
+    tap(160, 220); run(500);
+    check(page() == App::P_LINK && S.app->isPortrait(), "BAT DAU -> Ket noi ECU o che do doc");
+    save(out, "100_p_link_over");
+    {
+      static const int tabx[5] = {46, 109, 160, 212, 273};
+      static const char* nm[5] = {"100_p_link_over2", "101_p_link_tables", "102_p_link_layout", "103_p_link_dtc", "104_p_link_analyze"};
+      for (int i = 0; i < 5; i++) { tap(tabx[i], 56); run(20); save(out, nm[i]); }
+    }
+    tap(45, 17); run(200);
+    S.app->afterReboot(); run(3300);
+    tap(56, 415); run(300);
+    check(page() == App::P_NET && S.app->isPortrait(), "chip Bluetooth -> trang Thiet bi va ket noi (doc)");
+    save(out, "110_p_net_links");
+    tap(261, 246); run(100);   // WiFi: WiFi nha
+    {
+      static const int tx[5] = {56, 160, 264, 82, 238}, ty[5] = {57, 57, 57, 91, 91};
+      static const char* nm[5] = {"111_p_net_links2", "112_p_net_wifi", "113_p_net_pair", "114_p_net_info", "115_p_net_store"};
+      for (int i = 0; i < 5; i++) { tap(tx[i], ty[i]); run(400); save(out, nm[i]); }
+    }
+    tap(238, 91); run(400);
+    tap(160, 317); run(300); save(out, "115b_p_store_sessions");
+    tap(274, 213); run(200); save(out, "115c_p_store_confirm");
+    tap(94, 285); run(200);
+    tap(82, 91); run(300);
+    tap(160, 446); run(200); save(out, "116_p_net_reset");
+    check(S.app->isPortrait(), "hop xac nhan dat lai (doc)");
+    tap(60, 300); run(200);
+    tap(160, 398); run(200); save(out, "117_p_terms");
+    check(page() == App::P_TERMS && S.app->isPortrait(), "Dieu khoan (doc)");
+    tap(300, 460); run(100); save(out, "118_p_terms2");
+    tap(45, 17); run(100);
+    tap(56, 57); run(100); tap(160, 57); run(100); tap(160, 156); run(200);
+    check(page() == App::P_KEYS && S.app->isPortrait(), "o SSID -> ban phim (doc)");
+    tap(20, 215); tap(50, 215); tap(80, 273); run(100); save(out, "119_p_keys");
+    tap(45, 17); run(100);
+    tap(45, 17); run(100);
+    check(page() == App::P_HOME, "ve man hinh mo dau");
+    tap(160, 318); run(200);
+    check(page() == App::P_VEH && S.app->isPortrait(), "Xe -> chon xe (doc)");
+    tap(100, 190); tap(238, 280); run(100); save(out, "120_p_vehicle");
+    tap(45, 17); run(100);
+    // máy mới, chọn sẵn màn hình dọc: hộp nhắc điều khoản, điều khoản lần đầu, thanh nhắc WiFi, cam kết dữ liệu
+    sim_init(g_now);
+    cfg().port = 1;
+    S.app->afterReboot(); run(3300); run(1200);
+    check(S.app->isPortrait() && page() == App::P_HOME && cfg().termsVer == 0, "may moi o che do doc: man hinh mo dau");
+    save(out, "121_p_sheet");
+    tap(207, 291); run(200);
+    check(page() == App::P_TERMS && S.app->isPortrait(), "Doc dieu khoan lan dau (doc)");
+    save(out, "122_p_terms_first");
+    tap(295, 461); run(100); tap(295, 461); run(100); save(out, "122b_p_terms_first3");
+    tap(160, 428); run(200);
+    check(page() == App::P_HOME && cfg().termsVer == 1 && S.app->isPortrait(), "dong y dieu khoan -> man hinh mo dau (doc)");
+    run(3600); save(out, "123_p_nudge");
+    tap(182, 166); run(200); save(out, "124_p_consent");
+    check(page() == App::P_CONSENT && S.app->isPortrait(), "Ket noi tu thanh nhac -> dong gop du lieu (doc)");
+    tap(160, 136); run(100); save(out, "125_p_consent_detail");
+    cfg().port = 0;
+  }
 
   printf("%s (%d loi)\n", fails ? "SIM CHECK FAIL" : "SIM CHECK OK", fails);
   return fails ? 1 : 0;

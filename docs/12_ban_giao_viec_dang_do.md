@@ -1,8 +1,26 @@
-# 12. Bàn giao cho Claude ở máy kế tiếp (cập nhật 2026-12-17, cuối ngày)
+# 12. Bàn giao cho Claude ở máy kế tiếp (cập nhật 2026-12-18, cuối ngày)
 
 Đọc hết tệp này trước khi làm. Ghi nhớ của Claude nằm riêng từng máy, nên **những gì cần nhớ đều ở đây**.
 Nhánh làm việc: `setup-platformio` (chưa gộp vào nhánh mặc định `claude/determined-johnson-rob9he`).
 **MỚI (tối 2026-12-17): board đã nối xe thật và đọc được ECU. Đọc `docs/17_ket_qua_xe_that.md` TRƯỚC**: bảng giải mã đã kiểm, việc dở (chân chống, hiệu chuẩn tốc độ), thẻ SD hỏng, các bẫy. Các dòng "chưa chạy trên board" bên dưới là cũ.
+**MỚI (2026-12-18): đọc mục "Phiên 2026-12-18" ngay dưới đây TRƯỚC** (màn hình dọc, Cài đặt mới, flash 4 MB, đèn nền, giờ SNTP).
+
+## Phiên 2026-12-18 (tóm tắt để máy kế tiếp nhận)
+**Phần cứng:** lỗi "màn chớp trắng, không chỉnh được độ sáng" là **chập thật ở mạch đèn nền** (G15 → Q7 AO3402 + R32 3,9 Ω, R31 10k kéo xuống). Người dùng đã tự sửa, màn và độ sáng chạy tốt (đã xác nhận). Mã PWM: 12 kHz, 9 bit, gamma 2,2, duty 6,5..255, bật dần sau khung hình đầu; đèn nền tắt ngay từ constructor trước `setup()` (`MotoECU.ino`: `brightnessDuty/applyBrightness/backlightFadeIn`). `hwtest` có lệnh `bltest`. Lưu ý nhầm số chân: IO15 = chân 8 của module; FPC chân 15 = RESET.
+
+**Giao diện (`firmware/MotoECU/src/ui/`):**
+- Cài đặt thiết kế lại: lưới 8 ô + trang từng nhóm (`CAT_*`); sửa nút Quay lại tràn, canh giữa MOTRIX.
+- Bỏ chỉnh giờ tay; thêm "Hiển thị giờ" (`Config.showClock`, giờ SNTP qua WiFi nhà: `syncWallClock` trong .ino, `feedWallClock` trong ui). Chưa kiểm trên board.
+- Xoay 180° (`Config.rot`) và **màn hình dọc 320×480** (`Config.port`, Cài đặt → Màn hình → Hướng). Mọi trang có bản dọc: `ui.h` (`portrait_`, `curW/curH`, `lcdRotation`, `syncOrient`), `portrait_body.h` (đồng hồ, Cài đặt, mở đầu, màn chào), `portrait_pages.h` (Kết nối ECU, Thiết bị và kết nối, chọn xe, điều khoản, đồng ý, bàn phím, hộp xác nhận). `.ino`: `applyOrientation()` tạo lại bộ đệm hình; màn QR ghép nối cũng có bản dọc. Cảm ứng không cần hiệu chuẩn lại (lưu ở hướng gốc, khóa Prefs `cal2`, có `calibrateInset`).
+- Nhãn chữ: `gen_ui_assets.py` (`LABEL_LEVELS` 16 mức xám cho nhẹ flash; `PORTRAIT_WRAPS` sinh nhãn `*_P` ngắt dòng cho bản dọc). `assets.h` là tệp sinh ra, chạy lại `py tools/ui_preview/gen_ui_assets.py` (cần `PYTHONUTF8=1`).
+- Chi tiết: `docs/15_demo_man_hinh.md` (mục Màn hình dọc), `docs/14`, `docs/16` (số liệu flash).
+
+**Flash:** bảng phân vùng mới (`partitions.csv`): app0/app1 mỗi cái 0x1E0000 (1,875 MB), LittleFS 192 KB. **Phải nạp bằng cáp lần đầu** vì bảng phân vùng đổi (LittleFS bị định dạng lại). Dùng 91,6 % (còn ~160 KB); `storage_service.cpp` `minFreeBytes` = 48 KB. Đừng thêm nhãn/tính năng lớn mà chưa cân nhắc.
+
+**Kiểm thử:** mô phỏng PC `tools/ui_preview/sim_shot.cpp` (ca kiểm tra + ảnh, có ca dọc `80_…`–`125_…`; `ui_sim.cpp` đã đổi cỡ bộ đệm động). Trên Windows: g++ đối chiếu các tệp .o LovyanGFX rồi chạy `sim_shot.exe <thư mục ảnh>`. Web xem trước `tools/ui_preview/web` vẫn cố định 480×320, **chưa hiển thị bản dọc**.
+
+**Chưa làm / còn mở:** thử trên board: SNTP giờ, các trang dọc (chỉ mới xem ảnh mô phỏng), bàn phím dọc; thẻ SD vẫn không đáng tin; giữ nguyên các việc mở cũ ở `docs/17` (byte 0xD1 số 3/5, hiệu chuẩn tốc độ điểm thứ hai, tỉ lệ INJ/IGN, ý nghĩa d14, đọc bảng 0x20/0xD1 trong firmware, đổi nhãn d8/d9 thành nhiệt độ dầu, thẻ SD có thương hiệu, trả cấu hình về DEMO trước khi tháo board khỏi xe). Tùy chọn: hiệu chuẩn cảm ứng mặc định nướng sẵn trong firmware.
+
 **Ghi chú bản thương mại (nhắc WiFi, cam kết dữ liệu, điều khoản miễn trừ): `docs/18_ban_thuong_mai_ghi_chu.md`, mới là yêu cầu, chưa làm mã.**
 
 ## Mục đích thật của dự án (người dùng nói rõ ngày 2026-12-17)
@@ -64,7 +82,7 @@ sai hệ số hay sai độ lệch, phải có từ hai điểm trở lên (lệ
 **danh sách thử trên board**), `13_devlink.md` (nạp không dây).
 
 ## 4. Việc kế tiếp
-0. **Flash còn khoảng 196 KB (89,6 %)**: đừng thêm tính năng lớn mà chưa cân nhắc; nếu thẻ SD làm hỏng màn hình thì build `-DFEATURE_SD_STORE=0`. Đã làm: DevLink trace (docs/13 mục 6). Còn làm: trang "Vết" trên web, `web/knowledge/`, EEPROM (docs/16 mục 0).
+0. **Flash còn khoảng 160 KB (91,6 % sau màn hình dọc, phân vùng app 1,875 MB)**: đừng thêm tính năng lớn mà chưa cân nhắc; nếu thẻ SD làm hỏng màn hình thì build `-DFEATURE_SD_STORE=0`. Đã làm: DevLink trace (docs/13 mục 6). Còn làm: trang "Vết" trên web, `web/knowledge/`, EEPROM (docs/16 mục 0).
    Chưa hỏi xong người dùng: có muốn thử giảm flash (tắt `FEATURE_USB_NET/USB_MIDI/BLE`, mDNS, ảnh Vision, đo LTO/-Os) không. Cũng chưa làm: kiểm thử tự động khẳng định `SafetyPolicy` từ chối mọi lệnh ghi/xóa (người dùng đã hỏi "có ghi đè ECU không", câu trả lời hiện tại: không, theo mã và kiểm trên mô phỏng).
 0b. **Thứ tự thử trên board khi có board** (đây là đường tới mục đích thật): (a) nạp bản mới bằng cáp, (b) bật DevLink (việc 3 dưới), (c) `devlink.mjs trace --seconds 20 --show` trên mô phỏng/bàn thử trước, (d) nối ECU thật bằng bản có DevLink, chạy `trace --ref "rpm=…,ect=…,vbat=…"` kèm số đọc trên đồng hồ/máy chẩn đoán cùng lúc, (e) `check`, rồi `calibrate --ref-file` nếu lệch. Thử riêng: SD chung SPI với màn hình có làm nhấp nháy không khi trace chạy.
 1. **Board không bật lại sau khi thử tắt bằng SW1** (việc chặn đường). Sau khi nạp bản `headless` cũ và giữ rồi thả SW1, board tắt,
@@ -131,4 +149,4 @@ Khi có màn: kiểm chữ nhỏ (cỡ 12–13) có đọc được không, vùn
 4083776 cấu hình build/CI → 81bb553 sơ đồ 2026-12-15 → 979b873 hwtest + headless → 7a783d0 sửa MAC → 2233499 đối chiếu màn hình →
 78a85cb nút nguồn (chưa xác nhận trên board) → 0549e31 pinscan + tools/board → 01bce06 web → 266acc4 bàn giao → 2f66772 web 0.2 →
 d98582e web 0.3 → 69e22a2 web 0.4 + liên lạc A–E + QR + DevLink → c80a4a3 màn hình cảm ứng + web ECU →
-14c204c lưu trữ thẻ SD → 83c1f39 DevLink trace → bản bàn giao 2026-12-17 (commit chứa tệp này).
+14c204c lưu trữ thẻ SD → 83c1f39 DevLink trace → bản bàn giao 2026-12-17 → 5fceba5 MOTRIX + giao diện sáng/tối → màn hình dọc, Cài đặt mới, flash 4 MB, đèn nền (2026-12-18, commit chứa tệp này).

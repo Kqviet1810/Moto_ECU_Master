@@ -250,8 +250,10 @@ void fillEcuData(float tSec) {
 
 SIM_API void sim_init(uint32_t nowMs) {
   stSeed();
+  S.spr.deleteSprite();
   S.spr.setColorDepth(16);
   S.spr.createSprite(ui::SCR_W, ui::SCR_H);
+  S.ecu = E_IDLE; S.wanted = false; S.link.clear();   // sim_init gọi lại được: máy mới, chưa kết nối
   S.app = new ui::App();
   S.app->cfg.defaults();
   S.app->begin(&S.spr, nowMs);
@@ -363,7 +365,15 @@ SIM_API int sim_loop(uint32_t now) {
   if (app.takeCalibrateRequest()) app.forceFull();   // hiệu chuẩn cảm ứng chỉ có trên board thật
   (void)app.takeSaveRequest(now);
 
+  if (app.syncOrient()) {   // đổi chiều ngang/dọc: bộ đệm hình đổi kích thước như board
+    S.spr.deleteSprite();
+    S.spr.setColorDepth(16);
+    S.spr.createSprite(app.curW(), app.curH());
+    app.setTarget(&S.spr);
+    app.forceFull();
+  }
   app.render();
+  const int CW = app.curW(), CH = app.curH();
   int n = app.dirtyCount();
   if (n > 8) n = 8;
   for (int i = 0; i < n; i++) S.dirtyOut[i] = app.dirty(i);
@@ -372,13 +382,13 @@ SIM_API int sim_loop(uint32_t now) {
   for (int i = 0; i < n; i++) {
     const ui::Rect r = S.dirtyOut[i];
     int x0 = r.x < 0 ? 0 : r.x, y0 = r.y < 0 ? 0 : r.y;
-    int x1 = r.x + r.w > ui::SCR_W ? ui::SCR_W : r.x + r.w, y1 = r.y + r.h > ui::SCR_H ? ui::SCR_H : r.y + r.h;
+    int x1 = r.x + r.w > CW ? CW : r.x + r.w, y1 = r.y + r.h > CH ? CH : r.y + r.h;
     for (int y = y0; y < y1; y++)
       for (int x = x0; x < x1; x++) {
-        uint16_t p = ((uint16_t*)S.spr.getBuffer())[y * ui::SCR_W + x];
+        uint16_t p = ((uint16_t*)S.spr.getBuffer())[y * CW + x];
         p = (uint16_t)((p >> 8) | (p << 8));   // sprite lưu big-endian (kiểu SPI) → đổi về thứ tự máy
         uint8_t r5 = (p >> 11) & 31, g6 = (p >> 5) & 63, b5 = p & 31;
-        uint8_t* o = &S.rgba[(y * ui::SCR_W + x) * 4];
+        uint8_t* o = &S.rgba[(y * CW + x) * 4];
         o[0] = (uint8_t)((r5 << 3) | (r5 >> 2));    // dãn 5/6 bit → 8 bit như bộ điều khiển ST7796
         o[1] = (uint8_t)((g6 << 2) | (g6 >> 4));
         o[2] = (uint8_t)((b5 << 3) | (b5 >> 2));
@@ -398,8 +408,8 @@ SIM_API int sim_dirty(int i, int* xywh) {
   xywh[0] = S.dirtyOut[i].x; xywh[1] = S.dirtyOut[i].y; xywh[2] = S.dirtyOut[i].w; xywh[3] = S.dirtyOut[i].h;
   return 1;
 }
-SIM_API int sim_width() { return ui::SCR_W; }
-SIM_API int sim_height() { return ui::SCR_H; }
+SIM_API int sim_width() { return S.app ? S.app->curW() : ui::SCR_W; }
+SIM_API int sim_height() { return S.app ? S.app->curH() : ui::SCR_H; }
 
 // --- điều khiển của trang demo (không có trên board) ---
 SIM_API void sim_set_override(int metric, int on, float v) {

@@ -38,7 +38,6 @@ EXTRA_LABELS = [
     ("FH_2",       ["Khóa điện đang ở vị trí ON"], 12, "m"),
     ("FH_3",       ["Thử chọn đúng đời xe rồi bấm Kết nối lại"], 12, "m"),
     # ---- cài đặt: tab dẫn sang trang Thiết bị ----
-    ("TAB_NET",    ["Kết nối"], 13, "s"),
     # ---- trang Thiết bị và kết nối ----
     ("NT_TITLE",   ["Thiết bị và kết nối"], 17, "s"),
     ("NT_T_LINKS", ["Đường truyền"], 13, "s"),
@@ -189,6 +188,43 @@ EXTRA_LABELS = [
     ("ST_SURE",    ["Chắc chắn xóa? Không khôi phục được."], 13, "s"),
     ("ST_SURE3",   ["Xóa MỌI xe và phiên đã lưu trên máy?"], 13, "s"),
     ("ST_SURE2",   ["Lần cuối: xóa sạch toàn bộ, không khôi phục."], 13, "s"),
+    # ---- tab Màn hình: xoay màn hình ----
+    # ---- Cài đặt dạng lưới: tên nhóm (to) và mô tả một dòng (nhỏ) ----
+    ("CAT_SCREEN",  ["Màn hình"], 16, "s"),
+    ("CAT_GENERAL", ["Chung"], 16, "s"),
+    ("CAT_SLOTS",   ["Ô hiển thị"], 16, "s"),
+    ("CAT_ALARM",   ["Cảnh báo"], 16, "s"),
+    ("CAT_GAUGE",   ["Vòng tua"], 16, "s"),
+    ("CAT_SENSOR",  ["Cảm biến"], 16, "s"),
+    ("CAT_NET",     ["Kết nối"], 16, "s"),
+    ("CAT_INFO",    ["Thông tin"], 16, "s"),
+    ("CAT_SCREEN_S",  ["Độ sáng, giao diện, xoay"], 12, "m"),
+    ("CAT_GENERAL_S", ["Đơn vị, giờ, chế độ DEMO"], 12, "m"),
+    ("CAT_SLOTS_S",   ["Thông số trên màn chính"], 12, "m"),
+    ("CAT_ALARM_S",   ["Ngưỡng báo động"], 12, "m"),
+    ("CAT_GAUGE_S",   ["Vòng tua tối đa, vạch đỏ"], 12, "m"),
+    ("CAT_SENSOR_S",  ["Hiệu chuẩn bướm ga (TPS)"], 12, "m"),
+    ("CAT_NET_S",     ["Bluetooth, WiFi, USB"], 12, "m"),
+    ("CAT_INFO_S",    ["Tên xe, địa chỉ, phiên bản"], 12, "m"),
+    # ---- hiển thị giờ (giờ lấy từ mạng, cần WiFi nhà) ----
+    ("SET_SHOWCLK", ["Hiển thị giờ"], 14, "m"),
+    ("CK_HINT",    ["Giờ lấy từ mạng, cần nối WiFi nhà"], 12, "m"),
+    ("CK_OK",      ["Đã cập nhật giờ từ mạng"], 12, "m"),
+    ("CK_WAIT",    ["Đang lấy giờ từ mạng..."], 12, "m"),
+    ("CK_NEED",    ["Cần bật WiFi nhà để lấy giờ"], 12, "m"),
+    ("CK_GO",      ["Bật WiFi"], 13, "s"),
+    # ---- bản màn hình dọc (320 px ngang): nhãn nhiều dòng ngắn hơn ----
+    ("SET_ROTNOTE_P", ["Lật 180° khi lắp màn hình ngược.", "Cảm ứng tự theo chiều mới."], 11, "m"),
+    ("SET_ORIENT", ["Hướng màn hình"], 14, "m"),
+    ("ORI_LAND",   ["Ngang"], 13, "s"),
+    ("ORI_PORT",   ["Dọc"], 13, "s"),
+    ("SET_ORINOTE", ["Trang kỹ thuật (kết nối, bàn phím, điều khoản)", "tự chuyển sang chiều ngang rồi quay lại."], 11, "m"),
+    ("SN_TPS_NOTE_P", ["Công thức % TPS khác nhau giữa các ECU,", "nên cần lấy điểm 0% và 100% tại xe"], 11, "m"),
+    ("GA_NOTE_P",  ["Đặt theo thông số của xe bạn", "(chưa có số liệu xác nhận)"], 11, "m"),
+    ("SET_ROT",    ["Xoay màn hình"], 14, "m"),
+    ("ROT_0",      ["Thường"], 13, "s"),
+    ("ROT_180",    ["Lật 180°"], 13, "s"),
+    ("SET_ROTNOTE", ["Lật 180° khi lắp màn hình ngược. Cảm ứng tự theo chiều mới."], 11, "m"),
 ]
 
 EXTRA_ICONS = ["bluetooth", "wifi", "usb", "qr", "plug", "moto", "chip", "info", "backspace", "shift", "eye", "check", "chev", "play"]

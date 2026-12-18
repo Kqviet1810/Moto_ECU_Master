@@ -64,3 +64,13 @@ Nếu sau này muốn đăng trang demo công khai thì mới cần làm.
 Flash sau khi thêm các trang trên: 1,59 MB / 1,90 MB (**83,8 %**, còn khoảng 308 KB, RAM tĩnh 104 KB). Nhãn tiếng Việt (270 nhãn) lưu **nén DEFLATE không mất dữ liệu**
 (391 KB → 154 KB) và giải nén lúc vẽ (`src/ui/inflate.h`, bộ đệm 5,5 KB). Icon và phông số để thô. Thêm nhãn mới ở `ui_extra.py` rồi chạy lại `gen_ui_assets.py`;
 kiểm bộ giải nén: `gen_ui_assets.py --dump-raw labels.raw` rồi `inflate_test labels.raw` (so từng byte). Còn thiếu chỗ nữa thì: bỏ nhãn không dùng, hoặc module N8/N16 ở bản mạch sau.
+
+## Màn hình dọc (320×480)
+
+Cài đặt → Màn hình → **Hướng màn hình: Ngang | Dọc** (`Config.port`, mặc định ngang). Chọn dọc thì **mọi trang** dùng bản dọc: màn chào, mở đầu, đồng hồ + 7 ô, chi tiết, Cài đặt (lưới 8 hàng + 6 nhóm), Kết nối ECU (5 tab), Thiết bị và kết nối (5 tab xếp 2 hàng), chọn xe, bàn phím, điều khoản, đồng ý dữ liệu và các hộp xác nhận.
+
+- Mã: `ui.h` (`portrait_`, `curW()/curH()`, các `Rect` theo chiều), `portrait_body.h` (đồng hồ, Cài đặt, mở đầu, màn chào), `portrait_pages.h` (các trang còn lại). `MotoECU.ino` gọi `syncOrient()` mỗi vòng rồi `applyOrientation()` (đặt lại rotation LovyanGFX + tạo lại bộ đệm 320×480).
+- Cảm ứng không phải hiệu chuẩn lại: hiệu chuẩn lưu ở hướng gốc của tấm cảm ứng (rotation 0 = dọc).
+- Chữ là nhãn dựng sẵn một dòng nên đoạn dài ở bản dọc dùng nhãn `*_P` đã ngắt dòng, sinh tự động bởi `PORTRAIT_WRAPS` trong `tools/ui_preview/gen_ui_assets.py`.
+- Mô phỏng PC (`sim_shot`) có ca kiểm tra và ảnh `80_…`–`125_…` cho bản dọc. Trang web xem trước (`tools/ui_preview/web`) vẫn cố định 480×320, chưa hiển thị bản dọc.
+- Flash sau khi thêm bản dọc: 91,6% (còn ~160 KB trong phân vùng app 1,875 MB).

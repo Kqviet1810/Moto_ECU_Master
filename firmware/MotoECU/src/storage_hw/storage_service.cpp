@@ -69,8 +69,8 @@ bool storageBegin(const StorageInit& in) {
     g_fs = new store::ArduinoFs(SD, sdTotal, sdUsed, busEnterOnce);
 #endif
   } else {
-    // 320 KB flash dùng chung với /rawlog.txt: giữ ít phiên, đoạn chat ngắn, chừa chỗ trống
-    lim.minFreeBytes = 96u * 1024u;
+    // 192 KB flash dùng chung với /rawlog.txt: giữ ít phiên, đoạn chat ngắn, chừa chỗ trống
+    lim.minFreeBytes = 48u * 1024u;
     lim.keepFull = 3;
     lim.chatCap = 24u * 1024u;
     lim.unmatchedKeep = 3;

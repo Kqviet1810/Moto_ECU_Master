@@ -63,15 +63,15 @@ int main() {
         int xywh[4];
         if (!sim_dirty(i, xywh)) { xywh[0] = xywh[1] = xywh[2] = xywh[3] = 0; }
         int x0 = xywh[0] < 0 ? 0 : xywh[0], y0 = xywh[1] < 0 ? 0 : xywh[1];
-        int x1 = xywh[0] + xywh[2] > ui::SCR_W ? ui::SCR_W : xywh[0] + xywh[2];
-        int y1 = xywh[1] + xywh[3] > ui::SCR_H ? ui::SCR_H : xywh[1] + xywh[3];
+        int x1 = xywh[0] + xywh[2] > sim_width() ? sim_width() : xywh[0] + xywh[2];
+        int y1 = xywh[1] + xywh[3] > sim_height() ? sim_height() : xywh[1] + xywh[3];
         if (x1 < x0) x1 = x0;
         if (y1 < y0) y1 = y0;
         put16(p, x0); put16(p, y0); put16(p, x1 - x0); put16(p, y1 - y0);
         const uint8_t* px = sim_rgba();
         for (int y = y0; y < y1; y++)
           for (int x = x0; x < x1; x++) {
-            const uint8_t* o = px + (y * ui::SCR_W + x) * 4;
+            const uint8_t* o = px + (y * sim_width() + x) * 4;
             *p++ = o[0]; *p++ = o[1]; *p++ = o[2];
           }
       }

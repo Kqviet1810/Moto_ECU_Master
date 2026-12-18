@@ -80,18 +80,10 @@ LABELS = [
     ("ST_ALARM",   ["BÁO ĐỘNG"], 12, "m+0.8"),
     # trang cài đặt – chung
     ("SET_TITLE",  ["Cài đặt"], 17, "s"),
-    ("TAB_GENERAL", ["Chung"], 13, "s"),
-    ("TAB_SLOTS",  ["Ô hiển thị"], 13, "s"),
-    ("TAB_ALARM",  ["Cảnh báo"], 13, "s"),
-    ("TAB_GAUGE",  ["Vòng tua"], 13, "s"),
-    ("TAB_SENSOR", ["Cảm biến"], 13, "s"),
     ("SET_BRIGHT", ["Độ sáng màn hình"], 14, "m"),
     ("SET_DEMO",   ["Dữ liệu mô phỏng (DEMO)"], 14, "m"),
     ("SET_TEMP",   ["Đơn vị nhiệt độ"], 14, "m"),
     ("SET_SPEEDU", ["Đơn vị tốc độ"], 14, "m"),
-    ("SET_CLOCK",  ["Đồng hồ"], 14, "m"),
-    ("SET_HOUR",   ["Giờ"], 12, "m"),
-    ("SET_MIN",    ["Phút"], 12, "m"),
     ("SET_CALIB",  ["Hiệu chuẩn cảm ứng"], 14, "s"),
     ("SET_BACK",   ["Quay lại"], 14, "s"),
     ("SET_ON",     ["BẬT"], 13, "s"),
@@ -233,6 +225,67 @@ def build_metric_labels():
 
 
 ALL_LABELS = LABELS + ui_extra.EXTRA_LABELS + build_metric_labels()
+
+# Hệ số tăng cỡ chữ của mọi nhãn (cỡ ghi trong bảng là cỡ gốc). 1.0 = như bản đầu; người dùng muốn chữ to hơn một chút.
+TEXT_BUMP = 1.15
+import os
+LABEL_LEVELS = int(os.environ.get("LABEL_LEVELS", "16"))
+# Nhãn giữ cỡ gốc vì chỗ chứa quá sát (thanh tab, chú thích dài).
+NO_BUMP = {"SRC_TITLE", "VP_MANUAL", "SLOT_HINT", "NT_P_WARN", "NT_P_CONF", "FH_1", "FH_2", "FH_3"}
+NO_BUMP |= {"CAT_%s_S" % k for k in ("SCREEN", "GENERAL", "SLOTS", "ALARM", "GAUGE", "SENSOR", "NET", "INFO")}
+
+
+def bump(ident, px):
+    if ident in NO_BUMP or ident.startswith(("TAB_", "M2_", "M1_")):
+        return px
+    return int(round(px * TEXT_BUMP))
+
+
+# Nhãn bản màn hình dọc (320 px): đoạn dài của bản ngang được ngắt dòng lại theo bề rộng cho trước (px). (id mới, [id nguồn], bề rộng tối đa)
+PORTRAIT_WRAPS = [
+    ("LS_DEMO_P", ["LS_DEMO"], 290), ("FR_BUSY_P", ["FR_BUSY"], 290), ("VD_AMB_P", ["VD_AMB"], 280),
+    ("VD_NOTE_VERIF_P", ["VD_NOTE_VERIF"], 296), ("VD_NOTE_MIXED_P", ["VD_NOTE_MIXED"], 296), ("VD_NOTE_CONF_P", ["VD_NOTE_CONF"], 296),
+    ("VD_NOTE_AMB_P", ["VD_NOTE_AMB"], 296), ("VD_NOTE_NONE_P", ["VD_NOTE_NONE"], 296),
+    ("TB_TECHNOTE_P", ["TB_TECHNOTE"], 296), ("AN_HOWTO_P", ["AN_HOWTO1", "AN_HOWTO2"], 296),
+    ("VP_AUTO_N_P", ["VP_AUTO_N"], 236), ("VP_NOTE_P", ["VP_NOTE"], 296),
+    ("NT_NEEDSTA_P", ["NT_NEEDSTA"], 296), ("NT_IPHONE_P", ["NT_IPHONE"], 296), ("NT_P_CONF_P", ["NT_P_CONF"], 296),
+    ("NT_P_WARN_P", ["NT_P_WARN"], 296),
+    ("RS_B1_P", ["RS_B1"], 258), ("RS_B2_P", ["RS_B2"], 258), ("RS_B3_P", ["RS_B3"], 258),
+    ("CS_ONE_P", ["CS_ONE"], 296), ("CS_NOTE_P", ["CS_NOTE"], 296),
+    ("CS_D1_P", ["CS_D1"], 246), ("CS_D2_P", ["CS_D2"], 246), ("CS_D3_P", ["CS_D3"], 246), ("CS_D4_P", ["CS_D4"], 246), ("CS_D5_P", ["CS_D5"], 246),
+    ("FR_TEXT_P", ["FR_TEXT"], 246),
+    ("NG_TEXT_P", ["NG_TEXT"], 250),
+    ("ST_NOVEH_P", ["ST_NOVEH"], 296), ("ST_SURE_P", ["ST_SURE"], 250), ("ST_SURE2_P", ["ST_SURE2"], 250), ("ST_SURE3_P", ["ST_SURE3"], 250),
+] + [("TM_B%d_P" % i, ["TM_B%d" % i], 258) for i in range(1, 10)] + [("TM_T%d_P" % i, ["TM_T%d" % i], 258) for i in (2, 3, 6, 9)]
+
+
+def portrait_wraps(fonts):
+    src = {i: (l, px, k) for i, l, px, k in ALL_LABELS}
+    out = []
+    probe = ImageDraw.Draw(Image.new("L", (4, 4)))
+    for new, srcs, maxw in PORTRAIT_WRAPS:
+        px, kind = src[srcs[0]][1], src[srcs[0]][2]
+        text = " ".join(" ".join(src[i][0]) for i in srcs)
+        bullet = text.lstrip().startswith("•")
+        if bullet:
+            text = text.lstrip()[1:]
+        words = text.split()
+        key, _, trk = kind.partition("+")
+        font = ImageFont.truetype(fonts[key], int(round(px * TEXT_BUMP)) if srcs[0] not in NO_BUMP else px)
+        first, rest = ("•  " if bullet else ""), ("   " if bullet else "")
+        lines, cur = [], []
+        for w in words:
+            pre = first if not lines else rest
+            if cur and probe.textlength(pre + " ".join(cur + [w]), font=font) > maxw:
+                lines.append(pre + " ".join(cur))
+                cur = [w]
+            else:
+                cur.append(w)
+        lines.append((first if not lines else rest) + " ".join(cur))
+        out.append((new, lines, px, kind))
+        if srcs[0] in NO_BUMP:
+            NO_BUMP.add(new)
+    return out
 
 
 # phông số: (id, cỡ chữ px) – Barlow Semi Condensed SemiBold, chữ số đứng, ô cố định (tabular)
@@ -461,6 +514,7 @@ def main():
     args = ap.parse_args()
 
     fonts = find_fonts(args.font_dir)
+    ALL_LABELS.extend(portrait_wraps(fonts))
     reused = reuse_existing(args.out) if (not cairosvg and os.path.exists(args.out)) else None
     if not cairosvg and not reused:
         sys.exit("cần cairosvg (pip install cairosvg) hoặc assets.h hiện có để lấy lại icon và hình xe")
@@ -482,8 +536,11 @@ def main():
     tbl = []
     for ident, lines, px, kind in ALL_LABELS:
         key, _, trk = kind.partition("+")
-        font = ImageFont.truetype(fonts[key], px)
+        font = ImageFont.truetype(fonts[key], bump(ident, px))
         img = render_lines(lines, font, line_gap=3 if len(lines) > 1 else 0, track=float(trk or 0))
+        if LABEL_LEVELS < 256:   # lượng tử hóa alpha: ít mức xám hơn thì nén nhỏ hơn mà chữ vẫn mịn (firmware không phải đổi)
+            q = LABEL_LEVELS - 1
+            img = img.point(lambda v: (int(v * q / 255.0 + 0.5) * 255 + q // 2) // q)
         raw = img.tobytes()
         co = zlib.compressobj(9, zlib.DEFLATED, -15, 9)
         z = co.compress(raw) + co.flush()

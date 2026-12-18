@@ -12,7 +12,7 @@
 | 7. Sao lưu zip / Google Drive | zip từng phiên đã có trên web; Google Drive chưa làm |
 
 **Chưa thử trên board thật (phải thử trước khi tin):** (a) dùng chung bus SPI giữa LCD, cảm ứng và SD: nếu màn hình / cảm ứng hỏng sau khi có thẻ thì build với `-DFEATURE_SD_STORE=0` (chỉ dùng LittleFS); (b) tốc độ SD 20 MHz (tự hạ 4 MHz nếu không khởi tạo được); (c) `lcd.releaseBus()` + `SPI.end()/begin()` mỗi khung hình có làm giật màn hình không; (d) mất điện thật khi đang ghi. Thẻ chỉ nhận lúc khởi động (không cắm nóng).
-Không có thẻ → lưu vào LittleFS (320 KB, giữ 3 phiên, đoạn chat ≤ 24 KB). ECU không bao giờ bị dừng vì lỗi lưu trữ. Mặc định **không** lưu phiên ECU mô phỏng (bật ở công tắc trên HMI / web).
+Không có thẻ → lưu vào LittleFS (192 KB, giữ 3 phiên, đoạn chat ≤ 24 KB). ECU không bao giờ bị dừng vì lỗi lưu trữ. Mặc định **không** lưu phiên ECU mô phỏng (bật ở công tắc trên HMI / web).
 
 Phần dưới là thiết kế gốc đã được duyệt.
 
@@ -21,7 +21,7 @@ Phần dưới là thiết kế gốc đã được duyệt.
   Thẻ 8 GB là SDHC → định dạng **FAT32**, tháo ra cắm vào máy tính đọc được ngay. Hiện firmware chỉ giữ G9 ở mức cao; `hwtest` có lệnh `sd` nhưng chưa chạy trên board.
 - **EEPROM AT24C02** (I²C, chung bus với INA219 / ADS1115): chỉ **256 byte**. Sơ đồ rev 1.0 ghi chân WP để hở (cần nối GND hoặc xác nhận lại ở sơ đồ mới).
 - **Không có RTC**: giờ trên máy là giờ người dùng chỉnh tay, mất khi cắt điện. Mọi tệp lưu phải có **số thứ tự phiên + thời gian từ lúc bật máy**, và chỉ ghi giờ thật khi web / điện thoại vừa đồng bộ giờ.
-- Nhật ký thô hiện nằm ở LittleFS 320 KB (`/rawlog.txt` + bản trước), định dạng khớp từng byte với `tools/ecu_sim/replay_log.py`. Giữ nguyên định dạng này khi chuyển sang SD.
+- Nhật ký thô hiện nằm ở LittleFS 192 KB (`/rawlog.txt` + bản trước), định dạng khớp từng byte với `tools/ecu_sim/replay_log.py`. Giữ nguyên định dạng này khi chuyển sang SD.
 - Dữ liệu trên web hiện ở **trình duyệt** (IndexedDB `moto-sessions`, localStorage cho xe), chưa có trên thiết bị. Đổi trình duyệt / máy là mất.
 
 ## 2. Cấu trúc thẻ SD (đề xuất)
@@ -47,7 +47,7 @@ Mỗi tệp JSON có `fmt` (số phiên bản định dạng) và mỗi phiên c
 
 **An toàn mất điện**: ghi nối thêm vào cuối tệp, đóng tệp theo từng đoạn nhỏ, đóng hẳn khi kết thúc phiên; `PowerMonitor` báo sắp mất điện thì đóng phiên trước. Tệp quan trọng (`profile.json`) ghi ra tệp tạm rồi đổi tên.
 
-**Không có thẻ / thẻ hỏng**: máy vẫn chạy, quay về vùng LittleFS 320 KB như hiện nay, hiện một biểu tượng "chưa có thẻ". Không bao giờ làm ECU dừng vì thẻ.
+**Không có thẻ / thẻ hỏng**: máy vẫn chạy, quay về vùng LittleFS 192 KB như hiện nay, hiện một biểu tượng "chưa có thẻ". Không bao giờ làm ECU dừng vì thẻ.
 
 ## 3. "Xe của tôi" và gộp thông minh thông tin phiên
 Hai tầng, vì **mã ECM có thể trùng giữa nhiều xe cùng đời** (chưa biết ECU có trả số khung / VIN hay không, phải xem khi có xe thật):

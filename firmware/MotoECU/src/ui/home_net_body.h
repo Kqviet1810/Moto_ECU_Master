@@ -11,13 +11,10 @@
     using namespace draw;
     nh_ = 0;
     g_->fillScreen(col::BG);
-    if (back) { drawBackBtn(); addHit({6, 3, 78, 29}, A_BACK); }
-    labelC(g_, titleLbl, 240, 8, col::TEXT, col::BG);
-    char t[8];
-    int cm = clockMinutes();
-    snprintf(t, sizeof t, "%02d:%02d", cm / 60, cm % 60);
-    numR(g_, assets::NUM_S, t, 470, 10, col::MUTED, col::BG);
-    g_->drawFastHLine(0, 35, SCR_W, col::BORDER);
+    if (back) { drawBackBtn(); addHit({0, 0, 124, 40}, A_BACK); }
+    labelC(g_, titleLbl, portrait_ ? 206 : 240, 8, col::TEXT, col::BG);
+    if (!portrait_) drawClockR(470, 10, col::MUTED);   // bản dọc: tiêu đề sát mép phải, bỏ giờ ở trang con
+    g_->drawFastHLine(0, 35, curW(), col::BORDER);
   }
 
   struct SegOpt {
@@ -77,7 +74,7 @@
   }
 
   uint32_t homeSig() const {
-    uint32_t h = (uint32_t)clockMinutes() * 31u + chipState();
+    uint32_t h = (uint32_t)(clockShown() ? clockMinutes() : -1) * 31u + chipState();
     h = h * 31u + cfg.realKline;
     h = h * 31u + cfg.hintYear;
     h = h * 31u + cfg.hintModel;
@@ -99,6 +96,7 @@
 
   void drawReboot() {
     using namespace draw;
+    if (portrait_) { drawRebootP(); return; }
     g_->fillScreen(col::BG);
     iconAt(g_, assets::I_GEAR, 240 - 10, 120, col::MUTED, col::BG);
     labelC(g_, assets::L_NT_REBOOT, 240, 154, col::TEXT, col::BG);
@@ -122,11 +120,12 @@
 
   void drawHome() {
     using namespace draw;
+    if (portrait_) { drawHomeP(); return; }
     nh_ = 0;
     g_->fillScreen(col::BG);
     drawHeaderDash();
-    addHit(gearRect(), A_SETTINGS);
-    addHit({76, 2, 132, 32}, A_LINK);
+    addHit(grow(gearRect(), 8, 6), A_SETTINGS);
+    addHit(chipHit(), A_LINK);
 
     // thẻ "Chuẩn bị"
     card({8, 44, 254, 152});
@@ -211,6 +210,7 @@
   // ---------------------------------------------------------------- chọn xe ----------
   void drawVehicle() {
     using namespace draw;
+    if (portrait_) { drawVehicleP(); return; }
     drawSubHeader(assets::L_VP_TITLE);
     bool autoSel = (cfg.hintModel == 0 && cfg.hintYear == 0);
     Rect a = {8, 44, 464, 56};
@@ -264,6 +264,7 @@
 
   void drawNet() {
     using namespace draw;
+    if (portrait_) { drawNetP(); return; }
     drawSubHeader(assets::L_NT_TITLE);
     static const uint16_t TL[NT_COUNT] = {assets::L_NT_T_LINKS, assets::L_NT_T_WIFI, assets::L_NT_T_PAIR, assets::L_NT_T_INFO, assets::L_ST_TAB};
     for (int i = 0; i < NT_COUNT; i++) {
@@ -291,10 +292,10 @@
     { const SegOpt o[2] = {{assets::L_NT_OFF, nullptr}, {assets::L_NT_ON, nullptr}}; segN({356, (int16_t)(y + 6), 110, 30}, o, 2, dBle_, A_N_BLE); }
     y += 44;
     netRow(y, assets::I_WIFI, "WiFi", 0, dWifi_ == NWM_AP ? assets::L_NT_H_WAP : (dWifi_ == NWM_STA ? assets::L_NT_H_WSTA : assets::L_NT_H_WOFF));
-    { const SegOpt o[3] = {{assets::L_NT_OFF, nullptr}, {assets::L_NT_AP, nullptr}, {assets::L_NT_STA, nullptr}}; segN({276, (int16_t)(y + 6), 190, 30}, o, 3, dWifi_, A_N_WIFI); }
+    { const SegOpt o[3] = {{assets::L_NT_OFF, nullptr}, {assets::L_NT_AP, nullptr}, {assets::L_NT_STA, nullptr}}; segN({256, (int16_t)(y + 6), 210, 30}, o, 3, dWifi_, A_N_WIFI); }
     y += 44;
     netRow(y, assets::I_USB, nullptr, assets::L_NT_USB, dUsb_ == NUM_NET ? assets::L_NT_H_USBN : (dUsb_ == NUM_MIDI ? assets::L_NT_H_USBM : assets::L_NT_H_USBS));
-    { const SegOpt o[3] = {{0, "Serial"}, {assets::L_NT_NET, nullptr}, {0, "MIDI"}}; segN({276, (int16_t)(y + 6), 190, 30}, o, 3, dUsb_, A_N_USB); }
+    { const SegOpt o[3] = {{0, "Serial"}, {assets::L_NT_NET, nullptr}, {0, "MIDI"}}; segN({256, (int16_t)(y + 6), 210, 30}, o, 3, dUsb_, A_N_USB); }
     y += 44;
     netRow(y, assets::I_CHIP, nullptr, assets::L_NT_DEV, assets::L_NT_H_DEV);
     { const SegOpt o[2] = {{assets::L_NT_OFF, nullptr}, {assets::L_NT_ON, nullptr}}; segN({356, (int16_t)(y + 6), 110, 30}, o, 2, dDev_, A_N_DEV); }
@@ -586,7 +587,8 @@
   // ---- màn chào MOTRIX (theo bản thiết kế brand/motrix_splash_ref.png): nền đen cố định cả hai giao diện sáng/tối ----
   // Logo, tên, khẩu hiệu, dòng "Khởi tạo hệ thống...", biểu tượng, FW và MOTRIX TECH đều đã in sẵn trong brand::SPLASH (vẽ MỘT lần).
   // Chỉ thanh tiến trình chạy: mỗi khung chỉ đẩy ra panel vùng 356x20 điểm ảnh (khoảng 7000), nên mượt dù SPI chỉ 40 MHz.
-  static constexpr int BAR_X = 66, BAR_Y = 234, BAR_W = 348, BAR_H = 12;
+  int BAR_X = 66, BAR_Y = 234, BAR_W = 348, BAR_H = 12;   // màn chào dọc: thanh nằm giữa, thấp hơn
+  void splashGeom() { if (portrait_) { BAR_X = 50; BAR_Y = 330; BAR_W = 220; } else { BAR_X = 66; BAR_Y = 234; BAR_W = 348; } }
   static float easeInOut(float x) { x = x < 0 ? 0 : (x > 1 ? 1 : x); return x * x * (3.0f - 2.0f * x); }
   static float splashProgress(uint32_t t) { return easeInOut(t / 2300.0f); }
   void splashBar(float p) {
@@ -602,6 +604,8 @@
   }
   void drawSplash() {
     using namespace draw;
+    splashGeom();
+    if (portrait_) { drawSplashP(); return; }
     nh_ = 0;
     g_->fillScreen((uint32_t)0x000000);
     static const uint32_t kCols[4] = {0xF5F8FA, 0x00C9FD, 0x414B57, 0xC6D0DB};
@@ -611,6 +615,7 @@
   }
   void renderSplash() {
     if (splashDone_) return;
+    splashGeom();
     if (nowMs_ - splashFrameAt_ < 16) return;   // theo nhịp loop(), tối đa ~60 khung/s
     splashFrameAt_ = nowMs_;
     uint32_t t = nowMs_ - splashAt_;
@@ -621,6 +626,7 @@
   // hộp nhắc điều khoản: nổi lên trên màn hình mở đầu (nền mờ đi), bấm Đọc điều khoản mới mở các điều
   void drawTermsSheet() {
     using namespace draw;
+    if (portrait_) { drawTermsSheetP(); return; }
     g_->fillRectAlpha(0, 0, SCR_W, SCR_H, 170, col::BG);
     addHit({0, 0, SCR_W, SCR_H}, A_NONE);   // chặn chạm xuống các nút phía sau
     Rect b = {40, 88, 400, 144};
@@ -647,6 +653,7 @@
   // "Kết nối & đóng góp" chỉ bấm được khi đã tick.
   void drawConsent() {
     using namespace draw;
+    if (portrait_) { drawConsentP(); return; }
     drawSubHeader(assets::L_CS_TITLE);
     labelAt(g_, assets::L_CS_ONE, 20, 50, col::TEXT, col::BG);
     Rect mr = {14, 110, 452, 38};
@@ -693,6 +700,7 @@
   }
   void drawTerms() {
     using namespace draw;
+    if (portrait_) { drawTermsP(); return; }
     drawSubHeader(assets::L_TM_TITLE);
     static const uint16_t T[TERMS_N] = {assets::L_TM_T1, assets::L_TM_T2, assets::L_TM_T3, assets::L_TM_T4, assets::L_TM_T5,
                                         assets::L_TM_T6, assets::L_TM_T7, assets::L_TM_T8, assets::L_TM_T9};
@@ -766,6 +774,7 @@
 
   void drawKeys() {
     using namespace draw;
+    if (portrait_) { drawKeysP(); return; }
     nh_ = 0;
     g_->fillScreen(col::BG);
     linkButton({6, 3, 78, 29}, assets::L_BT_CANCEL, A_BACK, 0, col::BORDER, true);

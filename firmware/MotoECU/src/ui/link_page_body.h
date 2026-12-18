@@ -29,16 +29,14 @@
 
   void drawLink() {
     using namespace draw;
+    if (portrait_) { drawLinkP(); return; }
     linkDrawn_ = link_;
     nh_ = 0;
     g_->fillScreen(col::BG);
     drawBackBtn();
-    addHit({6, 3, 78, 29}, A_BACK);
+    addHit({0, 0, 124, 40}, A_BACK);
     labelC(g_, assets::L_LK_TITLE, 240, 8, col::TEXT, col::BG);
-    char t[8];
-    int cm = clockMinutes();
-    snprintf(t, sizeof t, "%02d:%02d", cm / 60, cm % 60);
-    numR(g_, assets::NUM_S, t, 470, 10, col::MUTED, col::BG);
+    drawClockR(470, 10, col::MUTED);
     g_->drawFastHLine(0, 35, SCR_W, col::BORDER);
     static const uint16_t TL[LT_COUNT] = {assets::L_LK_T_OVER, assets::L_LK_T_TABLES, assets::L_LK_T_LAYOUT,
                                         assets::L_LK_T_DTC, assets::L_LK_T_ANALYZE};
