@@ -10,7 +10,7 @@ export const DEVICE_HOSTED = typeof document !== 'undefined' && !!document.query
 export function handleScanned(ctx, text) {
   const info = parsePairing(text);
   if (!info) {
-    ctx.toast(/^WIFI:/.test(text) ? 'Đây là mã vào WiFi: quét bằng máy ảnh của điện thoại, rồi quét mã thứ hai.' : 'Không phải mã ghép nối của Moto ECU', true);
+    ctx.toast(/^WIFI:/.test(text) ? 'Đây là mã vào WiFi: quét bằng máy ảnh của điện thoại, rồi quét mã thứ hai.' : 'Không phải mã ghép nối của MOTRIX', true);
     return false;
   }
   remember(info);

@@ -61,6 +61,6 @@ export function buildReport({ now = Date.now(), vehicle = null, model = null, ge
     date: fmtDateTime(now),
     simulated: isSimData(hello, link),
     sections,
-    footer: 'Tạo bằng Moto ECU Master. Thiết bị chỉ đọc dữ liệu, không ghi hay xóa gì trong ECU.',
+    footer: 'Tạo bằng MOTRIX. Thiết bị chỉ đọc dữ liệu, không ghi hay xóa gì trong ECU.',
   };
 }

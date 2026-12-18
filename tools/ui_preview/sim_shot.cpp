@@ -23,6 +23,14 @@ static int fails = 0;
 static void check(bool ok, const char* what) { if (!ok) { fails++; printf("FAIL: %s\n", what); } else printf("ok: %s\n", what); }
 static ui::Config& cfg() { return S.app->cfg; }
 static int page() { return sim_page(); }
+static void skipSplash() { if (page() == App::P_SPLASH) tap(240, 160); }   // sau khoi dong lai co man chao: cham de bo qua
+static uint32_t px(int x, int y) { const uint8_t* o = sim_rgba() + (y * ui::SCR_W + x) * 4; return ((uint32_t)o[0] << 16) | ((uint32_t)o[1] << 8) | o[2]; }
+static bool near(uint32_t a, uint32_t b, int tol = 10) {
+  return abs((int)((a >> 16) & 255) - (int)((b >> 16) & 255)) <= tol && abs((int)((a >> 8) & 255) - (int)((b >> 8) & 255)) <= tol &&
+         abs((int)(a & 255) - (int)(b & 255)) <= tol;
+}
+static bool sheetShown() { return near(px(420, 100), ui::col::CARD_TOP); }   // hộp điều khoản nổi
+static bool nudgeShown() { return near(px(250, 125), ui::col::CARD_TOP); }   // thanh nhắc WiFi che thẻ "Chuẩn bị"
 
 // bàn phím: chạm vào phím theo ký tự ở lớp chữ thường
 static void key(char c) {
@@ -43,6 +51,35 @@ int main(int argc, char** argv) {
   std::string out = argc > 1 ? argv[1] : ".";
   sim_init(g_now);
   run(500);
+  // ---- mở máy: màn chào → màn hình mở đầu → hộp điều khoản nổi lên; phải xem hết 3 trang mới đồng ý được ----
+  save(out, "00a_splash");
+  check(page() == App::P_SPLASH, "mo may -> man chao");
+  run(600); save(out, "00a2_splash");
+  run(450); save(out, "00a3_splash");
+  check(page() == App::P_SPLASH, "man chao con dang chay (thanh tien trinh)");
+  run(1100);
+  check(page() == App::P_HOME && !sheetShown(), "het man chao -> man hinh mo dau, hop dieu khoan chua noi");
+  save(out, "00b_home_first");
+  run(1000); save(out, "00c_home_sheet");
+  check(sheetShown() && cfg().termsVer == 0, "chua dong y dieu khoan -> hop dieu khoan noi len");
+  tap(420, 100);
+  check(page() == App::P_HOME, "cham ngoai nut tren hop -> khong lam gi");
+  tap(337, 195); save(out, "00d_terms_first");
+  check(page() == App::P_TERMS && cfg().termsVer == 0, "Doc dieu khoan -> mo cac dieu");
+  tap(45, 17);
+  check(page() == App::P_HOME, "Quay lai tu dieu khoan -> man hinh mo dau");
+  run(1000);
+  check(sheetShown(), "chua dong y -> hop noi lai");
+  tap(337, 195);
+  tap(140, 295);
+  check(page() == App::P_TERMS && cfg().termsVer == 0, "chua xem het -> bam dong y khong co tac dung");
+  tap(453, 295); save(out, "00e_terms_first2");
+  tap(140, 295);
+  check(cfg().termsVer == 0, "moi toi trang 2 -> van chua dong y duoc");
+  tap(453, 295); save(out, "00f_terms_first3");
+  tap(140, 295);
+  check(page() == App::P_HOME && cfg().termsVer == 1, "xem het + Toi da doc va dong y -> man hinh mo dau, luu phien ban dieu khoan");
+  run(500);
   save(out, "01_home");
   check(page() == App::P_HOME, "khoi dong o man hinh mo dau");
   check(cfg().demo == 0 && sim_ecu_state() == E_IDLE, "khong tu do ECU, DEMO tat khi khoi dong");
@@ -56,6 +93,31 @@ int main(int argc, char** argv) {
       if (dr > 8 || dg > 4 || db > 8) bad++;
     }
   check(bad == 0, "RGBA khop readPixelRGB cua LovyanGFX");
+
+  // ---- thanh nhắc WiFi: chỉ hiện sau 3 giây nhàn rỗi; [Kết nối] → màn hình cam kết ----
+  check(!nudgeShown(), "chua nhan roi 3 giay -> chua hien thanh nhac WiFi");
+  run(3500); save(out, "01b_nudge");
+  check(nudgeShown(), "nhan roi > 3 giay, chua vao WiFi -> hien thanh nhac");
+  tap(250, 125);
+  check(page() == App::P_HOME, "cham vao than thanh nhac khong lam gi");
+  tap(338, 106); save(out, "01c_consent");
+  check(page() == App::P_CONSENT && cfg().consent == 0, "Ket noi -> man hinh cam ket, chua tick");
+  tap(240, 130); save(out, "01c2_consent_detail");
+  check(near(px(440, 70), ui::col::CARD_TOP), "bam Xem chi tiet -> mo danh sach dieu duoc thu thap");
+  tap(380, 226);
+  check(near(px(440, 70), ui::col::BG), "Da hieu -> dong chi tiet");
+  tap(240, 227);
+  check(page() == App::P_CONSENT && cfg().consent == 0, "chua tick -> Ket noi & dong gop khong bam duoc");
+  tap(30, 182); save(out, "01d_consent_tick");
+  tap(240, 227);
+  check(page() == App::P_NET && cfg().consent == 2 && cfg().consentVer == 1, "da tick -> luu cam ket (phien ban), sang trang WiFi");
+  tap(45, 17);
+  check(page() == App::P_HOME, "Quay lai -> man hinh mo dau");
+  run(3500);
+  check(nudgeShown(), "chua dong WiFi -> thanh nhac van con");
+  tap(428, 106);
+  run(3500);
+  check(!nudgeShown(), "De sau -> khong nhac lai cho luot khoi dong nay");
 
   // ---- chọn xe ----
   tap(370, 150); save(out, "02_vehicle_auto");
@@ -146,30 +208,52 @@ int main(int argc, char** argv) {
   tap(435, 17);
   save(out, "17_net_wifi_filled");
   check(strcmp(S.app->netInfo().ssid, "") == 0, "chua ap dung: cau hinh that chua doi");
-  tap(309, 293);                         // Áp dụng và khởi động lại
-  save(out, "18_rebooting");
+  tap(309, 293);                         // Áp dụng (WiFi: áp dụng ngay, không khởi động lại)
+  save(out, "18_applying");
+  check(page() == App::P_NET && S.net.wifiState == ui::NWS_CONNECTING && strcmp(S.net.ssid, "home") == 0, "ap dung WiFi nha -> khong khoi dong lai, dang vao mang");
   run(3200);
-  check(page() == App::P_HOME && strcmp(S.net.ssid, "home") == 0 && S.net.wifi == ui::NWM_STA, "ap dung -> khoi dong lai -> WiFi nha 'home'");
+  check(page() == App::P_NET && S.net.wifi == ui::NWM_STA, "van o trang Thiet bi (khong man chao)");
   check(S.net.wifiState == ui::NWS_OK && strcmp(S.net.ip, "192.168.1.57") == 0, "WiFi vao mang co dia chi IP");
+  save(out, "18b_applied");
+  tap(45, 17);
+  check(page() == App::P_HOME, "Quay lai -> man hinh mo dau");
   save(out, "19_home_after");
 
   // ---- ghép nối bằng QR, đường truyền thay đổi ----
   tap(371, 294); save(out, "20_pair_two_qr");
   check(page() == App::P_NET, "nut Ghep noi -> trang Thiet bi");
   tap(330, 56); save(out, "21_net_info");
+  // điều khoản sử dụng: mở từ tab Thông tin, 3 trang, Quay lại về đúng tab
+  tap(120, 285); save(out, "21a_terms1");
+  check(page() == App::P_TERMS, "nut Dieu khoan -> trang Dieu khoan");
+  tap(453, 295); save(out, "21b_terms2");
+  tap(453, 295); save(out, "21c_terms3");
+  tap(453, 295);
+  tap(413, 295); tap(413, 295);
+  check(page() == App::P_TERMS, "chuyen trang dieu khoan khong thoat trang");
+  tap(45, 17);
+  check(page() == App::P_NET, "Quay lai tu Dieu khoan -> tab Thong tin");
   tap(45, 17);
   // WiFi tự phát có hai mã QR (WiFi + trang)
-  tap(371, 250); tap(370, 143); tap(309, 293); run(3200);
-  check(S.net.wifi == ui::NWM_AP && S.net.wifiQr[0], "WiFi tu phat -> co ma QR vao WiFi");
-  tap(371, 294); save(out, "22_pair_ap");
+  tap(371, 250); tap(370, 143); tap(309, 293); run(1000);
+  check(page() == App::P_NET && S.net.wifi == ui::NWM_AP && S.net.wifiQr[0], "WiFi tu phat -> ap dung ngay, co ma QR vao WiFi");
+  tap(237, 56); save(out, "22_pair_ap");
+  tap(45, 17);
+  // Bluetooth cũng áp dụng ngay (ngừng quảng bá + ngắt máy đang nối), không khởi động lại
+  tap(302, 250); tap(380, 99); tap(309, 293); run(1200);
+  check(page() == App::P_NET && !S.net.ble, "tat Bluetooth -> ap dung ngay, khong khoi dong lai");
+  save(out, "22b_ble_off");
+  tap(438, 99); tap(309, 293); run(600);
+  check(page() == App::P_NET && S.net.ble, "bat lai Bluetooth ngay");
   tap(45, 17);
   // đổi mã ghép nối cần bấm hai lần
   tap(371, 294);
   char key0[10]; snprintf(key0, sizeof key0, "%s", S.net.key);
   tap(403, 295); save(out, "23_pair_confirm");
   check(strcmp(S.net.key, key0) == 0, "bam lan 1 chi hoi xac nhan");
-  tap(403, 295); run(3200);
-  check(strcmp(S.net.key, key0) != 0, "bam lan 2 -> doi ma ghep noi");
+  tap(403, 295); run(300);
+  check(page() == App::P_NET && strcmp(S.net.key, key0) != 0, "bam lan 2 -> doi ma ghep noi ngay, khong khoi dong lai");
+  tap(45, 17);
 
   // ---- trang Lưu trữ ----
   tap(371, 294);                         // về trang Thiết bị (tab Ghép nối)
@@ -205,6 +289,39 @@ int main(int argc, char** argv) {
   check(g_veh.empty() && g_unm.empty() && S.stv.nVeh == 0 && S.stv.veh == 0, "xoa sach lan 2 -> het du lieu");
   g_stOnSd = false; stSeed(); run(3100); save(out, "31_store_flash");
   check(!S.stv.onSd && S.stv.totalMb == 320, "khong the SD: hien bo nho trong chip");
+
+  // ---- đặt về cài đặt gốc: hỏi xác nhận; Hủy không đổi gì; Đặt lại xóa cấu hình + WiFi, điều khoản hiện lại ----
+  tap(330, 56);
+  tap(350, 285); save(out, "32a_reset_ask");
+  tap(76, 217);
+  check(cfg().termsVer == 1 && cfg().consent == 2, "Huy -> khong dat lai");
+  tap(350, 285);
+  tap(360, 217); save(out, "32b_reset_rebooting");
+  run(3500); save(out, "32c_after_reset");
+  check(page() == App::P_SPLASH && cfg().termsVer == 0 && cfg().consent == 0 && S.net.ssid[0] == 0, "Dat lai -> xoa dong y + WiFi, khoi dong lai o man chao");
+  tap(240, 160);
+  check(page() == App::P_HOME, "cham de bo qua man chao");
+  run(1000); save(out, "32d_sheet_again");
+  check(sheetShown(), "sau khi dat lai: dieu khoan hien lai");
+
+  // ---- giao diện sáng: Cài đặt → Giao diện → Sáng; mọi màn hình đổi màu, đổi lại về tối được ----
+  tap(337, 195); tap(453, 295); tap(453, 295); tap(140, 295);   // đồng ý điều khoản cho hộp nổi không che
+  check(page() == App::P_HOME && cfg().termsVer == 1, "dong y dieu khoan lai");
+  tap(455, 17);
+  check(page() == App::P_SET, "banh rang -> Cai dat");
+  save(out, "40_settings_dark");
+  check(cfg().light == 0, "mac dinh giao dien toi");
+  tap(431, 162);
+  check(cfg().light == 1 && ui::col::isLight && near(px(5, 150), ui::col::BG), "chon Sang -> doi mau toan man hinh");
+  save(out, "41_settings_light");
+  tap(45, 17); run(100); save(out, "42_home_light");
+  tap(302, 250); run(100); save(out, "43_net_light");
+  tap(45, 17);
+  S.app->afterReboot(); run(500); save(out, "44_splash_light_a"); run(800); save(out, "44_splash_light_b"); run(1200);
+  skipSplash();
+  tap(455, 17); tap(380, 162);
+  check(cfg().light == 0 && !ui::col::isLight, "chon Toi -> ve lai giao dien toi");
+  save(out, "45_settings_back_dark");
 
   printf("%s (%d loi)\n", fails ? "SIM CHECK FAIL" : "SIM CHECK OK", fails);
   return fails ? 1 : 0;

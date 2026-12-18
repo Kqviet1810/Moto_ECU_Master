@@ -21,5 +21,8 @@ struct DevHooks {
 };
 void devlinkStart(const DevHooks& h);   // không làm gì nếu DevLink đang tắt hoặc chưa có đường mạng nào
 bool devlinkRunning();
+// Bật/tắt theo cấu hình hiện tại KHÔNG khởi động lại: mở/đóng cổng 3333 (tác vụ tạo ở lần bật đầu, sau đó chỉ nằm chờ). Gọi từ luồng link.
+void devlinkApply();
+void devlinkKick();   // ngắt phiên đang nối (ví dụ sau khi đổi mã DevLink)
 
 }  // namespace moto

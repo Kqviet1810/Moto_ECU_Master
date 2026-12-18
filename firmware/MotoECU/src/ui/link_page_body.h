@@ -6,14 +6,14 @@
   // ---- nút chữ ----
   void linkButton(Rect r, uint16_t lbl, Act a, int arg, uint32_t edge, bool enabled) {
     using namespace draw;
-    g_->fillRoundRect(r.x, r.y, r.w, r.h, 5, col::CARD);
-    g_->drawRoundRect(r.x, r.y, r.w, r.h, 5, enabled ? edge : col::BORDER);
+    g_->fillRoundRect(r.x, r.y, r.w, r.h, 10, col::CARD);
+    g_->drawRoundRect(r.x, r.y, r.w, r.h, 10, enabled ? edge : col::BORDER);
     labelIn(g_, lbl, r, enabled ? col::TEXT : col::DIM, col::CARD);
     if (enabled) addHit(r, a, arg);
   }
   void asciiBox(Rect r, const char* txt, bool dim) {
     using namespace draw;
-    g_->fillRoundRect(r.x, r.y, r.w, r.h, 5, col::CARD);
+    g_->fillRoundRect(r.x, r.y, r.w, r.h, 10, col::CARD);
     asciiC(g_, assets::ASC_M, txt, r.x + r.w / 2, r.y + (r.h - assets::ASC_M.h) / 2, dim ? col::DIM : col::TEXT, col::CARD);
   }
   void toggleSwitch(int x, int y, bool on) {
@@ -69,7 +69,7 @@
     // biểu ngữ trạng thái
     static const uint16_t SL[5] = {assets::L_LS_IDLE, assets::L_LS_PROBING, assets::L_LS_CONN, assets::L_LS_LOST,
                                   assets::L_LS_FAILED};
-    static const uint32_t SC[5] = {col::DIM, col::WARN, col::GOOD, col::WARN, col::BAD};
+    const uint32_t SC[5] = {col::DIM, col::WARN, col::GOOD, col::WARN, col::BAD};
     g_->fillCircle(22, 91, 6, SC[st]);
     labelAt(g_, SL[st], 36, 82, col::TEXT, col::BG);
     if (L.present && L.simulated) {
@@ -202,8 +202,8 @@
                      {assets::L_TB_SILENT, L.nSilent, col::WARN}, {assets::L_TB_BAD, L.nBad, col::BAD}};
     for (int i = 0; i < 4; i++) {
       Rect r = {(int16_t)(14 + i * 114), 80, 108, 46};
-      g_->fillRoundRect(r.x, r.y, r.w, r.h, 6, col::CARD);
-      g_->drawRoundRect(r.x, r.y, r.w, r.h, 6, col::BORDER);
+      g_->fillRoundRect(r.x, r.y, r.w, r.h, 11, col::CARD);
+      g_->drawRoundRect(r.x, r.y, r.w, r.h, 11, col::BORDER);
       g_->fillCircle(r.x + 12, r.y + 12, 4, C[i].c);
       labelAt(g_, C[i].lbl, r.x + 22, r.y + 6, col::MUTED, col::CARD);
       char s[8];
@@ -219,8 +219,8 @@
       for (int i = 0; i < shown; i++) {
         Rect r = {(int16_t)(8 + (i % 6) * 78), (int16_t)(152 + (i / 6) * 28), 74, 24};
         bool prim = (L.listId[i] == L.primaryTable) && L.primaryTable != 0;
-        g_->fillRoundRect(r.x, r.y, r.w, r.h, 5, col::CARD);
-        g_->drawRoundRect(r.x, r.y, r.w, r.h, 5, prim ? col::ACCENT : col::BORDER);
+        g_->fillRoundRect(r.x, r.y, r.w, r.h, 10, col::CARD);
+        g_->drawRoundRect(r.x, r.y, r.w, r.h, 10, prim ? col::ACCENT : col::BORDER);
         char s[12];
         snprintf(s, sizeof s, "%02X : %u", L.listId[i], L.listLen[i]);
         asciiC(g_, assets::ASC_M, s, r.x + r.w / 2, r.y + (r.h - assets::ASC_M.h) / 2, col::TEXT, col::CARD);
@@ -264,7 +264,7 @@
       else { vl = assets::L_VD_NONE; note = assets::L_VD_NOTE_NONE; vc = col::BAD; }
     }
     Rect br = {14, 80, 452, 32};
-    g_->fillRoundRect(br.x, br.y, br.w, br.h, 6, col::CARD);
+    g_->fillRoundRect(br.x, br.y, br.w, br.h, 11, col::CARD);
     g_->fillRoundRect(br.x, br.y, 5, br.h, 2, vc);
     labelAt(g_, vl, br.x + 16, br.y + (br.h - label(vl).h) / 2, col::TEXT, col::CARD);
     if (note) labelAt(g_, note, 14, 118, col::MUTED, col::BG);
@@ -302,8 +302,8 @@
     const bool live = (L.present && L.state == LS_CONNECTED);
     for (int c = 0; c < 2; c++) {
       Rect r = {(int16_t)(14 + c * 234), 80, 218, 152};
-      g_->fillRoundRect(r.x, r.y, r.w, r.h, 6, col::CARD);
-      g_->drawRoundRect(r.x, r.y, r.w, r.h, 6, col::BORDER);
+      g_->fillRoundRect(r.x, r.y, r.w, r.h, 11, col::CARD);
+      g_->drawRoundRect(r.x, r.y, r.w, r.h, 11, col::BORDER);
       labelAt(g_, c == 0 ? assets::L_DT_CUR : assets::L_DT_STO, r.x + 14, r.y + 10, col::MUTED, col::CARD);
       uint8_t n = c == 0 ? L.nDtcCur : L.nDtcSto;
       if (!L.dtcRead || !live) {
@@ -361,8 +361,8 @@
           default: bg = col::CARD; snprintf(bot, sizeof bot, "%02X", c.mn); break;
         }
       }
-      g_->fillRoundRect(r.x, r.y, r.w, r.h, 4, bg);
-      g_->drawRoundRect(r.x, r.y, r.w, r.h, 4, edge);
+      g_->fillRoundRect(r.x, r.y, r.w, r.h, 9, bg);
+      g_->drawRoundRect(r.x, r.y, r.w, r.h, 9, edge);
       asciiC(g_, assets::ASC_S, top, r.x + r.w / 2, r.y + 5, have ? col::MUTED : col::DIM, bg);
       if (bot[0]) asciiC(g_, assets::ASC_S, bot, r.x + r.w / 2, r.y + 22, col::TEXT, bg);
     }

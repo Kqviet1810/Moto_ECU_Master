@@ -54,7 +54,9 @@ static const char kCapable[] = "MOTO-DEVLINK-CAPABLE";
 static const uint16_t kPort = 3333;
 static const uint32_t kIdleMs = 60000;
 static DevHooks g_hooks;
-static bool g_running = false;
+static bool g_hooksSet = false;
+static volatile bool g_running = false, g_want = false, g_kick = false;
+static TaskHandle_t g_task = nullptr;
 
 struct TcpIo : dev::Io {
   WiFiClient c;
@@ -139,11 +141,33 @@ static void devTask(void*) {
   static dev::Session session(target, rx);
   static uint8_t buf[1460];
   static TcpIo io;
-  WiFiServer server(kPort);
-  server.begin();
-  server.setNoDelay(true);
+  static WiFiServer server(kPort);
+  bool open = false;
   uint32_t lastRx = 0;
   for (;;) {
+    // Mở cổng chỉ khi DevLink bật VÀ đã có ngăn xếp mạng (mở khi chưa có sẽ lỗi); WiFi tắt/bật lúc chạy cũng tự theo.
+    const bool want = g_want && (wifiRunning() || g_hooks.usbNet);
+    if (want != open) {
+      open = want;
+      if (open) {
+        server.begin();
+        server.setNoDelay(true);
+        g_running = true;
+        console().println("[DEV] DevLink mo o cong 3333 (go \":dev\" de xem ma)");
+      } else {
+        session.close();
+        io.c.stop();
+        server.end();
+        g_running = false;
+        console().println("[DEV] DevLink da dong");
+      }
+    }
+    if (g_kick) { g_kick = false; session.close(); io.c.stop(); }
+    if (!open) {
+      while (target.stPoll((char*)buf, sizeof buf) > 0) {}
+      vTaskDelay(pdMS_TO_TICKS(100));
+      continue;
+    }
     WiFiClient incoming = server.available();
     if (incoming) {
       if (io.c && io.c.connected() && session.authed()) {
@@ -199,12 +223,21 @@ static void devTask(void*) {
   }
 }
 
+void devlinkApply() {
+  if (!g_hooksSet) return;
+  const bool on = devConfig().devlink;
+  g_want = on;
+  if (on && !g_task && xTaskCreatePinnedToCore(devTask, "devlink", 8192, nullptr, 2, &g_task, 0) != pdPASS) {
+    g_task = nullptr;
+    console().println("[DEV] LOI: khong tao duoc tac vu DevLink");
+  }
+  wifiSetDevlinkAdvert(on);
+}
+void devlinkKick() { g_kick = true; }
 void devlinkStart(const DevHooks& h) {
-  DevConfig& c = devConfig();
-  if (!c.devlink || (!wifiRunning() && !h.usbNet)) return;   // chưa có ngăn xếp mạng thì không được mở cổng
   g_hooks = h;
-  g_running = xTaskCreatePinnedToCore(devTask, "devlink", 8192, nullptr, 2, nullptr, 0) == pdPASS;
-  if (g_running) console().println("[DEV] DevLink mo o cong 3333 (go \":dev\" de xem ma)");
+  g_hooksSet = true;
+  devlinkApply();
 }
 
 bool devlinkRunning() { return g_running; }
@@ -212,6 +245,8 @@ bool devlinkRunning() { return g_running; }
 #else
 void devlinkStart(const DevHooks&) {}
 bool devlinkRunning() { return false; }
+void devlinkApply() {}
+void devlinkKick() {}
 #endif
 
 }  // namespace moto

@@ -49,7 +49,7 @@ struct Sim {
   uint32_t stBuilt = 0;
   char apPass[12] = "r3v7k9xw";
   char staPass[65] = "";
-  uint32_t rebootAt = 0, netStart = 0;
+  uint32_t rebootAt = 0, netStart = 0, wifiAt = 0;
   ui::Rect dirtyOut[8];
   int nDirtyOut = 0;
   bool started = false;
@@ -172,7 +172,7 @@ void deriveNet(uint32_t now) {
     n.psramTotal = 2u * 1024 * 1024;
     n.ble = true;
   }
-  n.wifiState = n.wifi == ui::NWM_OFF ? ui::NWS_OFF : (n.wifi == ui::NWM_AP ? ui::NWS_AP : (n.ssid[0] ? ui::NWS_OK : ui::NWS_FAIL));
+  n.wifiState = n.wifi == ui::NWM_OFF ? ui::NWS_OFF : (n.wifi == ui::NWM_AP ? ui::NWS_AP : (n.ssid[0] ? ((S.wifiAt && now - S.wifiAt < 1500) ? ui::NWS_CONNECTING : ui::NWS_OK) : ui::NWS_FAIL));
   snprintf(n.ip, sizeof n.ip, "%s", n.wifiState == ui::NWS_AP ? "192.168.4.1" : (n.wifiState == ui::NWS_OK ? "192.168.1.57" : ""));
   const char* pub = "https://kqviet1810.github.io/Moto_ECU_Master/";
   if (n.wifi == ui::NWM_OFF) snprintf(n.pairUrl, sizeof n.pairUrl, "%s#/pair/n=%s&k=%s", pub, n.name, n.key);
@@ -305,19 +305,27 @@ SIM_API int sim_loop(uint32_t now) {
   // việc ở trang Thiết bị và kết nối (thiết bị thật: net_service ghi NVS rồi khởi động lại)
   ui::NetEdit ed;
   if (app.takeNetApply(ed)) {
+    const bool needReboot = ed.usb >= 0 && ed.usb != S.net.usb;
+    const bool wifiChg = (ed.wifi >= 0 && ed.wifi != S.net.wifi) || ed.hasSsid || ed.hasPass;
     if (ed.ble >= 0) S.net.ble = ed.ble != 0;
     if (ed.wifi >= 0) S.net.wifi = (uint8_t)ed.wifi;
     if (ed.usb >= 0) S.net.usb = (uint8_t)ed.usb;
     if (ed.devlink >= 0) S.net.devlink = ed.devlink != 0;
     if (ed.hasSsid) snprintf(S.net.ssid, sizeof S.net.ssid, "%s", ed.ssid);
     if (ed.hasPass) snprintf(S.staPass, sizeof S.staPass, "%s", ed.pass);
+    if (needReboot) S.rebootAt = now + 2500;   // như thiết bị thật: chỉ cổng USB khởi động lại; WiFi / DevLink / Bluetooth áp dụng ngay
+    else if (wifiChg) S.wifiAt = now;
+  }
+  if (app.takeFactoryReset()) {   // như thiết bị thật: xóa WiFi + mã ghép nối, khởi động lại → hiện điều khoản
+    S.net.ssid[0] = 0;
+    S.staPass[0] = 0;
+    S.net.wifi = ui::NWM_OFF;
     S.rebootAt = now + 2500;
   }
   if (app.takeNetNewKey()) {
     static const char* const KEYS[] = {"B4H9T6WZ", "N2D8F5KC", "Q8M4X2TN"};
     static int ki = 0;
-    snprintf(S.net.key, sizeof S.net.key, "%s", KEYS[ki++ % 3]);
-    S.rebootAt = now + 2500;
+    snprintf(S.net.key, sizeof S.net.key, "%s", KEYS[ki++ % 3]);   // áp dụng ngay, không khởi động lại
   }
   if (S.rebootAt && now >= S.rebootAt) {   // "khởi động lại": phiên ECU mất, giao diện về màn hình mở đầu, cấu hình giữ nguyên
     S.rebootAt = 0;

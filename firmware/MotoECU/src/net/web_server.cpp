@@ -123,9 +123,11 @@ static void onClose(httpd_handle_t, int fd) {
 bool webStart(const WsEvents& ev, uint32_t usbNetIp) {
   g_ev = ev;
   g_usbIp = usbNetIp;
-  g_jobs = (Job*)ps_calloc(kJobs, sizeof(Job));
+  if (g_srv) return true;
+  if (!g_jobs) g_jobs = (Job*)ps_calloc(kJobs, sizeof(Job));
   if (!g_jobs) g_jobs = (Job*)calloc(kJobs, sizeof(Job));
   if (!g_jobs) return false;
+  for (int i = 0; i < kJobs; i++) g_jobs[i].busy = false;
   httpd_config_t c = HTTPD_DEFAULT_CONFIG();
   c.max_open_sockets = kMaxSockets;
   c.lru_purge_enable = true;          // trình duyệt mở nhiều kết nối để tải tệp: đóng cái lâu không dùng
@@ -181,11 +183,24 @@ bool webSend(int fd, const uint8_t* d, size_t n, bool droppable) {
   return true;
 }
 
+// httpd_stop đóng mọi kết nối và gọi onClose (g_srv còn nguyên lúc đó nên vẫn báo được WebSocket nào đã đóng).
+void webStop() {
+  if (!g_srv) return;
+  httpd_stop(g_srv);
+  g_srv = nullptr;
+  if (g_jobs) for (int i = 0; i < kJobs; i++) g_jobs[i].busy = false;   // việc gửi đang xếp hàng đã bị hủy
+}
+bool webRunning() { return g_srv != nullptr; }
+void webClose(int fd) { if (g_srv) httpd_sess_trigger_close(g_srv, fd); }
+
 }  // namespace moto
 
 #else
 namespace moto {
 bool webStart(const WsEvents&, uint32_t) { return false; }
 bool webSend(int, const uint8_t*, size_t, bool) { return false; }
+void webStop() {}
+bool webRunning() { return false; }
+void webClose(int) {}
 }  // namespace moto
 #endif

@@ -7,12 +7,11 @@
   // ---------------------------------------------------------------- tiện ích dùng chung ----------
   static const char* modelName(uint8_t m) { return m == 1 ? "Air Blade" : (m == 2 ? "Vision" : ""); }
 
-  void drawSubHeader(uint16_t titleLbl) {
+  void drawSubHeader(uint16_t titleLbl, bool back = true) {
     using namespace draw;
     nh_ = 0;
     g_->fillScreen(col::BG);
-    drawBackBtn();
-    addHit({6, 3, 78, 29}, A_BACK);
+    if (back) { drawBackBtn(); addHit({6, 3, 78, 29}, A_BACK); }
     labelC(g_, titleLbl, 240, 8, col::TEXT, col::BG);
     char t[8];
     int cm = clockMinutes();
@@ -28,12 +27,12 @@
   // nút chọn nhiều ngả (n = 2..4)
   void segN(Rect r, const SegOpt* o, int n, int sel, Act a) {
     using namespace draw;
-    g_->fillRoundRect(r.x, r.y, r.w, r.h, 5, col::TRACK);
+    g_->fillRoundRect(r.x, r.y, r.w, r.h, 10, col::TRACK);
     int w = r.w / n;
     for (int i = 0; i < n; i++) {
       Rect ri = {(int16_t)(r.x + i * w), r.y, (int16_t)(i == n - 1 ? r.w - i * w : w), r.h};
       bool on = (i == sel);
-      if (on) g_->fillRoundRect(ri.x + 2, ri.y + 2, ri.w - 4, ri.h - 4, 4, col::ACCENT);
+      if (on) g_->fillRoundRect(ri.x + 2, ri.y + 2, ri.w - 4, ri.h - 4, 9, col::ACCENT);
       uint32_t fg = on ? col::ON_ACCENT : col::MUTED, bg = on ? col::ACCENT : col::TRACK;
       if (o[i].txt) asciiC(g_, assets::ASC_M, o[i].txt, ri.x + ri.w / 2, ri.y + (ri.h - assets::ASC_M.h) / 2, fg, bg);
       else labelIn(g_, o[i].lbl, ri, fg, bg);
@@ -42,13 +41,13 @@
   }
   void chip(Rect r, const char* txt, uint16_t lbl, bool sel, Act a, int arg) {
     using namespace draw;
-    g_->fillRoundRect(r.x, r.y, r.w, r.h, 6, sel ? col::ACCENT : col::TRACK);
+    g_->fillRoundRect(r.x, r.y, r.w, r.h, 11, sel ? col::ACCENT : col::TRACK);
     uint32_t fg = sel ? col::ON_ACCENT : col::TEXT, bg = sel ? col::ACCENT : col::TRACK;
     if (txt) asciiC(g_, assets::ASC_M, txt, r.x + r.w / 2, r.y + (r.h - assets::ASC_M.h) / 2, fg, bg);
     else labelIn(g_, lbl, r, fg, bg);
     addHit(r, a, arg);
   }
-  void card(Rect r, uint32_t edge = col::BORDER, int rad = 8) {
+  void card(Rect r, uint32_t edge = col::BORDER, int rad = 12) {
     g_->fillRoundRect(r.x, r.y, r.w, r.h, rad, col::CARD);
     g_->drawRoundRect(r.x, r.y, r.w, r.h, rad, edge);
   }
@@ -62,7 +61,10 @@
     dSsid_[0] = dPass_[0] = 0;
     pairConfirm_ = false;
   }
+  // Chỉ đổi cổng USB mới phải khởi động lại; WiFi, DevLink và Bluetooth áp dụng ngay.
+  bool netNeedsReboot() const { return dUsb_ != (int8_t)net_.usb; }
   bool netDirty() const {
+    if (applyAt_ && nowMs_ - applyAt_ < 1000) return false;   // vừa áp dụng ngay: chờ trạng thái thật cập nhật
     return dBle_ != (net_.ble ? 1 : 0) || dWifi_ != (int8_t)net_.wifi || dUsb_ != (int8_t)net_.usb || dDev_ != (net_.devlink ? 1 : 0) ||
            dSsidSet_ || dPassSet_;
   }
@@ -80,12 +82,14 @@
     h = h * 31u + cfg.hintYear;
     h = h * 31u + cfg.hintModel;
     h = h * 31u + (uint32_t)(net_.present + net_.ble * 2 + net_.wifi * 4 + net_.usb * 16 + net_.wifiState * 64);
+    h = h * 31u + (nudgeVisible() ? 1u : 0u) + (sheetVisible() ? 2u : 0u);
     return h;
   }
   uint32_t netSig() const {
     uint32_t h = 2166136261u;
     auto mix = [&h](uint32_t v) { h = (h ^ v) * 16777619u; };
     mix(net_.present); mix(net_.ble); mix(net_.devlink); mix(net_.wifi); mix(net_.usb); mix(net_.wifiState); mix(net_.passSet);
+    for (const char* p = net_.key; *p; p++) mix((uint8_t)*p);   // đổi mã ghép nối không khởi động lại: phải vẽ lại mã QR
     for (const char* p = net_.ip; *p; p++) mix((uint8_t)*p);
     if (page_ == P_NET && netTab_ == NT_INFO) {
       mix(net_.heap / 1024); mix(net_.heapMin / 1024); mix(net_.psram / 1024); mix(net_.uptime); mix(net_.clients);
@@ -141,7 +145,7 @@
     // nút BẮT ĐẦU
     {
       Rect b = {8, 204, 254, 58};
-      g_->fillRoundRect(b.x, b.y, b.w, b.h, 9, col::ACCENT);
+      g_->fillRoundRect(b.x, b.y, b.w, b.h, 13, col::ACCENT);
       const assets::Mask& m = label(assets::L_HM_START);
       int total = 20 + 10 + m.w, x0 = b.x + (b.w - total) / 2;
       iconAt(g_, assets::I_PLAY, x0, b.y + (b.h - 20) / 2, col::ON_ACCENT, col::ACCENT);
@@ -157,15 +161,17 @@
     }
 
     // minh hoạ xe
-    g_->pushImage(270 + (202 - assets::VISION_W) / 2, 44, assets::VISION_W, assets::VISION_H,
-                  reinterpret_cast<const lgfx::rgb565_t*>(assets::vision_pixels));
+    {   // logo MOTRIX: chữ M + bóng xe, tên bên dưới
+      const uint32_t lc[4] = {col::TEXT, col::ACCENT, col::SIL, col::MUTED};
+      cimg(g_, brand::MARK_HERO, 371 - brand::MARK_HERO.w / 2, 47, lc, col::BG);
+      cimg(g_, brand::WORD_SMALL, 371 - brand::WORD_SMALL.w / 2, 108, lc, col::BG);
+    }
     // chọn xe
     {
       Rect r = {270, 128, 202, 44};
       card(r);
-      iconAt(g_, assets::I_MOTO, r.x + 10, r.y + 12, col::MUTED, col::CARD);
-      labelAt(g_, assets::L_HM_CAR, r.x + 38, r.y + 6, col::MUTED, col::CARD);
-      drawVehValue(r.x + 38, r.y + 23, col::TEXT, col::CARD);
+      labelAt(g_, assets::L_HM_CAR, r.x + 14, r.y + 6, col::MUTED, col::CARD);
+      drawVehValue(r.x + 14, r.y + 23, col::TEXT, col::CARD);
       iconAt(g_, assets::I_CHEV, r.x + r.w - 28, r.y + 12, col::DIM, col::CARD);
       addHit(r, A_VEH_OPEN);
     }
@@ -198,6 +204,8 @@
       mask(g_, m, r.x + 42, r.y + (r.h - m.h) / 2, col::TEXT, col::CARD);
       addHit(r, A_NET_OPEN, NT_PAIR);
     }
+    if (nudgeVisible()) drawNudge();
+    if (sheetVisible()) drawTermsSheet();
   }
 
   // ---------------------------------------------------------------- chọn xe ----------
@@ -248,9 +256,9 @@
     bool dirty = netDirty(), ok = dirty && netValid();
     linkButton({14, 276, 130, 34}, assets::L_NT_REVERT, A_N_REVERT, 0, col::BORDER, dirty);
     Rect r = {152, 276, 314, 34};
-    g_->fillRoundRect(r.x, r.y, r.w, r.h, 5, ok ? col::ACCENT : col::CARD);
-    g_->drawRoundRect(r.x, r.y, r.w, r.h, 5, ok ? col::ACCENT : col::BORDER);
-    labelIn(g_, assets::L_NT_APPLY, r, ok ? col::ON_ACCENT : col::DIM, ok ? col::ACCENT : col::CARD);
+    g_->fillRoundRect(r.x, r.y, r.w, r.h, 10, ok ? col::ACCENT : col::CARD);
+    g_->drawRoundRect(r.x, r.y, r.w, r.h, 10, ok ? col::ACCENT : col::BORDER);
+    labelIn(g_, netNeedsReboot() ? assets::L_NT_APPLY : assets::L_NT_APPLY_NOW, r, ok ? col::ON_ACCENT : col::DIM, ok ? col::ACCENT : col::CARD);
     if (ok) addHit(r, A_N_APPLY);
   }
 
@@ -266,6 +274,7 @@
       addHit(r, A_NTAB, i);
     }
     g_->drawFastHLine(0, 73, SCR_W, col::BORDER);
+    if (resetAsk_ && netTab_ == NT_INFO) { drawResetConfirm(); return; }   // hộp xác nhận hiện riêng, không đè lên thông tin
     switch (netTab_) {
       case NT_LINKS: drawNetLinks(); break;
       case NT_WIFI: drawNetWifi(); break;
@@ -295,7 +304,7 @@
 
   void fieldBox(Rect r, const char* val, bool secret, bool saved) {
     using namespace draw;
-    card(r, col::BORDER, 6);
+    card(r, col::BORDER, 11);
     if (val[0]) {
       char b[66];
       if (secret) { size_t n = strlen(val); if (n > 64) n = 64; memset(b, '*', n); b[n] = 0; }
@@ -313,7 +322,7 @@
     using namespace draw;
     // trạng thái thực tế của WiFi
     static const uint16_t SL[5] = {assets::L_NT_W_OFF, assets::L_NT_W_AP, assets::L_NT_W_CONN, assets::L_NT_W_OK, assets::L_NT_W_FAIL};
-    static const uint32_t SC[5] = {col::DIM, col::GOOD, col::WARN, col::GOOD, col::BAD};
+    const uint32_t SC[5] = {col::DIM, col::GOOD, col::WARN, col::GOOD, col::BAD};
     uint8_t st = net_.wifiState < 5 ? net_.wifiState : 0;
     if (dWifi_ != NWM_STA) {
       g_->fillCircle(22, 91, 6, SC[st]);
@@ -349,7 +358,7 @@
 
   // mã QR trắng đen có viền trắng (đủ "vùng yên tĩnh" cho camera điện thoại)
   void qrBox(const char* text, int x, int y, int w) {
-    g_->fillRoundRect(x - 6, y - 6, w + 12, w + 12, 6, 0xFFFFFF);
+    g_->fillRoundRect(x - 6, y - 6, w + 12, w + 12, 11, 0xFFFFFF);
     g_->qrcode(text, x, y, w, 1);
   }
 
@@ -381,8 +390,8 @@
     else labelAt(g_, assets::L_NT_P_WARN, 14, 289, col::DIM, col::BG);
     {
       Rect r = {340, 280, 126, 30};
-      g_->fillRoundRect(r.x, r.y, r.w, r.h, 5, col::CARD);
-      g_->drawRoundRect(r.x, r.y, r.w, r.h, 5, pairConfirm_ ? col::BAD : col::BORDER);
+      g_->fillRoundRect(r.x, r.y, r.w, r.h, 10, col::CARD);
+      g_->drawRoundRect(r.x, r.y, r.w, r.h, 10, pairConfirm_ ? col::BAD : col::BORDER);
       labelIn(g_, assets::L_NT_P_NEWKEY, r, pairConfirm_ ? col::BAD : col::TEXT, col::CARD);
       addHit(r, A_N_NEWKEY);
     }
@@ -427,8 +436,8 @@
   }
   void smallBtn(Rect r, uint16_t lbl, const char* txt, uint32_t edge, Act a, int arg, bool enabled = true) {
     using namespace draw;
-    g_->fillRoundRect(r.x, r.y, r.w, r.h, 5, col::CARD);
-    g_->drawRoundRect(r.x, r.y, r.w, r.h, 5, enabled ? edge : col::BORDER);
+    g_->fillRoundRect(r.x, r.y, r.w, r.h, 10, col::CARD);
+    g_->drawRoundRect(r.x, r.y, r.w, r.h, 10, enabled ? edge : col::BORDER);
     uint32_t fg = enabled ? col::TEXT : col::DIM;
     if (txt) asciiC(g_, assets::ASC_M, txt, r.x + r.w / 2, r.y + (r.h - assets::ASC_M.h) / 2, fg, col::CARD);
     else labelIn(g_, lbl, r, fg, col::CARD);
@@ -495,7 +504,7 @@
     if (!stv_.nVeh) { labelAt(g_, assets::L_ST_NOVEH, 14, 222, col::DIM, col::BG); return; }
     for (int i = 0; i < stv_.nVeh; i++) {
       Rect r = {8, (int16_t)(212 + i * 36), 464, 32};
-      card(r, col::BORDER, 6);
+      card(r, col::BORDER, 11);
       const StoreVehRow& v = stv_.vrow[i];
       if (v.id[0] == '-') labelAt(g_, assets::L_ST_UNM, 18, r.y + (r.h - label(assets::L_ST_UNM).h) / 2, col::WARN, col::CARD);
       else ascii(g_, assets::ASC_M, v.name[0] ? v.name : v.id, 18, r.y + (r.h - assets::ASC_M.h) / 2, col::TEXT, col::CARD);
@@ -520,7 +529,7 @@
     for (int i = 0; i < stv_.nSes; i++) {
       const StoreSesRow& s = stv_.srow[i];
       Rect r = {8, (int16_t)(110 + i * 52), 464, 48};
-      card(r, col::BORDER, 6);
+      card(r, col::BORDER, 11);
       char t[24];
       snprintf(t, sizeof t, "#%lu", (unsigned long)s.seq);
       ascii(g_, assets::ASC_M, t, 18, r.y + 8, col::TEXT, col::CARD);
@@ -541,30 +550,199 @@
   void drawStoreConfirm() {
     using namespace draw;
     nh_ = 0;   // chỉ còn hai nút của hộp xác nhận
-    g_->fillRoundRect(30, 104, 420, 124, 10, col::CARD_TOP);
-    g_->drawRoundRect(30, 104, 420, 124, 10, col::BAD);
+    g_->fillRoundRect(30, 104, 420, 124, 14, col::CARD_TOP);
+    g_->drawRoundRect(30, 104, 420, 124, 14, col::BAD);
     labelC(g_, stConfirm_ == 4 ? assets::L_ST_SURE2 : (stConfirm_ == 3 ? assets::L_ST_SURE3 : assets::L_ST_SURE), 240, 128, col::TEXT, col::CARD_TOP);
     smallBtn({70, 178, 150, 36}, assets::L_BT_CANCEL, nullptr, col::BORDER, A_ST_NO, 0);
     smallBtn({260, 178, 150, 36}, stConfirm_ == 3 ? assets::L_ST_NEXT : assets::L_ST_DEL, nullptr, col::BAD, A_ST_YES, 0);
   }
 
+  // ---------------------------------------------------------------- điều khoản sử dụng ----------
+  // Bản rút gọn 9 điều (docs/18). NHÁP, chưa luật sư duyệt; chữ nằm trong assets (TM_*), sinh bởi ui_extra.py.
+  static constexpr int TERMS_N = 9, TERMS_PER = 3, TERMS_PAGES = TERMS_N / TERMS_PER;
+  void termsButton() {
+    using namespace draw;
+    Rect r = {14, 268, 222, 34};
+    card(r, col::BORDER, 11);
+    labelAt(g_, assets::L_TM_BTN, r.x + 14, r.y + (r.h - label(assets::L_TM_BTN).h) / 2, col::TEXT, col::CARD);
+    iconAt(g_, assets::I_CHEV, r.x + r.w - 30, r.y + (r.h - 20) / 2, col::MUTED, col::CARD);
+    addHit(r, A_TERMS_OPEN);
+  }
+  void resetButton() {
+    using namespace draw;
+    Rect r = {244, 268, 222, 34};
+    card(r, col::BAD, 11);
+    labelIn(g_, assets::L_TM_RESET, r, col::TEXT, col::CARD);
+    addHit(r, A_RESET_ASK);
+  }
+  // nút chữ có nền/viền tuỳ chọn (thanh nhắc, màn hình cam kết, hộp xác nhận)
+  void pillBtn(Rect r, uint16_t lbl, uint32_t fill, uint32_t edge, uint32_t fg, Act a, int arg = 0, bool enabled = true) {
+    using namespace draw;
+    g_->fillRoundRect(r.x, r.y, r.w, r.h, 11, fill);
+    g_->drawRoundRect(r.x, r.y, r.w, r.h, 11, edge);
+    labelIn(g_, lbl, r, fg, fill);
+    if (enabled) addHit(r, a, arg);
+  }
+  // ---- màn chào MOTRIX (theo bản thiết kế brand/motrix_splash_ref.png): nền đen cố định cả hai giao diện sáng/tối ----
+  // Logo, tên, khẩu hiệu, dòng "Khởi tạo hệ thống...", biểu tượng, FW và MOTRIX TECH đều đã in sẵn trong brand::SPLASH (vẽ MỘT lần).
+  // Chỉ thanh tiến trình chạy: mỗi khung chỉ đẩy ra panel vùng 356x20 điểm ảnh (khoảng 7000), nên mượt dù SPI chỉ 40 MHz.
+  static constexpr int BAR_X = 66, BAR_Y = 234, BAR_W = 348, BAR_H = 12;
+  static float easeInOut(float x) { x = x < 0 ? 0 : (x > 1 ? 1 : x); return x * x * (3.0f - 2.0f * x); }
+  static float splashProgress(uint32_t t) { return easeInOut(t / 2300.0f); }
+  void splashBar(float p) {
+    g_->fillRect(BAR_X - 3, BAR_Y - 3, BAR_W + 6, BAR_H + 6, (uint32_t)0x000000);
+    g_->fillSmoothRoundRect(BAR_X, BAR_Y, BAR_W, BAR_H, 6, (uint32_t)0x3B485A);          // viền mảnh
+    g_->fillSmoothRoundRect(BAR_X + 1, BAR_Y + 1, BAR_W - 2, BAR_H - 2, 5, (uint32_t)0x171E27);    // rãnh
+    int fw = (int)lroundf(p * BAR_W);
+    if (fw > 0) {
+      g_->setClipRect(BAR_X, BAR_Y, fw, BAR_H);
+      g_->fillSmoothRoundRect(BAR_X, BAR_Y, BAR_W, BAR_H, 6, (uint32_t)0x00C9FD);                  // phần đã chạy, cắt thẳng ở đầu
+      g_->clearClipRect();
+    }
+  }
+  void drawSplash() {
+    using namespace draw;
+    nh_ = 0;
+    g_->fillScreen((uint32_t)0x000000);
+    static const uint32_t kCols[4] = {0xF5F8FA, 0x00C9FD, 0x414B57, 0xC6D0DB};
+    cimg(g_, brand::SPLASH, 0, 0, kCols, 0x000000);
+    splashBar(splashProgress(nowMs_ - splashAt_));
+    splashDone_ = false;
+  }
+  void renderSplash() {
+    if (splashDone_) return;
+    if (nowMs_ - splashFrameAt_ < 16) return;   // theo nhịp loop(), tối đa ~60 khung/s
+    splashFrameAt_ = nowMs_;
+    uint32_t t = nowMs_ - splashAt_;
+    if (t >= 2300) { t = 2300; splashDone_ = true; }   // khung cuối: thanh đầy
+    splashBar(splashProgress(t));
+    addDirty({BAR_X - 3, BAR_Y - 3, BAR_W + 6, BAR_H + 6});
+  }
+  // hộp nhắc điều khoản: nổi lên trên màn hình mở đầu (nền mờ đi), bấm Đọc điều khoản mới mở các điều
+  void drawTermsSheet() {
+    using namespace draw;
+    g_->fillRectAlpha(0, 0, SCR_W, SCR_H, 170, col::BG);
+    addHit({0, 0, SCR_W, SCR_H}, A_NONE);   // chặn chạm xuống các nút phía sau
+    Rect b = {40, 88, 400, 144};
+    g_->fillRoundRect(b.x, b.y, b.w, b.h, 16, col::CARD_TOP);
+    g_->drawRoundRect(b.x, b.y, b.w, b.h, 16, col::BORDER);
+    iconAt(g_, assets::I_INFO, b.x + 20, b.y + 18, col::ACCENT, col::CARD_TOP);
+    labelAt(g_, assets::L_FR_TITLE, b.x + 52, b.y + 18, col::TEXT, col::CARD_TOP);
+    labelAt(g_, assets::L_FR_TEXT, b.x + 20, b.y + 54, col::MUTED, col::CARD_TOP);
+    pillBtn({(int16_t)(b.x + b.w - 18 - 170), (int16_t)(b.y + b.h - 18 - 38), 170, 38}, assets::L_FR_READ, col::ACCENT, col::ACCENT, col::ON_ACCENT, A_SHEET_READ);
+  }
+  // thanh nhắc WiFi: nằm trên cùng màn hình mở đầu, che thẻ "Chuẩn bị"; nút Để sau bỏ qua cho lượt khởi động này
+  void drawNudge() {
+    using namespace draw;
+    Rect c = {8, 44, 464, 84};
+    g_->fillRoundRect(c.x, c.y, c.w, c.h, 13, col::CARD_TOP);
+    g_->drawRoundRect(c.x, c.y, c.w, c.h, 13, col::ACCENT);
+    addHit(c, A_NONE);
+    iconAt(g_, assets::I_WIFI, 16, 54, col::ACCENT, col::CARD_TOP);
+    labelAt(g_, assets::L_NG_TEXT, 46, 54, col::TEXT, col::CARD_TOP);
+    pillBtn({292, 90, 92, 32}, assets::L_NG_CONNECT, col::ACCENT, col::ACCENT, col::ON_ACCENT, A_NUDGE_GO);
+    pillBtn({392, 90, 72, 32}, assets::L_NG_LATER, col::CARD_TOP, col::BORDER, col::TEXT, A_NUDGE_LATER);
+  }
+  // màn hình cam kết dữ liệu: MỘT câu cam kết; chi tiết 5 loại dữ liệu chỉ mở khi bấm. Ô tick mặc định không tick;
+  // "Kết nối & đóng góp" chỉ bấm được khi đã tick.
+  void drawConsent() {
+    using namespace draw;
+    drawSubHeader(assets::L_CS_TITLE);
+    labelAt(g_, assets::L_CS_ONE, 20, 50, col::TEXT, col::BG);
+    Rect mr = {14, 110, 452, 38};
+    card(mr, col::BORDER, 12);
+    labelAt(g_, assets::L_CS_MORE, mr.x + 16, mr.y + (mr.h - label(assets::L_CS_MORE).h) / 2, col::ACCENT, col::CARD);
+    iconAt(g_, assets::I_CHEV, mr.x + mr.w - 32, mr.y + 9, col::MUTED, col::CARD);
+    addHit(mr, A_CONSENT_MORE);
+    Rect bx = {20, 170, 24, 24};
+    g_->fillRoundRect(bx.x, bx.y, bx.w, bx.h, 8, consentTick_ ? col::ACCENT : col::TRACK);
+    g_->drawRoundRect(bx.x, bx.y, bx.w, bx.h, 8, consentTick_ ? col::ACCENT : col::BORDER);
+    if (consentTick_) iconAt(g_, assets::I_CHECK, bx.x + 2, bx.y + 2, col::ON_ACCENT, col::ACCENT);
+    labelAt(g_, assets::L_CS_TICK, 54, bx.y + (bx.h - label(assets::L_CS_TICK).h) / 2, col::TEXT, col::BG);
+    addHit({14, 166, 452, 32}, A_CONSENT_TICK);
+    pillBtn({14, 208, 452, 38}, assets::L_CS_GO1, consentTick_ ? col::ACCENT : col::CARD, consentTick_ ? col::ACCENT : col::BORDER,
+            consentTick_ ? col::ON_ACCENT : col::DIM, A_CONSENT_GO, 1, consentTick_);
+    pillBtn({14, 254, 266, 36}, assets::L_CS_GO2, col::CARD, col::BORDER, col::TEXT, A_CONSENT_GO, 0);
+    pillBtn({288, 254, 178, 36}, assets::L_NG_LATER, col::CARD, col::BORDER, col::TEXT, A_CONSENT_LATER);
+    labelAt(g_, assets::L_CS_NOTE, 14, 298, col::DIM, col::BG);
+    if (consentMore_) drawConsentDetail();
+  }
+  void drawConsentDetail() {
+    using namespace draw;
+    g_->fillRectAlpha(0, 0, SCR_W, SCR_H, 170, col::BG);
+    addHit({0, 0, SCR_W, SCR_H}, A_NONE);
+    Rect b = {20, 56, 440, 208};
+    g_->fillRoundRect(b.x, b.y, b.w, b.h, 16, col::CARD_TOP);
+    g_->drawRoundRect(b.x, b.y, b.w, b.h, 16, col::BORDER);
+    labelAt(g_, assets::L_CS_D_TITLE, b.x + 20, b.y + 16, col::TEXT, col::CARD_TOP);
+    static const uint16_t D[5] = {assets::L_CS_D1, assets::L_CS_D2, assets::L_CS_D3, assets::L_CS_D4, assets::L_CS_D5};
+    for (int i = 0; i < 5; i++) labelAt(g_, D[i], b.x + 20, b.y + 48 + i * 18, col::MUTED, col::CARD_TOP);
+    pillBtn({(int16_t)(b.x + b.w - 18 - 110), (int16_t)(b.y + b.h - 14 - 36), 110, 36}, assets::L_CS_D_OK, col::ACCENT, col::ACCENT, col::ON_ACCENT, A_CONSENT_MORE_OK);
+  }
+  void drawResetConfirm() {
+    using namespace draw;
+    Rect b = {30, 84, 420, 160};
+    g_->fillRoundRect(b.x, b.y, b.w, b.h, 13, col::CARD_TOP);
+    g_->drawRoundRect(b.x, b.y, b.w, b.h, 13, col::BAD);
+    addHit(b, A_NONE);
+    labelAt(g_, assets::L_RS_TITLE, b.x + 16, b.y + 12, col::TEXT, col::CARD_TOP);
+    static const uint16_t B[3] = {assets::L_RS_B1, assets::L_RS_B2, assets::L_RS_B3};
+    for (int i = 0; i < 3; i++) labelAt(g_, B[i], b.x + 16, b.y + 40 + i * 20, col::MUTED, col::CARD_TOP);
+    pillBtn({(int16_t)(b.x + 16), (int16_t)(b.y + 116), 120, 34}, assets::L_BT_CANCEL, col::CARD_TOP, col::BORDER, col::TEXT, A_RESET_NO);
+    pillBtn({(int16_t)(b.x + b.w - 16 - 150), (int16_t)(b.y + 116), 150, 34}, assets::L_RS_YES, col::BAD, col::BAD, col::ON_ACCENT, A_RESET_YES);
+  }
+  void drawTerms() {
+    using namespace draw;
+    drawSubHeader(assets::L_TM_TITLE);
+    static const uint16_t T[TERMS_N] = {assets::L_TM_T1, assets::L_TM_T2, assets::L_TM_T3, assets::L_TM_T4, assets::L_TM_T5,
+                                        assets::L_TM_T6, assets::L_TM_T7, assets::L_TM_T8, assets::L_TM_T9};
+    static const uint16_t B[TERMS_N] = {assets::L_TM_B1, assets::L_TM_B2, assets::L_TM_B3, assets::L_TM_B4, assets::L_TM_B5,
+                                        assets::L_TM_B6, assets::L_TM_B7, assets::L_TM_B8, assets::L_TM_B9};
+    if (termsPg_ >= TERMS_PAGES) termsPg_ = 0;
+    if (termsPg_ > termsSeen_) termsSeen_ = termsPg_;
+    for (int k = 0; k < TERMS_PER; k++) {
+      int i = termsPg_ * TERMS_PER + k, y = 48 + k * 74;
+      char n[4];
+      snprintf(n, sizeof n, "%d", i + 1);
+      g_->drawCircle(26, y + 12, 12, col::ACCENT);
+      asciiC(g_, assets::ASC_M, n, 26, y + 12 - assets::ASC_M.h / 2, col::ACCENT, col::BG);
+      labelAt(g_, T[i], 50, y, col::TEXT, col::BG);
+      labelAt(g_, B[i], 50, y + 24, col::MUTED, col::BG);
+      if (k < TERMS_PER - 1) g_->drawFastHLine(14, y + 66, SCR_W - 28, col::TRACK);
+    }
+    const bool all = termsSeen_ + 1 >= TERMS_PAGES;
+    labelAt(g_, assets::L_TM_DRAFT, 14, termsFirst_ ? 262 : 290, col::DIM, col::BG);
+    if (termsFirst_) {
+      if (!all) { const assets::Mask& m = label(assets::L_TM_SCROLL); mask(g_, m, SCR_W - 14 - m.w, 262, col::WARN, col::BG); }
+      pillBtn({14, 278, 258, 34}, assets::L_TM_ACCEPT, all ? col::ACCENT : col::CARD, all ? col::ACCENT : col::BORDER,
+              all ? col::ON_ACCENT : col::DIM, A_TERMS_OK, 0, all);
+    }
+    char p[8];
+    snprintf(p, sizeof p, "%d/%d", termsPg_ + 1, TERMS_PAGES);
+    asciiC(g_, assets::ASC_M, p, 350, 295 - assets::ASC_M.h / 2 + 1, col::MUTED, col::BG);
+    smallBtn({396, 282, 34, 26}, 0, "<", col::BORDER, A_TERMS_PG, -1, termsPg_ > 0);
+    smallBtn({436, 282, 34, 26}, 0, ">", col::BORDER, A_TERMS_PG, 1, termsPg_ + 1 < TERMS_PAGES);
+  }
+
   void drawNetInfo() {
     using namespace draw;
+    termsButton();
+    resetButton();
     if (!net_.present) { ascii(g_, assets::ASC_M, "--", 14, 90, col::DIM, col::BG); return; }
     const int LX = 14, VX = 230;
-    int y = 82;
+    int y = 80;
     char b[40];
-    kvText(LX, VX, y, assets::L_NT_I_NAME, net_.name, col::TEXT); y += 24;
-    kvText(LX, VX, y, assets::L_NT_I_ADDR, net_.ip[0] ? net_.ip : "--", net_.ip[0] ? col::TEXT : col::DIM); y += 24;
-    kvText(LX, VX, y, assets::L_NT_I_FW, net_.fw[0] ? net_.fw : "--", col::TEXT); y += 24;
+    kvText(LX, VX, y, assets::L_NT_I_NAME, net_.name, col::TEXT); y += 22;
+    kvText(LX, VX, y, assets::L_NT_I_ADDR, net_.ip[0] ? net_.ip : "--", net_.ip[0] ? col::TEXT : col::DIM); y += 22;
+    kvText(LX, VX, y, assets::L_NT_I_FW, net_.fw[0] ? net_.fw : "--", col::TEXT); y += 22;
     snprintf(b, sizeof b, "%u KB", (unsigned)(net_.heap / 1024));
-    kvText(LX, VX, y, assets::L_NT_I_RAM, b, col::TEXT); y += 24;
+    kvText(LX, VX, y, assets::L_NT_I_RAM, b, col::TEXT); y += 22;
     snprintf(b, sizeof b, "%u KB", (unsigned)(net_.heapMin / 1024));
-    kvText(LX, VX, y, assets::L_NT_I_RAMMIN, b, col::TEXT); y += 24;
+    kvText(LX, VX, y, assets::L_NT_I_RAMMIN, b, col::TEXT); y += 22;
     snprintf(b, sizeof b, "%u / %u KB", (unsigned)(net_.psram / 1024), (unsigned)(net_.psramTotal / 1024));
-    kvText(LX, VX, y, assets::L_NT_I_PSRAM, b, col::TEXT); y += 24;
+    kvText(LX, VX, y, assets::L_NT_I_PSRAM, b, col::TEXT); y += 22;
     snprintf(b, sizeof b, "%u", (unsigned)net_.clients);
-    kvText(LX, VX, y, assets::L_NT_I_CLIENTS, b, col::TEXT); y += 24;
+    kvText(LX, VX, y, assets::L_NT_I_CLIENTS, b, col::TEXT); y += 22;
     snprintf(b, sizeof b, "%02lu:%02lu:%02lu", (unsigned long)(net_.uptime / 3600), (unsigned long)(net_.uptime / 60 % 60), (unsigned long)(net_.uptime % 60));
     kvText(LX, VX, y, assets::L_NT_I_UP, b, col::TEXT);
   }
@@ -578,8 +756,8 @@
   }
   void keyBtn(Rect r, const char* txt, uint8_t icon, bool special, Act a, int arg) {
     using namespace draw;
-    g_->fillRoundRect(r.x, r.y, r.w, r.h, 6, special ? col::CARD : col::TRACK);
-    if (special) g_->drawRoundRect(r.x, r.y, r.w, r.h, 6, col::BORDER);
+    g_->fillRoundRect(r.x, r.y, r.w, r.h, 11, special ? col::CARD : col::TRACK);
+    if (special) g_->drawRoundRect(r.x, r.y, r.w, r.h, 11, col::BORDER);
     uint32_t bg = special ? col::CARD : col::TRACK;
     if (icon != 0xFF) iconAt(g_, icon, r.x + (r.w - 20) / 2, r.y + (r.h - 20) / 2, col::TEXT, bg);
     else asciiC(g_, assets::ASC_M, txt, r.x + r.w / 2, r.y + (r.h - assets::ASC_M.h) / 2, col::TEXT, bg);
@@ -596,7 +774,7 @@
     g_->drawFastHLine(0, 35, SCR_W, col::BORDER);
     // ô văn bản
     Rect f = {8, 42, 464, 34};
-    card(f, col::ACCENT, 6);
+    card(f, col::ACCENT, 11);
     char b[70];
     size_t n = strlen(kb_);
     if (kbTarget_ && !kbShow_) { memset(b, '*', n); b[n] = 0; }
@@ -607,7 +785,7 @@
     if (cx < f.x + f.w - 70) g_->fillRect(cx, f.y + 8, 2, f.h - 16, col::ACCENT);
     if (kbTarget_) {
       Rect e = {(int16_t)(f.x + f.w - 62), (int16_t)(f.y + 4), 56, 26};
-      g_->fillRoundRect(e.x, e.y, e.w, e.h, 5, col::TRACK);
+      g_->fillRoundRect(e.x, e.y, e.w, e.h, 10, col::TRACK);
       labelIn(g_, kbShow_ ? assets::L_KB_HIDE : assets::L_KB_SHOW, e, col::MUTED, col::TRACK);
       addHit(e, A_KEY_SHOW);
     }
@@ -641,7 +819,7 @@
     keyBtn({14, 252, 70, 38}, kbLayer_ == 2 ? "abc" : "?123", 0xFF, true, A_KEY_SYM, 0);
     {
       Rect sp = {88, 252, 250, 38};
-      g_->fillRoundRect(sp.x, sp.y, sp.w, sp.h, 6, col::TRACK);
+      g_->fillRoundRect(sp.x, sp.y, sp.w, sp.h, 11, col::TRACK);
       labelIn(g_, assets::L_KB_SPACE, sp, col::DIM, col::TRACK);
       addHit(sp, A_KEY, ' ');
     }
@@ -688,7 +866,50 @@
         initDraft();
         navTo(P_NET);
         return true;
+      case A_TERMS_OPEN: termsFirst_ = false; termsPg_ = 0; navTo(P_TERMS); return true;
+      case A_SHEET_READ: termsFirst_ = true; termsPg_ = 0; termsSeen_ = 0; navTo(P_TERMS); return true;
+      case A_CONSENT_MORE: consentMore_ = true; needFull_ = true; return true;
+      case A_CONSENT_MORE_OK: consentMore_ = false; needFull_ = true; return true;
+      case A_TERMS_PG: {
+        int p = (int)termsPg_ + h.arg;
+        termsPg_ = (uint8_t)(p < 0 ? 0 : (p >= TERMS_PAGES ? TERMS_PAGES - 1 : p));
+        needFull_ = true;
+        return true;
+      }
+      case A_TERMS_OK:
+        cfg.termsVer = TERMS_VER;
+        cfg.termsMin = (uint16_t)clockMinutes();
+        markCfg();
+        termsFirst_ = false;
+        sp_ = 0;
+        gotoPage(P_HOME);
+        return true;
+      case A_NUDGE_LATER: nudgeOff_ = true; needFull_ = true; return true;
+      case A_NUDGE_GO: consentTick_ = (cfg.consent == 2); consentMore_ = false; navTo(P_CONSENT); return true;
+      case A_CONSENT_TICK: consentTick_ = !consentTick_; needFull_ = true; return true;
+      case A_CONSENT_GO:
+        if (h.arg == 1 && !consentTick_) return true;   // đóng góp chỉ khi đã tick
+        cfg.consent = (uint8_t)(h.arg == 1 ? 2 : 1);
+        cfg.consentVer = CONSENT_VER;
+        cfg.consentMin = (uint16_t)clockMinutes();
+        markCfg();
+        netTab_ = NT_WIFI;
+        initDraft();
+        gotoPage(P_NET);   // ngăn xếp vẫn giữ màn hình mở đầu: Quay lại về đó
+        return true;
+      case A_CONSENT_LATER: nudgeOff_ = true; navBack(); return true;
+      case A_RESET_ASK: resetAsk_ = true; needFull_ = true; return true;
+      case A_RESET_NO: resetAsk_ = false; needFull_ = true; return true;
+      case A_RESET_YES:
+        cfg.defaults();   // xóa cả điều khoản và cam kết đã đồng ý → khởi động lại sẽ hiện điều khoản
+        markCfg();
+        factoryPending_ = true;   // phần xóa WiFi/mã ghép nối/DevLink do .ino làm (netFactoryReset)
+        resetAsk_ = false;
+        rebooting_ = true;
+        needFull_ = true;
+        return true;
       case A_NTAB:
+        resetAsk_ = false;
         netTab_ = (uint8_t)h.arg;
         pairConfirm_ = false;
         if (netTab_ == NT_STORE) { stOpenTab(); }
@@ -767,13 +988,14 @@
         if (dSsidSet_) { netOut_.hasSsid = true; snprintf(netOut_.ssid, sizeof netOut_.ssid, "%s", dSsid_); }
         if (dPassSet_) { netOut_.hasPass = true; snprintf(netOut_.pass, sizeof netOut_.pass, "%s", dPass_); }
         netApplyPending_ = true;
-        rebooting_ = true;
+        if (netOut_.usb >= 0) rebooting_ = true;   // cổng USB: vẫn khởi động lại
+        else { dSsidSet_ = dPassSet_ = false; applyAt_ = nowMs_ ? nowMs_ : 1; }   // WiFi / DevLink / Bluetooth: áp dụng ngay
         needFull_ = true;
         return true;
       }
       case A_N_NEWKEY:
         if (!pairConfirm_) { pairConfirm_ = true; needFull_ = true; }
-        else { pairConfirm_ = false; netNewKeyPending_ = true; rebooting_ = true; needFull_ = true; }
+        else { pairConfirm_ = false; netNewKeyPending_ = true; needFull_ = true; }   // đổi mã áp dụng ngay, không khởi động lại
         return true;
       case A_WF_SSID:
       case A_WF_PASS:

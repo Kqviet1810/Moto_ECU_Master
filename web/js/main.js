@@ -77,7 +77,7 @@ const ctx = {
       store.log('err', 'Không nối được: ' + (e?.message || e)); ctx.toast(e?.message || 'Không nối được', true);
     }
   },
-  applyTheme() { document.documentElement.dataset.theme = store.settings.theme; document.querySelector('meta[name=theme-color]').content = store.settings.theme === 'dark' ? '#1a2130' : '#eef2f7'; },
+  applyTheme() { document.documentElement.dataset.theme = store.settings.theme; document.querySelector('meta[name=theme-color]').content = store.settings.theme === 'dark' ? '#07090d' : '#eef2f6'; },
   updateWakeLock,
 };
 ctx.applyTheme();

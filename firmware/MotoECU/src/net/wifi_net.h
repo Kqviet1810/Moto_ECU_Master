@@ -6,7 +6,12 @@
 
 namespace moto {
 
-void wifiStart(const DevConfig& c, bool bleActive);   // gọi một lần lúc khởi động; wifi = off thì không làm gì
+void wifiStart(const DevConfig& c, bool bleActive);   // lúc khởi động; wifi = off thì không làm gì
+// Áp dụng cấu hình mới KHÔNG khởi động lại: dừng cái đang chạy rồi dựng lại theo cấu hình (tắt / phát / vào WiFi nhà).
+// Gọi từ cùng luồng với wifiPoll (luồng link).
+void wifiApply(const DevConfig& c, bool bleActive);
+void wifiSetBleActive(bool on);        // Bluetooth bật/tắt lúc chạy: đổi chế độ ngủ của WiFi, không dựng lại WiFi
+void wifiSetDevlinkAdvert(bool on);   // thêm/bớt dịch vụ mDNS của DevLink khi bật/tắt DevLink
 void wifiPoll();                                      // gọi đều đặn từ một luồng
 bool wifiRunning();
 bool wifiApActive();

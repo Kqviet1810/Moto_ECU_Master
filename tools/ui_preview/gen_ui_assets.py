@@ -33,7 +33,7 @@ if cairosvg:
 DEFAULT_OUT = os.path.join(HERE, "..", "..", "firmware", "MotoECU", "src", "ui", "assets.h")
 FONT_DIR = os.path.join(HERE, "fonts")
 
-BG = (0x0C, 0x0D, 0x0F)          # phải trùng col::BG trong ui.h
+BG = (0x0A, 0x10, 0x20)          # phải trùng col::BG trong ui.h
 VISION_W_OUT = 124               # bề rộng hình xe đưa vào firmware (chiều cao tự tính theo tỉ lệ)
 ICON = 20                        # icon vuông 20x20
 

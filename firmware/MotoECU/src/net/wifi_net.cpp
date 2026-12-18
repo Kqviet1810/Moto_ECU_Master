@@ -5,6 +5,7 @@
 #if FEATURE_WIFI
 #include <DNSServer.h>
 #include <ESPmDNS.h>
+#include <mdns.h>
 #include <WiFi.h>
 
 namespace moto {
@@ -14,6 +15,7 @@ static DNSServer g_dns;
 static bool g_on = false, g_ap = false, g_dnsOn = false, g_announced = false, g_wantSta = false, g_bleActive = false;
 static uint32_t g_t0 = 0;
 static DevConfig g_c;
+static bool g_devAdv = false;
 
 static void startAp() {
   WiFi.softAP(g_c.name, g_c.apPass);
@@ -23,9 +25,37 @@ static void startAp() {
   console().printf("[WIFI] phat \"%s\", dia chi http://%s/\n", g_c.name, WiFi.softAPIP().toString().c_str());
 }
 
-void wifiStart(const DevConfig& c, bool bleActive) {
-  if (c.wifi == link::NW_OFF) return;
+static void stopAll() {
+  if (g_dnsOn) { g_dns.stop(); g_dnsOn = false; }
+  MDNS.end();
+  g_devAdv = false;
+  WiFi.softAPdisconnect(true);
+  WiFi.disconnect(true, false);
+  WiFi.mode(WIFI_OFF);
+  g_ap = g_on = g_announced = g_wantSta = false;
+}
+
+static void advert(bool devlink) {
+  if (devlink && !g_devAdv) { MDNS.addService("motodev", "tcp", 3333); g_devAdv = true; }
+  else if (!devlink && g_devAdv) { mdns_service_remove("_motodev", "_tcp"); g_devAdv = false; }
+}
+
+void wifiSetDevlinkAdvert(bool on) { if (g_on) advert(on); }
+
+void wifiSetBleActive(bool on) {
+  g_bleActive = on;
+  if (g_on) WiFi.setSleep(on);
+}
+
+void wifiStart(const DevConfig& c, bool bleActive) { wifiApply(c, bleActive); }
+
+void wifiApply(const DevConfig& c, bool bleActive) {
+  if (g_on) stopAll();
   g_c = c;
+  if (c.wifi == link::NW_OFF) {
+    console().println("[WIFI] tat");
+    return;
+  }
   g_on = true;
   g_bleActive = bleActive;
   g_wantSta = c.wifi == link::NW_STA && c.ssid[0];
@@ -45,7 +75,7 @@ void wifiStart(const DevConfig& c, bool bleActive) {
   }
   if (MDNS.begin(host.c_str())) {
     MDNS.addService("http", "tcp", 80);
-    if (c.devlink) MDNS.addService("motodev", "tcp", 3333);
+    advert(c.devlink);
   }
 }
 
@@ -91,6 +121,8 @@ uint8_t wifiState() {
 #else
 namespace moto {
 void wifiStart(const DevConfig&, bool) {}
+void wifiApply(const DevConfig&, bool) {}
+void wifiSetDevlinkAdvert(bool) {}
 void wifiPoll() {}
 bool wifiRunning() { return false; }
 bool wifiApActive() { return false; }

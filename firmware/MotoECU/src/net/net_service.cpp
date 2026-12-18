@@ -1,6 +1,7 @@
 #include "net_service.h"
 #include <Preferences.h>
 #include <freertos/queue.h>
+#include <atomic>
 #include <new>
 #include "ble_nus.h"
 #include "console.h"
@@ -24,6 +25,12 @@ static QueueHandle_t g_keys = nullptr;         // từ luồng link tới loop()
 static volatile uint32_t g_publishAt = 0;
 static bool g_bleOn = false, g_rebootNeeded = false;
 static uint32_t g_rebootAt = 0;
+
+// Yêu cầu áp dụng cấu hình mạng KHÔNG khởi động lại. Gọi từ luồng nào cũng được; việc thật chỉ chạy trong luồng link
+// (cùng luồng với wifiPoll, nên không tranh chấp trạng thái WiFi).
+enum : uint8_t { RQ_WIFI = 1, RQ_DEV = 2, RQ_KICK = 4, RQ_BLE = 8 };
+static std::atomic<uint8_t> g_req(0);
+static void request(uint8_t r) { g_req.fetch_or(r); }
 
 // Chế độ USB mạng/MIDI mà khởi động hỏng 3 lần liền thì tự trả về serial, để luôn nạp code qua cáp được.
 static bool g_usbTrying = false;
@@ -100,13 +107,18 @@ struct EspHost : link::Host {
   }
   bool setConfig(const link::NetConfigSet& s) override {
     DevConfig& c = devConfig();
+    const bool wifiChg = (s.wifi >= 0 && (uint8_t)s.wifi != c.wifi) || (s.hasSsid && strcmp(s.ssid, c.ssid)) || (s.hasPass && strcmp(s.pass, c.pass));
+    const bool bleChg = s.ble >= 0 && (s.ble != 0) != c.ble;
+    const bool rebootChg = s.usb >= 0 && (uint8_t)s.usb != c.usb;
     if (s.ble >= 0) c.ble = s.ble != 0;
     if (s.wifi >= 0) c.wifi = (uint8_t)s.wifi;
     if (s.usb >= 0) c.usb = (uint8_t)s.usb;
     if (s.hasSsid) strlcpy(c.ssid, s.ssid, sizeof c.ssid);
     if (s.hasPass) strlcpy(c.pass, s.pass, sizeof c.pass);
     devConfigSave();
-    g_rebootNeeded = true;
+    if (rebootChg) g_rebootNeeded = true;   // cổng USB vẫn cần khởi động lại; WiFi và Bluetooth áp dụng ngay
+    if (bleChg) request(RQ_BLE);
+    if (wifiChg && !rebootChg) request(RQ_WIFI);
     if (s.reboot) g_rebootAt = millis() + 800;   // để câu trả lời kịp đi
     return true;
   }
@@ -192,7 +204,7 @@ static void command(char* line) {
   } else if (!strcmp(cmd, "ble") && a && (!strcmp(a, "on") || !strcmp(a, "off"))) {
     c.ble = !strcmp(a, "on");
     devConfigSave();
-    rebootSoon();
+    request(RQ_BLE);
   } else if (!strcmp(cmd, "wifi") && a) {
     if (!strcmp(a, "off")) c.wifi = link::NW_OFF;
     else if (!strcmp(a, "ap")) c.wifi = link::NW_AP;
@@ -208,7 +220,7 @@ static void command(char* line) {
       c.wifi = link::NW_STA;
     } else return;
     devConfigSave();
-    rebootSoon();
+    request(RQ_WIFI);
   } else if (!strcmp(cmd, "usb") && a) {
     if (!strcmp(a, "serial")) c.usb = link::NU_SERIAL;
     else if (!strcmp(a, "net")) c.usb = link::NU_NET;
@@ -220,7 +232,7 @@ static void command(char* line) {
     if (a && (!strcmp(a, "on") || !strcmp(a, "off"))) {
       c.devlink = !strcmp(a, "on");
       devConfigSave();
-      rebootSoon();
+      request(RQ_DEV);
     } else {
       // Mã DevLink cho phép nạp firmware: chỉ in khi người dùng tự hỏi trên console.
       char host[24];
@@ -231,7 +243,7 @@ static void command(char* line) {
   } else if (!strcmp(cmd, "newkey")) {
     devConfigNewKey();
     console().println("[NET] da doi ma ghep noi, mat khau WiFi thiet bi va ma DevLink");
-    rebootSoon();
+    request(RQ_KICK | RQ_WIFI);
   } else if (!strcmp(cmd, "reboot")) {
     g_rebootAt = millis() + 100;
   } else {
@@ -307,6 +319,52 @@ static void handle(const Event& e) {
   }
 }
 
+static WsEvents wsEvents() {
+  return {[](int fd, bool trusted) { post(EV_WS_OPEN, fd, trusted, nullptr, 0); },
+          [](int fd, const uint8_t* d, size_t n) { post(EV_WS_DATA, fd, false, d, n); },
+          [](int fd) { post(EV_WS_CLOSE, fd, false, nullptr, 0); }};
+}
+
+// Máy chủ web chỉ chạy khi có đường mạng (WiFi đang bật hoặc USB mạng): bật/tắt theo WiFi lúc chạy.
+static void ensureWeb() {
+  const bool want = wifiRunning() || usbNetIp();
+  if (want && !webRunning()) {
+    if (!webStart(wsEvents(), usbNetIp())) console().println("[NET] LOI: khong mo duoc may chu web");
+  } else if (!want && webRunning()) {
+    webStop();
+  }
+}
+
+static BleEvents bleEvents() {
+  return {[]() { post(EV_BLE_OPEN, 0, false, nullptr, 0); },
+          [](const uint8_t* d, size_t n) { post(EV_BLE_DATA, 0, false, d, n); },
+          []() { post(EV_BLE_CLOSE, 0, false, nullptr, 0); }};
+}
+
+static void servicePending() {
+  const uint8_t r = g_req.exchange(0);
+  if (!r) return;
+  if (r & RQ_KICK) {   // mã ghép nối mới: các máy đang nối bằng mã cũ phải nối lại
+    for (WsSink& w : g_ws)
+      if (w.fd >= 0) webClose(w.fd);
+    devlinkKick();
+    bleDisconnectAll();
+  }
+  if (r & RQ_BLE) {   // Bluetooth bật/tắt không khởi động lại: tắt = ngừng quảng bá + ngắt máy đang nối (ngăn xếp BLE giữ nguyên)
+    if (devConfig().ble) g_bleOn = bleStart(devConfig().name, bleEvents());
+    else { bleStop(); g_bleOn = false; }
+    wifiSetBleActive(g_bleOn);   // chung sóng với BLE thì WiFi phải ngủ giữa các nhịp
+  }
+  if (r & RQ_WIFI) {
+    wifiApply(devConfig(), g_bleOn);
+    ensureWeb();
+    devlinkApply();   // DevLink theo WiFi: tắt WiFi thì đóng cổng, bật lại thì mở lại
+  } else if (r & RQ_DEV) {
+    devlinkApply();
+  }
+  printInfo();
+}
+
 static void linkTask(void*) {
   static Event e;
   static uint8_t midi[320];
@@ -322,6 +380,7 @@ static void linkTask(void*) {
     }
     g_server->tick();
     wifiPoll();
+    servicePending();
     if (g_usbTrying && millis() > 15000) { g_usbTrying = false; usbTry(0); }
     // Đọc ECU nhanh theo nhu cầu người xem; không ai xem thì như cũ.
     uint8_t hz = g_server->maxHz();
@@ -374,19 +433,9 @@ void netBegin(const NetHooks& h) {
   g_events = xQueueCreate(12, sizeof(Event));
   g_keys = xQueueCreate(8, 1);
 
-  if (c.ble) {
-    BleEvents be = {[]() { post(EV_BLE_OPEN, 0, false, nullptr, 0); },
-                    [](const uint8_t* d, size_t n) { post(EV_BLE_DATA, 0, false, d, n); },
-                    []() { post(EV_BLE_CLOSE, 0, false, nullptr, 0); }};
-    g_bleOn = bleStart(c.name, be);
-  }
+  if (c.ble) g_bleOn = bleStart(c.name, bleEvents());
   wifiStart(c, g_bleOn);
-  if (wifiRunning() || usbNetIp()) {
-    WsEvents we = {[](int fd, bool trusted) { post(EV_WS_OPEN, fd, trusted, nullptr, 0); },
-                   [](int fd, const uint8_t* d, size_t n) { post(EV_WS_DATA, fd, false, d, n); },
-                   [](int fd) { post(EV_WS_CLOSE, fd, false, nullptr, 0); }};
-    if (!webStart(we, usbNetIp())) console().println("[NET] LOI: khong mo duoc may chu web");
-  }
+  ensureWeb();
   xTaskCreatePinnedToCore(linkTask, "link", 8192, nullptr, 3, &g_task, 0);
   h.svc->setOnPublish(onPublish, nullptr);
   printInfo();
@@ -442,12 +491,16 @@ void netStatus(NetStatus& s) {
   s.clients = n;
 }
 
-bool netApply(const NetChange& n) {
+NetApplyResult netApply(const NetChange& n) {
   DevConfig& c = devConfig();
   const char* ssid = n.hasSsid ? n.ssid : c.ssid;
   const char* pass = n.hasPass ? n.pass : c.pass;
   uint8_t wifi = n.wifi >= 0 ? (uint8_t)n.wifi : c.wifi;
-  if (wifi == link::NW_STA && (!ssid[0] || strlen(pass) < 8)) return false;
+  if (wifi == link::NW_STA && (!ssid[0] || strlen(pass) < 8)) return NA_INVALID;
+  const bool wifiChg = (n.wifi >= 0 && (uint8_t)n.wifi != c.wifi) || (n.hasSsid && strcmp(n.ssid, c.ssid)) || (n.hasPass && strcmp(n.pass, c.pass));
+  const bool devChg = n.devlink >= 0 && (n.devlink != 0) != c.devlink;
+  const bool bleChg = n.ble >= 0 && (n.ble != 0) != c.ble;
+  const bool needReboot = n.usb >= 0 && (uint8_t)n.usb != c.usb;
   if (n.ble >= 0) c.ble = n.ble != 0;
   if (n.wifi >= 0) c.wifi = (uint8_t)n.wifi;
   if (n.usb >= 0) c.usb = (uint8_t)n.usb;
@@ -455,13 +508,33 @@ bool netApply(const NetChange& n) {
   if (n.hasSsid) strlcpy(c.ssid, n.ssid, sizeof c.ssid);
   if (n.hasPass) strlcpy(c.pass, n.pass, sizeof c.pass);
   devConfigSave();
-  rebootSoon();
-  return true;
+  if (needReboot) {   // cổng USB: chưa áp dụng ngay được
+    rebootSoon();
+    return NA_REBOOT;
+  }
+  if (bleChg) request(RQ_BLE);
+  if (wifiChg) request(RQ_WIFI);
+  else if (devChg) request(RQ_DEV);
+  return NA_LIVE;
 }
 
 void netNewKey() {
   devConfigNewKey();
   console().println("[NET] da doi ma ghep noi, mat khau WiFi thiet bi va ma DevLink");
+  request(RQ_KICK | RQ_WIFI);
+}
+
+void netFactoryReset() {
+  // motonet: cấu hình mạng + mã ghép nối; motoota: mã DevLink; motousb: chế độ cổng USB
+  static const char* const kNs[] = {"motonet", "motoota", "motousb"};
+  for (const char* ns : kNs) {
+    Preferences p;
+    if (p.begin(ns, false)) {
+      p.clear();
+      p.end();
+    }
+  }
+  console().println("[NET] dat ve cai dat goc: da xoa WiFi, ma ghep noi, ma DevLink, che do USB");
   rebootSoon();
 }
 
@@ -470,7 +543,7 @@ void netToggleAp() {
   c.wifi = c.wifi == link::NW_OFF ? link::NW_AP : link::NW_OFF;
   devConfigSave();
   console().printf("[NET] WiFi %s\n", c.wifi == link::NW_OFF ? "tat" : "tu phat");
-  rebootSoon();
+  request(RQ_WIFI);
 }
 
 }  // namespace moto

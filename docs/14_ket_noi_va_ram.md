@@ -33,7 +33,7 @@ Khác với điều bạn không thích: **không bắt buộc đổi WiFi**. Wi
 :ble on|off                            :usb serial|net|midi       :reboot
 :wifi off | ap | sta "tên" "mật khẩu"  :dev [on|off]              :newkey
 ```
-Đổi cấu hình thì board tự khởi động lại. Phím một ký tự của bản `headless` (`d`, `m`, `k`, `b`, `y`) vẫn như cũ.
+Đổi **WiFi, DevLink, mã ghép nối, mật khẩu WiFi phát** thì áp dụng ngay, không khởi động lại (yêu cầu vào hàng đợi `request()` trong `net_service.cpp`, luồng link xử lý: `wifiApply`, `webStart/webStop`, `devlinkApply`). Đổi **Bluetooth** cũng áp dụng ngay (`RQ_BLE`: tắt = ngừng quảng bá + ngắt máy đang nối, **không gỡ ngăn xếp BLE** vì gỡ rồi dựng lại làm phân mảnh heap; bật lần đầu sau một lần khởi động tắt BLE mới phải dựng ngăn xếp lúc chạy). Đổi **cổng USB** và đặt về cài đặt gốc thì board vẫn tự khởi động lại. Phím một ký tự của bản `headless` (`d`, `m`, `k`, `b`, `y`) vẫn như cũ.
 
 ## 4. Ai được làm gì
 | Đường | Xem số liệu | Gửi lệnh đọc (nối ECU, đọc mã lỗi), đổi cấu hình |

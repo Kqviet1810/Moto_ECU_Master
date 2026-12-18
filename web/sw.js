@@ -1,5 +1,5 @@
 // sw.js - mở được khi không có mạng. Ưu tiên tải bản mới; quá 2,5 giây hoặc mất mạng thì dùng bản đã lưu.
-const VERSION = 'moto-web-v6';
+const VERSION = 'moto-web-v7';
 const FILES = [
   './',
   'index.html',
@@ -63,8 +63,10 @@ const FILES = [
   'icons/icon-192.png',
   'icons/icon-512.png',
   'icons/icon-maskable-512.png',
-  'icons/icon.svg',
-  'icons/mark.svg',
+  'icons/brand-m-w.svg',
+  'icons/brand-m-c.svg',
+  'icons/brand-word-w.svg',
+  'icons/brand-word-c.svg',
   'icons/qr.svg',
   'vendor/jsqr.js',
 ];

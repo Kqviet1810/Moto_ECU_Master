@@ -1,10 +1,11 @@
 /* Giao diện hiện đại: nền sáng mặc định (đọc được ngoài nắng), thẻ bo tròn, đổ bóng nhẹ, một màu nhấn. */
 :root {
-  --bg: #eef2f7; --card: #ffffff; --card2: #f4f6fa; --line: #e3e8ef;
-  --text: #16202e; --muted: #5d6a7c; --dim: #8592a5;
-  --accent: #2f6fed; --accent-soft: #e8f0fe; --on-accent: #fff;
+  /* Bảng màu MOTRIX: đen / trắng / xanh lơ 00C9FD (từ logo). Sáng: xanh lơ đậm hơn để chữ trắng trên nút vẫn đọc rõ. */
+  --bg: #eef2f6; --card: #ffffff; --card2: #f4f7fa; --line: #e1e7ee;
+  --text: #0b1220; --muted: #4f5d70; --dim: #7a8799;
+  --accent: #0089c9; --accent-soft: #def2fb; --on-accent: #fff;
   --good: #0f8a5f; --good-soft: #e2f6ee; --warn: #b56d04; --warn-soft: #fdf1da; --bad: #d92d3a; --bad-soft: #fde7e9;
-  --brand: #d7192d; --track: #e6ebf2;
+  --track: #e3e9f0;
   --shadow: 0 1px 2px rgba(22,32,46,.05), 0 6px 20px -8px rgba(22,32,46,.14);
   --r-lg: 24px; --r: 18px; --r-sm: 12px;
   --font: system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -12,11 +13,11 @@
   --top-h: 60px; --tab-h: 68px;
 }
 :root[data-theme="dark"] {
-  --bg: #1a2130; --card: #252e40; --card2: #2e384d; --line: #38435a;
-  --text: #f1f4f9; --muted: #b0bacb; --dim: #8b97ad;
-  --accent: #6c9cff; --accent-soft: #2b3a5e; --on-accent: #0b1220;
+  --bg: #07090d; --card: #131a24; --card2: #1d2633; --line: #2a3544;
+  --text: #f4f6f8; --muted: #b4bfcc; --dim: #7a8799;
+  --accent: #00c9fd; --accent-soft: #0d3340; --on-accent: #00141f;
   --good: #3fd39a; --good-soft: #1f3f3a; --warn: #f5b544; --warn-soft: #463a24; --bad: #ff6b74; --bad-soft: #4a2a35;
-  --brand: #e8324a; --track: #36425a;
+  --track: #1c2531;
   --shadow: 0 8px 24px -12px rgba(0,0,0,.45);
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -32,8 +33,14 @@ svg { flex: none; }
 #app { display: flex; flex-direction: column; height: 100dvh; padding-top: env(safe-area-inset-top); }
 #top { flex: none; height: var(--top-h); display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 14px; }
 .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--text); }
-.brand-mark { width: 34px; height: 34px; border-radius: 11px; background: var(--brand) url(../icons/mark.svg) center / 22px no-repeat; }
-.brand-name { font-weight: 750; font-size: 17px; letter-spacing: -.01em; white-space: nowrap; }
+/* Logo MOTRIX: hai lớp mặt nạ (phần trắng theo màu chữ, phần xanh lơ theo màu nhấn) nên đổi sáng/tối tự đổi màu */
+.brand-mark { position: relative; width: 41px; height: 17px; flex: none; }
+.brand-name { position: relative; width: 84px; height: 10.3px; flex: none; }
+.brand-mark i, .brand-name i { position: absolute; inset: 0; -webkit-mask: center / 100% 100% no-repeat; mask: center / 100% 100% no-repeat; }
+.brand-mark i:first-child { background: var(--text); -webkit-mask-image: url(../icons/brand-m-w.svg); mask-image: url(../icons/brand-m-w.svg); }
+.brand-mark i:last-child { background: var(--accent); -webkit-mask-image: url(../icons/brand-m-c.svg); mask-image: url(../icons/brand-m-c.svg); }
+.brand-name i:first-child { background: var(--text); -webkit-mask-image: url(../icons/brand-word-w.svg); mask-image: url(../icons/brand-word-w.svg); }
+.brand-name i:last-child { background: var(--accent); -webkit-mask-image: url(../icons/brand-word-c.svg); mask-image: url(../icons/brand-word-c.svg); }
 .top-right { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .chip { display: inline-flex; align-items: center; gap: 9px; height: 36px; padding: 0 14px; background: var(--card); border: 0; border-radius: 99px; box-shadow: var(--shadow); font-size: 13px; font-weight: 600; white-space: nowrap; }
 .chip-text { overflow: hidden; text-overflow: ellipsis; max-width: 34vw; }

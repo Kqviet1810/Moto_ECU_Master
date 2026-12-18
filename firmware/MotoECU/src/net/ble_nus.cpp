@@ -12,7 +12,7 @@ static const char* const kTx = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
 
 static BleEvents g_ev;
 static NimBLECharacteristic* g_tx = nullptr;
-static volatile bool g_up = false;
+static volatile bool g_up = false, g_adv = false;   // g_adv: đang muốn quảng bá (tắt BLE thì không tự quảng bá lại khi máy ngắt)
 static volatile uint16_t g_mtu = 23, g_conn = 0;
 
 class ServerCb : public NimBLEServerCallbacks {
@@ -26,7 +26,7 @@ class ServerCb : public NimBLEServerCallbacks {
   void onDisconnect(NimBLEServer*) override {
     g_up = false;
     g_ev.closed();
-    NimBLEDevice::startAdvertising();
+    if (g_adv) NimBLEDevice::startAdvertising();
   }
   void onMTUChange(uint16_t mtu, ble_gap_conn_desc*) override { g_mtu = mtu; }
 };
@@ -40,6 +40,11 @@ class RxCb : public NimBLECharacteristicCallbacks {
 
 bool bleStart(const char* name, const BleEvents& ev) {
   g_ev = ev;
+  if (NimBLEDevice::getInitialized()) {   // đã dựng ngăn xếp từ trước (đã từng bật): chỉ quảng bá lại
+    g_adv = true;
+    NimBLEDevice::getAdvertising()->start();
+    return true;
+  }
   NimBLEDevice::init(name);
   NimBLEDevice::setMTU(517);
   NimBLEDevice::setPower(ESP_PWR_LVL_P6);
@@ -53,8 +58,23 @@ bool bleStart(const char* name, const BleEvents& ev) {
   NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
   adv->addServiceUUID(kService);
   adv->setScanResponse(true);   // tên nằm ở gói trả lời vì UUID 128 bit đã chiếm chỗ
+  g_adv = true;
   adv->start();
   return true;
+}
+
+void bleDisconnectAll() {
+  if (!NimBLEDevice::getInitialized()) return;
+  NimBLEServer* s = NimBLEDevice::getServer();
+  if (!s) return;
+  for (uint16_t id : s->getPeerDevices()) s->disconnect(id);
+}
+
+void bleStop() {
+  if (!NimBLEDevice::getInitialized()) return;
+  g_adv = false;   // trước khi ngắt, để onDisconnect không quảng bá lại
+  NimBLEDevice::getAdvertising()->stop();
+  bleDisconnectAll();
 }
 
 bool bleSend(const uint8_t* d, size_t n) {
@@ -79,5 +99,7 @@ bool bleSend(const uint8_t* d, size_t n) {
 namespace moto {
 bool bleStart(const char*, const BleEvents&) { return false; }
 bool bleSend(const uint8_t*, size_t) { return false; }
+void bleStop() {}
+void bleDisconnectAll() {}
 }  // namespace moto
 #endif

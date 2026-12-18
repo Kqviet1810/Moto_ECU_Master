@@ -49,7 +49,7 @@
 #include "src/storage/ui_bridge.h"
 
 using moto::console;   // in ra USB-C, đồng thời giữ lại cho DevLink đọc qua WiFi
-static const char* const kFwVersion = "fw-0.4.0";
+static const char* const kFwVersion = "fw-1.0.0";   // khớp chữ "FW V1.0.0" in sẵn trong màn chào (gen_brand_assets.py)
 static const char* const kDecoderVer = "dec-1";   // đổi khi thay đổi cách giải mã: phiên đã lưu ghi kèm để giải mã lại đúng bản
 
 // ------------------------------------------------------------------------------------------------
@@ -339,10 +339,18 @@ static void netActionsTick() {
     c.hasSsid = e.hasSsid; c.hasPass = e.hasPass;
     strlcpy(c.ssid, e.ssid, sizeof c.ssid);
     strlcpy(c.pass, e.pass, sizeof c.pass);
-    // Lưu xong thì lớp liên lạc tự khởi động lại; không lưu được (dữ liệu không hợp lệ) thì quay về màn hình mở đầu.
-    if (!moto::netApply(c)) app->afterReboot();
+    // WiFi và DevLink áp dụng ngay; Bluetooth/USB thì lớp liên lạc tự khởi động lại. Dữ liệu không hợp lệ thì không đổi gì.
+    if (moto::netApply(c) == moto::NA_INVALID) app->applyRejected();
   }
   if (app->takeNetNewKey()) moto::netNewKey();
+  if (app->takeFactoryReset()) {
+    // cấu hình giao diện (điều khoản và cam kết đã đồng ý nằm trong "cfg"); giữ "cal" (hiệu chuẩn cảm ứng là của phần cứng)
+    prefs.begin("motoecu_ui", false);
+    prefs.remove("cfg");
+    prefs.remove("recsim");
+    prefs.end();
+    moto::netFactoryReset();
+  }
 }
 
 // Sắp ghi firmware mới qua mạng: ngắt ECU trước.
