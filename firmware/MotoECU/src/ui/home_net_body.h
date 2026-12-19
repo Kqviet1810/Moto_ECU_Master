@@ -621,7 +621,7 @@
     uint32_t t = nowMs_ - splashAt_;
     if (t >= 2300) { t = 2300; splashDone_ = true; }   // khung cuối: thanh đầy
     splashBar(splashProgress(t));
-    addDirty({BAR_X - 3, BAR_Y - 3, BAR_W + 6, BAR_H + 6});
+    addDirty({(int16_t)(BAR_X - 3), (int16_t)(BAR_Y - 3), (int16_t)(BAR_W + 6), (int16_t)(BAR_H + 6)});
   }
   // hộp nhắc điều khoản: nổi lên trên màn hình mở đầu (nền mờ đi), bấm Đọc điều khoản mới mở các điều
   void drawTermsSheet() {
