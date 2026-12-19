@@ -1,9 +1,9 @@
 # MotoECU – firmware chính (ECU MONITOR cho xe Honda Vision)
 
-Giao diện 480×320 nằm ngang (**LovyanGFX**, cảm ứng XPT2046) + lõi đọc K-line Honda (codec, phiên, bộ dò thông minh, giải mã).
-**Trạng thái M0+M1+UI Kết nối ECU:** lõi đã chạy và được kiểm thử trên PC với bộ giả lập ECU độc lập; khi tắt DEMO, dữ liệu lấy từ
-**ECU mô phỏng trong chip** (`SimEcuTransport`; UI hiện chip **DEMO** + dòng "ECU MÔ PHỎNG – không phải xe thật"). Driver K-line thật (`KLineTransport`, UART1 + L9637D) đã viết và biên dịch (M2), chọn được ở *Kết nối ECU → Nguồn ECU* (xem `docs/06_hop_dong_transport_va_bring_up_M2.md`). **Chưa thử trên xe/ECU thật; chưa chạy trên board.**
-Kiến trúc: `docs/04_kien_truc_firmware.md` · M2: `docs/06_…` · giao thức/bố cục: `docs/05_dac_ta_giao_thuc_honda_kline.md` · test: `tools/ecu_sim/README.md`.
+Giao diện 480×320 ngang hoặc 320×480 dọc (**LovyanGFX**, cảm ứng XPT2046) + lõi đọc K-line Honda (codec, phiên, bộ dò thông minh, giải mã).
+Lõi được kiểm thử trên PC với bộ giả lập ECU độc lập.
+Driver K-line thật (`KLineTransport`, UART1 + L9637D) **đã đọc được ECU trên xe thật** (`../../docs/17_ket_qua_xe_that.md`). Muốn xem thử giao diện khi không có xe: *Thiết bị & kết nối → Thông tin → Dùng thử giao diện* (dữ liệu mô phỏng từ ECU giả trong chip, `SimEcuTransport`).
+Test: `tools/ecu_sim/README.md`.
 
 Cấu trúc: `MotoECU.ino` + `src/{ui,core,discovery,decode,profiles,protocol/honda,transport,services,config}`.
 
@@ -12,7 +12,7 @@ Cấu trúc: `MotoECU.ino` + `src/{ui,core,discovery,decode,profiles,protocol/ho
 2. Mở thư mục này (`firmware/MotoECU/MotoECU.ino`; Arduino IDE tự biên dịch cả `src/**`).
 3. Board **ESP32S3 Dev Module**, *USB CDC On Boot: Enabled*, *Flash Size: 4MB*, *PSRAM: QSPI PSRAM*.
 4. Nạp. Lần chạy đầu màn hình hiện 4 dấu chữ thập → chạm vào lần lượt để hiệu chuẩn cảm ứng
-   (làm lại bất cứ lúc nào: Cài đặt → Chung → *Hiệu chuẩn cảm ứng*).
+   (làm lại bất cứ lúc nào: Cài đặt → Màn hình → *Hiệu chuẩn cảm ứng*).
 
 Đèn nền điều khiển qua IO15 (mức CAO = sáng). Nếu màn **đen**: kiểm tra IO15 / Q7 / R32 trước.
 

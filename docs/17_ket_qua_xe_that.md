@@ -62,8 +62,7 @@ Chưa sửa (đợi người dùng đồng ý): nhãn d8/d9 nên là "nhiệt đ
 3. **Firmware (đợi người dùng đồng ý)**: hỏi liên tục bảng 0x20, 0xD1 (có thể 0xD0) để theo dõi biến thiên; đổi nhãn d8/d9; giải d14.
    Flash còn ít (docs/12 mục 4.0), cân nhắc trước.
 4. Tìm vị trí cảm biến O2 (chưa thấy trong bảng nào); bảng 0x20/0xD0 có thể liên quan.
-5. Cập nhật `web/knowledge/vehicles.json` nếu sửa bố cục trong firmware (có kiểm thử đối chiếu), và ghi mức bằng chứng ở
-   `docs/05_dac_ta_giao_thuc_honda_kline.md`.
+5. Cập nhật `web/knowledge/vehicles.json` nếu sửa bố cục trong firmware (có kiểm thử đối chiếu), và ghi mức bằng chứng kèm theo.
 
 ## 6. Việc phần cứng/môi trường khác còn mở
 - **Thẻ SD 8 GB là hàng giả** (CID: MID 0x00, tên "APPSD", số seri 88888888): ghi bị từ chối (phản hồi dữ liệu 0x0D), bộ đọc

@@ -1,9 +1,20 @@
 # 12. Bàn giao cho Claude ở máy kế tiếp (cập nhật 2026-12-18, cuối ngày)
 
 Đọc hết tệp này trước khi làm. Ghi nhớ của Claude nằm riêng từng máy, nên **những gì cần nhớ đều ở đây**.
-Nhánh làm việc: `setup-platformio` (chưa gộp vào nhánh mặc định `claude/determined-johnson-rob9he`).
+Nhánh làm việc: `setup-platformio`.
 **MỚI (tối 2026-12-17): board đã nối xe thật và đọc được ECU. Đọc `docs/17_ket_qua_xe_that.md` TRƯỚC**: bảng giải mã đã kiểm, việc dở (chân chống, hiệu chuẩn tốc độ), thẻ SD hỏng, các bẫy. Các dòng "chưa chạy trên board" bên dưới là cũ.
 **MỚI (2026-12-18): đọc mục "Phiên 2026-12-18" ngay dưới đây TRƯỚC** (màn hình dọc, Cài đặt mới, flash 4 MB, đèn nền, giờ SNTP).
+
+## Phiên 2026-12-19 (mới nhất)
+- **Trang chủ MOTRIX 5 ô** (`home_menu_body.h`, `home_assets.h` sinh bởi `tools/ui_preview/gen_home_assets.py`). Chọn xe đã bỏ, ECU tự nhận diện.
+- **Cài đặt và Thiết bị & kết nối** viết lại chung một khung (`settings_body.h`): cột mục bên trái, bản dọc là hàng biểu tượng.
+- **Kết nối ECU** (`link_v2_body.h`): bỏ tab Bố cục và chế độ kỹ thuật; bảng xếp theo số byte; mã lỗi có bảng giải thích (nghĩa mã **chưa đối chiếu sổ sửa chữa**).
+- Bỏ công tắc DEMO và nguồn dữ liệu trên màn; chỉ còn nút **Dùng thử giao diện** (Thiết bị & kết nối → Thông tin).
+- **SW1 là phím chức năng**, không tắt nguồn nữa. Chưa xác nhận trên board rằng cắm điện là tự chạy.
+- Đã nạp cáp bản này lên board (flash 95,3 %, còn ~91 KB). Người dùng đang thử. Lần khởi động sau nạp không nhận thẻ SD.
+- Phần mã mới **chưa chạy trên xe**.
+- Tài liệu 01–07 và sơ đồ cũ đã gỡ (còn trong lịch sử git); sơ đồ và mạch in mới ở `docs/schematic/`, `docs/pcb/`.
+- Nhánh mặc định `claude/determined-johnson-rob9he` đã được đẩy tiến bằng `setup-platformio`. Vẫn làm việc trên `setup-platformio`.
 
 ## Phiên 2026-12-18 (tóm tắt để máy kế tiếp nhận)
 **Phần cứng:** lỗi "màn chớp trắng, không chỉnh được độ sáng" là **chập thật ở mạch đèn nền** (G15 → Q7 AO3402 + R32 3,9 Ω, R31 10k kéo xuống). Người dùng đã tự sửa, màn và độ sáng chạy tốt (đã xác nhận). Mã PWM: 12 kHz, 9 bit, gamma 2,2, duty 6,5..255, bật dần sau khung hình đầu; đèn nền tắt ngay từ constructor trước `setup()` (`MotoECU.ino`: `brightnessDuty/applyBrightness/backlightFadeIn`). `hwtest` có lệnh `bltest`. Lưu ý nhầm số chân: IO15 = chân 8 của module; FPC chân 15 = RESET.

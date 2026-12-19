@@ -49,7 +49,7 @@ Mức: A✓ tôi tự kiểm · A · B · C · D (xem [README](README.md)). Ch�
 | MC33660 | NXP (End of Life) | B |
 | MC33290 | NXP (lưu trữ) | B |
 | TH8056 | Melexis – là bộ thu phát CAN dây đơn (SWCAN), **không phải K-line** → loại | A |
-| SN65HVD230 | TI | theo docs/01 của dự án |
+| SN65HVD230 | TI | theo đánh giá sơ đồ Rev 1.0 của dự án |
 
 ## Mâu thuẫn đã ghi
 TPS % (thô / ×0.5 / ÷16 / ÷1,56) · ECT (d9 vs d5 – phần lớn do hai họ ECU khác bố cục) · wake `FE 04 FF FF` vs `FE 04 72 8C` (cả hai A-level) · baud Yamaha 15 384 / 15 625 / 16 040 / 16 064 · kim phun ÷256 vs ÷200 · pinout DLC (4 nguồn). Chi tiết tại [DATA_DECODING](DATA_DECODING.md), [PROTOCOL_ANALYSIS](PROTOCOL_ANALYSIS.md), [HONDA_RESEARCH](HONDA_RESEARCH.md), [YAMAHA_RESEARCH](YAMAHA_RESEARCH.md).

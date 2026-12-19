@@ -6,11 +6,11 @@ Phần cứng tối thiểu: **ESP32 (UART) + L9637D + điện trở kéo K→VS
 ## 2. L9637D (xác minh với datasheet ST, Doc ID 1765 Rev 8)
 | Mục | Giá trị datasheet | Liên quan |
 |---|---|---|
-| Pinout SO8 | 1 RX, 2 LO, 3 VCC, 4 TX, 5 GND, 6 K, 7 VS, 8 LI | khớp [docs/01](../docs/01_danh_gia_so_do_rev1.0.md) |
+| Pinout SO8 | 1 RX, 2 LO, 3 VCC, 4 TX, 5 GND, 6 K, 7 VS, 8 LI | khớp đánh giá sơ đồ Rev 1.0 |
 | VS | 4,5–36 V (40 V xung), chịu đảo cực đến −24 V | nguồn xe 12–14,5 V OK |
 | VCC | 3–7 V (tuyệt đối −0,3…7 V) | **3,3 V hợp lệ** (các repo ESP32 cũng dùng 3,3 V: redline-gauge "VCC → 3,3 V, không phải 5 V") |
 | Chân K | −24 V … VS; hạn dòng ~60 mA; ngưỡng vào `VKhigh ≥ 0,55·VS`, `VKlow ≤ 0,45·VS` | ngưỡng tỉ lệ VS |
-| TX | "TTL compatible"; K tắt nếu TX hở | tôi chưa đọc lại ngưỡng 2,5 V (có trong docs/01 từ lần trước) |
+| TX | "TTL compatible"; K tắt nếu TX hở | tôi chưa đọc lại ngưỡng 2,5 V (ghi trong đánh giá sơ đồ Rev 1.0 từ lần trước) |
 | RX/LO/TX | có điện trở kéo lên VCC tích hợp | RX ra 3,3 V trực tiếp vào ESP32 |
 | Bảo vệ | tắt nhiệt chọn lọc ở chân K (160–200 °C) | |
 | Tốc độ | bộ nhớ dốc có điều khiển (EMI thấp) | 10 400 baud dư dả |
@@ -36,7 +36,7 @@ Ghi chú tụ: Một người dùng (junkienl, Arduino Forum) chỉ nhận đư�
 - **Xung đánh thức phải bit-bang**: tạm đưa TX về GPIO output, mức thấp 70 ms, cao 120–130 ms, rồi `Serial1.begin()` lại (SmartGauge làm đúng cách này: `KLINE.end(); pinMode(TX, OUTPUT)…`). Không dùng break của UART (độ dài break không bằng 70 ms).
 - **Echo**: L9637D RX luôn lặp lại những gì TX gửi vì chung một dây. Đọc echo, so khớp, bỏ (ab125 dùng để phát hiện chập/hở).
 - UART0 (IO43/44) đã dành cho cầu USB của bạn; UART1 K-line; còn UART2 trống nhưng chưa có L9637D thứ hai.
-- ESP32 TWAI (IO4/5) ở **chế độ listen-only** cho CAN Yamaha/Honda. SN65HVD230 3,3 V theo [docs/01](../docs/01_danh_gia_so_do_rev1.0.md). Với xe có sẵn CAN, không thêm điện trở 120 Ω kết thúc vì bus xe đã có (cần xác nhận bằng đo 60 Ω giữa CAN-H/L khi xe tắt trước khi thêm).
+- ESP32 TWAI (IO4/5) ở **chế độ listen-only** cho CAN Yamaha/Honda. SN65HVD230 3,3 V theo đánh giá sơ đồ Rev 1.0. Với xe có sẵn CAN, không thêm điện trở 120 Ω kết thúc vì bus xe đã có (cần xác nhận bằng đo 60 Ω giữa CAN-H/L khi xe tắt trước khi thêm).
 
 ## 6. Bảo vệ
 - Đảo cực/xung: L9637D tự chịu −24 V trên VS và K; các thiết kế tham chiếu thêm cầu chì 1 A trên dây 12 V (ab125), buck 6–32 V → 5 V (andreibaw), TVS.

@@ -2,7 +2,7 @@
 
 Tài liệu: [YT350S006-DRT](datasheets/YT350S006-DRT_datasheet_EYA.pdf) (ST7796U, FPC 40 chân, 0,5 mm),
 [HT35006 adapter](datasheets/HT35006_adapter_board_schematic_EYA.pdf) (chỉ đối chiếu phần chân màn hình),
-[sơ đồ 15/12](schematic/Schematic_Moto-ECU-Master_2026-12-15.pdf), `firmware/MotoECU/MotoECU.ino` (class `LGFX`).
+[sơ đồ 15/12](schematic/SCH_Moto-ECU-Master_2026-12-19.pdf), `firmware/MotoECU/MotoECU.ino` (class `LGFX`).
 Ngày: 2026-12-15. Đọc từ sơ đồ bằng mắt; **chưa kiểm trên board có màn hình**.
 
 ## Kết luận
