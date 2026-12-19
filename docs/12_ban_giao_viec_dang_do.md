@@ -1,9 +1,9 @@
-# 12. Bàn giao cho Claude ở máy kế tiếp (cập nhật 2026-12-18, cuối ngày)
+# 12. Bàn giao cho Claude ở máy kế tiếp (cập nhật 2026-12-19, cuối ngày)
 
 Đọc hết tệp này trước khi làm. Ghi nhớ của Claude nằm riêng từng máy, nên **những gì cần nhớ đều ở đây**.
 Nhánh làm việc: `setup-platformio`.
 **MỚI (tối 2026-12-17): board đã nối xe thật và đọc được ECU. Đọc `docs/17_ket_qua_xe_that.md` TRƯỚC**: bảng giải mã đã kiểm, việc dở (chân chống, hiệu chuẩn tốc độ), thẻ SD hỏng, các bẫy. Các dòng "chưa chạy trên board" bên dưới là cũ.
-**MỚI (2026-12-18): đọc mục "Phiên 2026-12-18" ngay dưới đây TRƯỚC** (màn hình dọc, Cài đặt mới, flash 4 MB, đèn nền, giờ SNTP).
+**MỚI (2026-12-19): đọc mục "Phiên 2026-12-19" ngay dưới đây TRƯỚC**, rồi mới tới 2026-12-18 (màn hình dọc, Cài đặt mới, flash 4 MB, đèn nền, giờ SNTP).
 
 ## Phiên 2026-12-19 (mới nhất)
 - **Trang chủ MOTRIX 5 ô** (`home_menu_body.h`, `home_assets.h` sinh bởi `tools/ui_preview/gen_home_assets.py`). Chọn xe đã bỏ, ECU tự nhận diện.
@@ -15,6 +15,22 @@ Nhánh làm việc: `setup-platformio`.
 - Phần mã mới **chưa chạy trên xe**.
 - Tài liệu 01–07 và sơ đồ cũ đã gỡ (còn trong lịch sử git); sơ đồ và mạch in mới ở `docs/schematic/`, `docs/pcb/`.
 - Nhánh mặc định `claude/determined-johnson-rob9he` đã được đẩy tiến bằng `setup-platformio`. Vẫn làm việc trên `setup-platformio`.
+
+### Trạng thái cuối ngày 19/12
+- Mọi thay đổi đã đẩy lên `setup-platformio` và nhánh mặc định. CI (build 3 env, test PC, test web) và GitHub Pages đạt ở commit 9eaa835.
+- Mô phỏng: `SIM CHECK OK (0 loi)`. `make -C tools/pc_tests test` thoát mã 0. Flash esp32s3 95,3 %, RAM tĩnh 36,2 %.
+- README trang đầu đã viết lại; khi thêm tính năng nhớ sửa bảng trạng thái trong đó.
+- Board (máy 1): đã nạp bản giao diện mới (sau đó mã chỉ đổi chú thích). Lần khởi động đó không nhận thẻ SD (lưu vào LittleFS)
+  và không vào được WiFi nhà đã lưu nên tự phát AP dự phòng.
+- **Chỉ có trên máy 1, không lên git:** hai `git stash` (thiết kế đã bị người dùng bỏ, không cần lấy lại) và bản sao lưu flash 4 MB
+  trước khi nạp. Bản sao lưu chứa mật khẩu WiFi và mã ghép nối: **không bao giờ đưa lên repo**.
+
+### Việc kế tiếp
+1. Chờ người dùng góp ý sau khi thử trên board: chạm cột mục Cài đặt, bản dọc, nút SW1, cắm điện có tự chạy không.
+2. Thử giao diện mới trên xe thật (chưa làm).
+3. Xem lại thẻ SD và WiFi nhà không kết nối được.
+4. Hỏi người dùng: có xóa luôn docs 08–18 không (mới xóa 01–07); có thêm file LICENSE không; dòng "About" trên GitHub người dùng tự sửa.
+5. Flash chỉ còn khoảng 91 KB: cân nhắc trước khi thêm nhãn hoặc tính năng.
 
 ## Phiên 2026-12-18 (tóm tắt để máy kế tiếp nhận)
 **Phần cứng:** lỗi "màn chớp trắng, không chỉnh được độ sáng" là **chập thật ở mạch đèn nền** (G15 → Q7 AO3402 + R32 3,9 Ω, R31 10k kéo xuống). Người dùng đã tự sửa, màn và độ sáng chạy tốt (đã xác nhận). Mã PWM: 12 kHz, 9 bit, gamma 2,2, duty 6,5..255, bật dần sau khung hình đầu; đèn nền tắt ngay từ constructor trước `setup()` (`MotoECU.ino`: `brightnessDuty/applyBrightness/backlightFadeIn`). `hwtest` có lệnh `bltest`. Lưu ý nhầm số chân: IO15 = chân 8 của module; FPC chân 15 = RESET.
@@ -52,7 +68,7 @@ sai hệ số hay sai độ lệch, phải có từ hai điểm trở lên (lệ
    make -C tools/pc_tests test                                          # 955 + 829 + 294 + 375 đạt (unit, link, storage, mô phỏng ECU)
    make -C tools/pc_tests build/device_native
    node tools/web_tests/e2e_link.mjs && node --test tools/web_tests/e2e_devlink.mjs tools/web_tests/trace_tests.mjs
-   pio run -e esp32s3 -e headless -e hwtest                             # flash ~89,6% (còn ~196 KB), RAM tĩnh ~104 KB
+   pio run -e esp32s3 -e headless -e hwtest                             # flash ~95,3% (còn ~91 KB)
    ```
 4. Xem trang: `node tools/dev/preview.mjs` rồi mở `http://127.0.0.1:8080/?demo` trong VS Code (Simple Browser).
    Thử trang do thiết bị phát mà không cần board: `node tools/dev/fakedev.mjs 8099 --trusted`.
