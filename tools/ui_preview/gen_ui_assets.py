@@ -290,7 +290,7 @@ def portrait_wraps(fonts):
 
 # phông số: (id, cỡ chữ px) – Barlow Semi Condensed SemiBold, chữ số đứng, ô cố định (tabular)
 NUM_SIZES = [("S", 20), ("M", 38), ("G", 52), ("L", 72)]
-NUM_CHARS = "0123456789.-:"
+NUM_CHARS = "0123456789.-:ABCDEF"
 
 # phông ASCII (0x20..0x7E) cho mã hex, id, số: ô cố định theo từng ký tự, cao chung
 ASC_SIZES = [("S", 12, "m"), ("M", 14, "s")]

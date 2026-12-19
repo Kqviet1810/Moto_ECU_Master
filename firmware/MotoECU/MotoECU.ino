@@ -1,7 +1,7 @@
 /*
   MotoECU - firmware chính: đọc ECU xe máy Honda qua K-line, hiển thị ECU MONITOR trên TFT 3.5" cảm ứng.
 
-  Kiến trúc (một chiều, xem docs/04_kien_truc_firmware.md):
+  Kiến trúc (một chiều):
       src/ui/        giao diện (LovyanGFX) - chỉ biết ui::Data
       src/core/      EcuManager (kết nối/poll/nối lại), SafetyPolicy (chỉ đọc), SignalRegistry, ui_adapter
       src/discovery/ bộ dò thông minh (đánh thức → nhận diện → kiểm kê bảng → đoán bố cục)
@@ -160,11 +160,9 @@ static bool g_fsOk = false;
 static bool g_ecuWanted = false;   // UI đã yêu cầu kết nối (và chưa tắt)
 static volatile bool g_ecuHold = false;   // người dùng (web) hoặc lượt nạp qua mạng đã chủ động ngắt → không tự kết nối lại
 static QueueHandle_t g_webCmds = nullptr;
-static uint32_t g_qrSince = 0;     // đang hiện màn hình ghép nối (0 = không)
-static PowerButton g_pwrBtn(2000, 40, true);   // giữ SW1 2 s → tắt nguồn ngay (board mất điện khi nhả nút)
+static PowerButton g_pwrBtn(700, 40, false);   // nút chức năng: giữ 0,7 s = nhấn giữ
 static PowerMonitor g_pm;
 static PowerStatus g_ps;
-static uint8_t g_lowBatCount = 0;
 
 static void mtxLock(void*) { xSemaphoreTake(g_mtx, portMAX_DELAY); }
 static void mtxUnlock(void*) { xSemaphoreGive(g_mtx); }
@@ -236,7 +234,7 @@ static void headlessKey(int c);   // định nghĩa phía dưới
 #endif
 
 #if FEATURE_KLINE_BENCH
-// Tự kiểm bàn KLineTransport (docs/06 mục 4). Hai bước để tránh chạy nhầm khi K đang nối xe: gõ 'b' → đọc cảnh báo → gõ 'y' trong 15 s.
+// Tự kiểm bàn KLineTransport. Hai bước để tránh chạy nhầm khi K đang nối xe: gõ 'b' → đọc cảnh báo → gõ 'y' trong 15 s.
 static uint32_t g_benchArmedAt = 0;
 static bool g_calReq = false;   // phím 'c' trên console: hiệu chỉnh cảm ứng khi chưa chạm trúng nút trong giao diện
 static void pollSerialCommands(const ui::LinkInfo& link) {
@@ -394,45 +392,6 @@ static void qrPanel(const char* text, int x, int y, int w, const char* title) {
   lcd.setTextDatum(lgfx::textdatum_t::top_center);
   lcd.drawString(title, x + w / 2, y + w + 6);
 }
-static void showPairScreen() {
-  char wifi[96], local[120], pub[220];
-  moto::netWifiQr(wifi, sizeof wifi);
-  moto::netLocalUrl(local, sizeof local);
-  moto::netPairUrl(pub, sizeof pub);
-  lcd.fillScreen(TFT_WHITE);
-  lcd.setTextColor(TFT_BLACK, TFT_WHITE);
-  lcd.setTextSize(2);
-  lcd.setTextDatum(lgfx::textdatum_t::top_center);
-  const bool port = lcd.width() < lcd.height();   // màn hình dọc 320x480: hai mã xếp chồng
-  const int cx = lcd.width() / 2, H = lcd.height();
-  lcd.drawString("QUET MA DE KET NOI", cx, 12);
-  if (wifi[0] && local[0]) {
-    if (port) { qrPanel(wifi, 70, 36, 180, "1. Vao WiFi"); qrPanel(local, 70, 250, 180, "2. Mo trang"); }
-    else { qrPanel(wifi, 22, 46, 206, "1. Vao WiFi"); qrPanel(local, 252, 46, 206, "2. Mo trang"); }
-  } else if (local[0]) {
-    if (port) { qrPanel(local, 70, 36, 180, "Cung mang WiFi"); qrPanel(pub, 70, 250, 180, "Bluetooth / USB"); }
-    else { qrPanel(local, 22, 46, 206, "Cung mang WiFi"); qrPanel(pub, 252, 46, 206, "Bluetooth / USB"); }
-  } else {
-    if (port) qrPanel(pub, 30, 70, 260, "Bluetooth / USB");
-    else qrPanel(pub, 134, 46, 212, "Bluetooth / USB");
-  }
-  lcd.setTextDatum(lgfx::textdatum_t::bottom_center);
-  lcd.drawString(moto::netIdentText(), cx, H - 6);
-  lcd.setTextDatum(lgfx::textdatum_t::top_left);
-  lcd.setTextSize(1);
-}
-static void togglePairScreen(uint32_t now) {
-  if (g_qrSince) {
-    g_qrSince = 0;
-    app->forceFull();
-    return;
-  }
-  g_qrSince = now ? now : 1;
-  char url[220];
-  moto::netPairUrl(url, sizeof url);
-  console().printf("[PAIR] %s\n", url);
-  showPairScreen();
-}
 // Giữ nút BOOT (SW2) 2 s khi máy đang chạy → bật/tắt WiFi do thiết bị phát.
 static void bootButtonTick(uint32_t now) {
   static uint32_t since = 0;
@@ -479,35 +438,15 @@ static void headlessReport(const ui::LinkInfo& link, uint32_t now) {
 // Tắt nguồn bằng nút SW1 (hoặc pin yếu)
 // ------------------------------------------------------------------------------------------------
 static void saveConfig();   // định nghĩa phía dưới
-static void powerOff(const char* why) {
-  console().printf("[PWR] tat nguon (%s)\n", why);
-  if (g_svc) g_svc->postDisconnect();
-  saveConfig();
-  lcd.setBrightness(0);
-  console().flush();
-  delay(100);
-  digitalWrite(PIN_PWR_HOLD, LOW);   // nhả G37: Q14 tắt → Q4 tắt → bộ hạ áp 3,3 V mất EN
-  // SW1 cũng giữ mạch nguồn qua diode: còn giữ nút thì 3,3 V chưa mất. Đợi nhả (tối đa 20 s) rồi mới tính 4 s.
-  uint32_t t0 = millis();
-  if (digitalRead(PIN_PWR_BTN) == LOW) console().println("[PWR] da tat phan mem: NHA nut SW1 de mat nguon");
-  while (digitalRead(PIN_PWR_BTN) == LOW && millis() - t0 < 20000) delay(5);
-  delay(4000);                        // C13/R19 xả EN trong ~1 s; còn sống sau 4 s = có đường giữ nguồn khác
-  digitalWrite(PIN_PWR_HOLD, HIGH);
-  g_pwrBtn.reset();
-  g_lowBatCount = 0;
-  console().println("[PWR] VAN CON NGUON sau 4 s: kiem tra nut SW1 co bi ket, hoac nguon vao giu bo han ha ap");
-}
 static void powerTick(uint32_t now) {
+  // Bản này không bật/tắt bằng nút (cắm điện là chạy): SW1 là nút chức năng. Bấm nhanh / giữ 0,7 s → giao diện xử lý theo trang.
   PowerButton::Event e = g_pwrBtn.update(digitalRead(PIN_PWR_BTN) == LOW, now);
-  if (e == PowerButton::SHORT_PRESS) togglePairScreen(now);
-  else if (e == PowerButton::LONG_PRESS) console().println("[PWR] da giu du lau: nha nut SW1 de tat nguon");
-  else if (e == PowerButton::SHUTDOWN) powerOff("nut SW1");
+  if (e == PowerButton::SHORT_PRESS) app->buttonPress(false, now);
+  else if (e == PowerButton::LONG_PRESS) app->buttonPress(true, now);
   static uint32_t lastPm = 0;
   if (now - lastPm < 2000) return;
   lastPm = now;
   g_ps = g_pm.read();
-  g_lowBatCount = g_ps.shutdownNow ? (uint8_t)(g_lowBatCount + 1) : 0;
-  if (g_lowBatCount >= 5) powerOff("pin yeu");   // ~10 s liên tục ≤ 3,20 V khi không có nguồn ngoài
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -816,13 +755,6 @@ void loop() {
   }
 #endif
   if (t) { lx = tx; ly = ty; }
-  if (g_qrSince) {
-    // Đang hiện mã QR: chạm hoặc quá 60 s thì đóng; lần chạm đó không lọt xuống giao diện.
-    static bool wait = false;
-    if (t) wait = true;
-    else if (wait || now - g_qrSince > 60000) { wait = false; togglePairScreen(now); }
-    t = false;
-  }
   down = t;
   app->touch(down, lx, ly, now);
   powerTick(now);
@@ -905,7 +837,6 @@ void loop() {
   moto::storageFrameEnd();        // trả bus SPI cho màn hình trước khi vẽ
 
   // --- vẽ ---
-  if (g_qrSince) return;          // màn hình ghép nối đang che
   app->render();
   pushDirty();
   if (!g_blOn && app->dirtyCount() > 0) backlightFadeIn();

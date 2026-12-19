@@ -1,4 +1,4 @@
-// kline_bench.h - tự kiểm trên BÀN cho KLineTransport (docs/06, mục 4 – nhóm A). Chạy bằng lệnh Serial (xem MotoECU.ino).
+// kline_bench.h - tự kiểm trên BÀN cho KLineTransport (nhóm A). Chạy bằng lệnh Serial (xem MotoECU.ino).
 //
 // Cách đo: dùng chính chân RX (IO21, SAU L9637D) làm "máy đo": ngắt GPIO ghi thời điểm từng cạnh trên dây K bằng đồng hồ µs.
 // Vì vậy bài kiểm tra đi qua cả L9637D, chứ không chỉ kiểm chân ESP32. Cần cấp 12 V cho L9637D (VS) và để K KHÔNG nối vào xe.
@@ -114,7 +114,7 @@ inline int klineBench(KLineTransport& k, Print& out) {
   verdict(k.readByte(5) < 0, "B5 không còn byte rác trong bộ đệm sau xung đánh thức");
 
   out.printf("=== KẾT QUẢ: %s (%d bài trượt) ===\n", fails ? "TRƯỢT" : "ĐẠT", fails);
-  out.println("Các bài đạt ở đây CHƯA thay cho logic analyzer; B1-B5 chưa kiểm chập K-GND (T4) – làm tay theo docs/06.");
+  out.println("Các bài đạt ở đây CHƯA thay cho logic analyzer; B1-B5 chưa kiểm chập K-GND (T4) – làm tay bằng logic analyzer.");
   return fails;
 }
 

@@ -1,7 +1,7 @@
 // kline_transport.h - ITransport thật cho ESP32-S3: UART1 (TX=IO17, RX=IO21) ↔ L9637D ↔ dây K của xe (M2).
 //
 // TRẠNG THÁI: đã biên dịch; CHƯA chạy trên board, CHƯA nối xe. Mọi chi tiết đánh dấu [CẦN KIỂM] phải được xác nhận ở bring-up
-// (docs/06_hop_dong_transport_va_bring_up_M2.md, mục 4) bằng kline_bench.h và logic analyzer.
+// (lúc bring-up) bằng kline_bench.h và logic analyzer.
 //
 // Chỉ được dùng từ MỘT luồng (luồng ECU). Chỉ biên dịch trong môi trường Arduino (#ifdef ARDUINO), nên bản build PC bỏ qua file này.
 #pragma once

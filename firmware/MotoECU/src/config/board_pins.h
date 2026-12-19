@@ -58,7 +58,7 @@
 #define PIN_PWR_HOLD     37   // G37 → cổng Q14 (BSS138K) kéo G-P xuống: giữ nguồn 3,3 V bật
 #define PIN_PWR_BTN      47   // G47 ← SW1 qua BAT54C, R30 10k lên 3V3 (LOW = đang nhấn)
 
-// ---------- [SCH] Cổng ECU J1 (xem docs/03_phan_tich_bao_ve_rev1212.md) ----------
+// ---------- [SCH] Cổng ECU J1 ----------
 // Mặc định mọi đầu ra ECU ở trạng thái TẮT (cổng có điện trở kéo xuống ngoài). Phiên bản K-line đọc-chỉ KHÔNG cần bật các chân này.
 #define PIN_ECU_PWR_EN   40   // G40 → Q9 → Q8 (P-MOS 12V_ECU, J1.5). HIGH = cấp 12 V ra J1.5
 #define PIN_ECU_BOOT     41   // G41 → Q10 (J1.12). Sơ đồ 15/12: cực G nối GND → THẤP mới kéo xuống (~0,6 V). NGHI VẼ SAI, cần đo

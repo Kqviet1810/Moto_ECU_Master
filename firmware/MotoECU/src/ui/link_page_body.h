@@ -38,10 +38,10 @@
     labelC(g_, assets::L_LK_TITLE, 240, 8, col::TEXT, col::BG);
     drawClockR(470, 10, col::MUTED);
     g_->drawFastHLine(0, 35, SCR_W, col::BORDER);
-    static const uint16_t TL[LT_COUNT] = {assets::L_LK_T_OVER, assets::L_LK_T_TABLES, assets::L_LK_T_LAYOUT,
+    static const uint16_t TL[LT_COUNT] = {assets::L_LK_T_OVER, assets::L_LK_T_TABLES,
                                         assets::L_LK_T_DTC, assets::L_LK_T_ANALYZE};
     for (int i = 0; i < LT_COUNT; i++) {
-      Rect r = {(int16_t)(7 + i * 94), 41, 90, 30};
+      Rect r = {(int16_t)(8 + i * 117), 41, 113, 30};
       bool on = (ltab_ == i);
       labelIn(g_, TL[i], r, on ? col::TEXT : col::MUTED, col::BG);
       if (on) g_->fillRect(r.x + 14, r.y + r.h - 1, r.w - 28, 2, col::ACCENT);
@@ -51,7 +51,6 @@
     switch (ltab_) {
       case LT_OVER: drawLinkOverview(); break;
       case LT_TABLES: drawLinkTables(); break;
-      case LT_LAYOUT: drawLinkLayout(); break;
       case LT_DTC: drawLinkDtc(); break;
       case LT_ANALYZE: drawLinkAnalyze(); break;
       default: break;
@@ -73,7 +72,7 @@
     if (L.present && L.simulated) {
       labelAt(g_, assets::L_LS_SIM, 14, 104, col::WARN, col::BG);
     } else if (st == LS_IDLE && cfg.demo) {
-      labelAt(g_, assets::L_LS_DEMO, 14, 104, col::WARN, col::BG);
+      draw::mask(g_, home::V_TRYING, 14, 104, col::WARN, col::BG);
     } else if (st == LS_CONNECTED && L.layoutId[0]) {
       if (L.nConfirmed > 0 && L.nCandidate == 0) labelAt(g_, assets::L_VD_VERIF, 14, 102, col::MUTED, col::BG);
       else {
@@ -175,10 +174,6 @@
     snprintf(b, sizeof b, "%lu s", (unsigned long)L.elapsedSec);
     kvText(LX, VX, y, assets::L_KV_TIME, b, col::TEXT);
 
-    // nguồn dữ liệu ECU (áp dụng ở lần kết nối kế tiếp)
-    labelAt(g_, assets::L_SRC_TITLE, 250, 258, col::MUTED, col::BG);
-    segmented({250, 278, 216, 32}, assets::L_SRC_SIM, assets::L_SRC_REAL, cfg.realKline, A_SRC);
-
     // nút
     if (st == LS_PROBING) linkButton({14, 278, 150, 32}, assets::L_BT_CANCEL, A_LCANCEL, 0, col::BAD, true);
     else if (st == LS_CONNECTED) {
@@ -192,196 +187,9 @@
   }
 
   // ---------------------------------------------------------------- Bảng ----------
-  void drawLinkTables() {
-    using namespace draw;
-    const LinkInfo& L = link_;
-    struct Cn { uint16_t lbl; uint16_t n; uint32_t c; };
-    const Cn C[4] = {{assets::L_TB_DATA, L.nData, col::GOOD}, {assets::L_TB_EMPTY, L.nEmpty, col::MUTED},
-                     {assets::L_TB_SILENT, L.nSilent, col::WARN}, {assets::L_TB_BAD, L.nBad, col::BAD}};
-    for (int i = 0; i < 4; i++) {
-      Rect r = {(int16_t)(14 + i * 114), 80, 108, 46};
-      g_->fillRoundRect(r.x, r.y, r.w, r.h, 11, col::CARD);
-      g_->drawRoundRect(r.x, r.y, r.w, r.h, 11, col::BORDER);
-      g_->fillCircle(r.x + 12, r.y + 12, 4, C[i].c);
-      labelAt(g_, C[i].lbl, r.x + 22, r.y + 6, col::MUTED, col::CARD);
-      char s[8];
-      snprintf(s, sizeof s, "%u", C[i].n);
-      num(g_, assets::NUM_S, s, r.x + 12, r.y + 22, col::TEXT, col::CARD);
-    }
-    labelAt(g_, assets::L_TB_LIST, 14, 134, col::MUTED, col::BG);
-    if (L.nList == 0) {
-      labelC(g_, assets::L_TB_NONE, 240, 176, col::DIM, col::BG);
-    } else {
-      const int per = 18;
-      int shown = L.nList < per ? L.nList : per;
-      for (int i = 0; i < shown; i++) {
-        Rect r = {(int16_t)(8 + (i % 6) * 78), (int16_t)(152 + (i / 6) * 28), 74, 24};
-        bool prim = (L.listId[i] == L.primaryTable) && L.primaryTable != 0;
-        g_->fillRoundRect(r.x, r.y, r.w, r.h, 10, col::CARD);
-        g_->drawRoundRect(r.x, r.y, r.w, r.h, 10, prim ? col::ACCENT : col::BORDER);
-        char s[12];
-        snprintf(s, sizeof s, "%02X : %u", L.listId[i], L.listLen[i]);
-        asciiC(g_, assets::ASC_M, s, r.x + r.w / 2, r.y + (r.h - assets::ASC_M.h) / 2, col::TEXT, col::CARD);
-      }
-      if (L.nData > shown) {
-        char s[12];
-        snprintf(s, sizeof s, "+%u", L.nData - shown);
-        asciiR(g_, assets::ASC_M, s, 466, 134, col::MUTED, col::BG);
-      }
-    }
-    // tùy chọn cho lần dò sau
-    int y = 232;
-    g_->drawFastHLine(14, y - 4, SCR_W - 28, col::TRACK);
-    labelAt(g_, assets::L_YR_HINT, 14, y + (32 - label(assets::L_YR_HINT).h) / 2, col::TEXT, col::BG);
-    {
-      char s[8];
-      if (cfg.hintYear == 0) snprintf(s, sizeof s, "Auto"); else snprintf(s, sizeof s, "%u", cfg.hintYear);
-      btnSquare({282, (int16_t)(y + 2), 34, 28}, false, A_YEAR, -1);
-      asciiBox({322, (int16_t)(y + 2), 88, 28}, s, cfg.hintYear == 0);
-      btnSquare({416, (int16_t)(y + 2), 34, 28}, true, A_YEAR, 1);
-    }
-    y += 36;
-    labelAt(g_, assets::L_TB_TECH, 14, y + (26 - label(assets::L_TB_TECH).h) / 2, col::TEXT, col::BG);
-    toggleSwitch(404, y, cfg.techMode);
-    addHit({396, (int16_t)(y - 4), 72, 34}, A_TECH);
-    labelAt(g_, assets::L_TB_TECHNOTE, 14, y + 31, col::DIM, col::BG);
-  }
 
   // ---------------------------------------------------------------- Bố cục ----------
-  void drawLinkLayout() {
-    using namespace draw;
-    const LinkInfo& L = link_;
-    const bool have = L.nRank > 0;
-    uint16_t vl = assets::L_VD_WAIT, note = 0;
-    uint32_t vc = col::DIM;
-    if (have) {
-      if (L.verdict == LV_CONFIDENT && L.nConfirmed > 0 && L.nCandidate == 0) { vl = assets::L_VD_VERIF; note = assets::L_VD_NOTE_VERIF; vc = col::GOOD; }
-      else if (L.verdict == LV_CONFIDENT && L.nConfirmed > 0) { vl = assets::L_VD_MIXED; note = assets::L_VD_NOTE_MIXED; vc = col::WARN; }
-      else if (L.verdict == LV_CONFIDENT) { vl = assets::L_VD_CONF; note = assets::L_VD_NOTE_CONF; vc = col::WARN; }
-      else if (L.verdict == LV_AMBIGUOUS) { vl = assets::L_VD_AMB; note = assets::L_VD_NOTE_AMB; vc = col::WARN; }
-      else { vl = assets::L_VD_NONE; note = assets::L_VD_NOTE_NONE; vc = col::BAD; }
-    }
-    Rect br = {14, 80, 452, 32};
-    g_->fillRoundRect(br.x, br.y, br.w, br.h, 11, col::CARD);
-    g_->fillRoundRect(br.x, br.y, 5, br.h, 2, vc);
-    labelAt(g_, vl, br.x + 16, br.y + (br.h - label(vl).h) / 2, col::TEXT, col::CARD);
-    if (note) labelAt(g_, note, 14, 118, col::MUTED, col::BG);
-
-    if (have) {
-      labelAt(g_, assets::L_LY_RANK, 14, 144, col::MUTED, col::BG);
-      for (int i = 0; i < L.nRank && i < kLinkRank; i++) {
-        int y = 164 + i * 30;
-        const LinkRank& rk = L.rank[i];
-        bool used = (i == 0) && L.layoutId[0];
-        ascii(g_, assets::ASC_M, rk.id, 14, y + 3, used ? col::TEXT : col::MUTED, col::BG);
-        int sc = rk.score < 0 ? 0 : (rk.score > 100 ? 100 : rk.score);
-        g_->fillRoundRect(160, y + 4, 210, 10, 5, col::TRACK);
-        if (sc > 0) g_->fillRoundRect(160, y + 4, 4 + (210 - 4) * sc / 100, 10, 5, used ? vc : col::DIM);
-        char s[8];
-        snprintf(s, sizeof s, "%d", rk.score);
-        asciiR(g_, assets::ASC_M, s, 408, y + 3, col::TEXT, col::BG);
-        snprintf(s, sizeof s, "%u", rk.viol);
-        ascii(g_, assets::ASC_M, s, 418, y + 3, rk.viol ? col::BAD : col::MUTED, col::BG);
-        labelAt(g_, assets::L_LY_VIOL, 418 + asciiW(assets::ASC_M, s) + 4, y + 4, col::DIM, col::BG);
-      }
-      char b[16];
-      snprintf(b, sizeof b, "0x%02X", L.primaryTable);
-      kvText(14, 100, 264, assets::L_KV_TABLE, b, col::TEXT);
-      snprintf(b, sizeof b, "%u", L.framesScored);
-      kvText(14, 100, 284, assets::L_KV_SCORED, b, col::TEXT);
-      kvText(250, 330, 264, assets::L_KV_LAYOUT, L.layoutId[0] ? L.layoutId : "--", L.layoutId[0] ? col::TEXT : col::DIM);
-    }
-  }
 
   // ---------------------------------------------------------------- Mã lỗi ----------
-  void drawLinkDtc() {
-    using namespace draw;
-    const LinkInfo& L = link_;
-    const bool live = (L.present && L.state == LS_CONNECTED);
-    for (int c = 0; c < 2; c++) {
-      Rect r = {(int16_t)(14 + c * 234), 80, 218, 152};
-      g_->fillRoundRect(r.x, r.y, r.w, r.h, 11, col::CARD);
-      g_->drawRoundRect(r.x, r.y, r.w, r.h, 11, col::BORDER);
-      labelAt(g_, c == 0 ? assets::L_DT_CUR : assets::L_DT_STO, r.x + 14, r.y + 10, col::MUTED, col::CARD);
-      uint8_t n = c == 0 ? L.nDtcCur : L.nDtcSto;
-      if (!L.dtcRead || !live) {
-        labelC(g_, assets::L_DT_NOTREAD, r.x + r.w / 2, r.y + 68, col::DIM, col::CARD);
-      } else if (n == 0) {
-        labelC(g_, assets::L_DT_NONE, r.x + r.w / 2, r.y + 68, col::GOOD, col::CARD);
-      } else {
-        for (int i = 0; i < n && i < kLinkDtc; i++) {
-          const uint8_t* d = (c == 0) ? L.dtcCur[i] : L.dtcSto[i];
-          char s[12];
-          snprintf(s, sizeof s, "%u-%u", d[0], d[1]);
-          num(g_, assets::NUM_M, s, r.x + 14, r.y + 34 + i * 38, c == 0 ? col::BAD : col::WARN, col::CARD);
-        }
-      }
-    }
-    linkButton({14, 244, 150, 32}, assets::L_BT_REREAD, A_LREAD, 0, col::ACCENT, live);
-    labelAt(g_, assets::L_DT_NOTE, 14, 290, col::DIM, col::BG);
-  }
 
   // ---------------------------------------------------------------- Phân tích ----------
-  void drawLinkAnalyze() {
-    using namespace draw;
-    const LinkInfo& L = link_;
-    const bool live = (L.present && L.state == LS_CONNECTED);
-    uint16_t sl = !live ? assets::L_AN_NEEDCONN : (L.calState == 1 ? assets::L_AN_CAPTURING : (L.calState == 2 ? assets::L_AN_DONE : assets::L_AN_IDLE));
-    labelAt(g_, sl, 14, 80, L.calState == 1 ? col::WARN : col::TEXT, col::BG);
-    if (L.calState != 0) {
-      char s[16];
-      snprintf(s, sizeof s, "%u", L.calFrames);
-      int x = 466 - label(assets::L_AN_FRAMES).w;
-      labelAt(g_, assets::L_AN_FRAMES, x, 82, col::MUTED, col::BG);
-      asciiR(g_, assets::ASC_M, s, x - 6, 80, col::TEXT, col::BG);
-      snprintf(s, sizeof s, "%lu s", (unsigned long)L.calSec);
-      asciiR(g_, assets::ASC_M, s, x - 6 - asciiW(assets::ASC_M, s) - 18, 80, col::MUTED, col::BG);
-    }
-    labelAt(g_, assets::L_AN_HOWTO1, 14, 100, col::MUTED, col::BG);
-    labelAt(g_, assets::L_AN_HOWTO2, 14, 116, col::MUTED, col::BG);
-
-    // lưới byte d0..d23
-    const int CW = 36, CH = 40, GAP = 2;
-    for (int i = 0; i < kLinkBytes; i++) {
-      Rect r = {(int16_t)(13 + (i % 12) * (CW + GAP)), (int16_t)(138 + (i / 12) * (CH + GAP)), CW, CH};
-      bool have = (i < L.nCal) && L.calState != 0;
-      uint32_t bg = col::BG, edge = col::TRACK;
-      char top[8], bot[8];
-      snprintf(top, sizeof top, "d%d", i);
-      bot[0] = 0;
-      if (have) {
-        const LinkByte& c = L.cal[i];
-        edge = col::BORDER;
-        switch (c.cls) {
-          case LC_FOLLOWS: bg = mix888(col::GOOD, col::CARD, 0.38f); snprintf(bot, sizeof bot, "%+d", c.corr100); break;
-          case LC_ANTI: bg = mix888(col::WARN, col::CARD, 0.38f); snprintf(bot, sizeof bot, "%+d", c.corr100); break;
-          case LC_VARIES: bg = mix888(col::ACCENT, col::CARD, 0.32f); snprintf(bot, sizeof bot, "~"); break;
-          default: bg = col::CARD; snprintf(bot, sizeof bot, "%02X", c.mn); break;
-        }
-      }
-      g_->fillRoundRect(r.x, r.y, r.w, r.h, 9, bg);
-      g_->drawRoundRect(r.x, r.y, r.w, r.h, 9, edge);
-      asciiC(g_, assets::ASC_S, top, r.x + r.w / 2, r.y + 5, have ? col::MUTED : col::DIM, bg);
-      if (bot[0]) asciiC(g_, assets::ASC_S, bot, r.x + r.w / 2, r.y + 22, col::TEXT, bg);
-    }
-    // chú giải
-    struct Lg { uint16_t lbl; uint32_t c; };
-    const Lg G[4] = {{assets::L_CL_FOLLOW, mix888(col::GOOD, col::CARD, 0.38f)}, {assets::L_CL_ANTI, mix888(col::WARN, col::CARD, 0.38f)},
-                     {assets::L_CL_CONST, col::CARD}, {assets::L_CL_VARY, mix888(col::ACCENT, col::CARD, 0.32f)}};
-    int x = 14;
-    for (int i = 0; i < 4; i++) {
-      g_->fillRoundRect(x, 228, 10, 10, 2, G[i].c);
-      g_->drawRoundRect(x, 228, 10, 10, 2, col::BORDER);
-      labelAt(g_, G[i].lbl, x + 15, 227, col::MUTED, col::BG);
-      x += 15 + label(G[i].lbl).w + 22;
-    }
-    // nút
-    linkButton({14, 252, 150, 32}, L.calState == 1 ? assets::L_BT_STOP : assets::L_BT_START, A_LCAL, 0,
-               L.calState == 1 ? col::WARN : col::ACCENT, live);
-    linkButton({262, 252, 96, 32}, assets::L_BT_LOGSAVE, A_LLOGSAVE, 0, col::BORDER, true);
-    linkButton({364, 252, 102, 32}, assets::L_BT_LOGDUMP, A_LLOGDUMP, 0, col::BORDER, true);
-    if (toast_ != TOAST_NONE) {
-      uint16_t tl = toast_ == TOAST_LOG_SAVED ? assets::L_LG_SAVED : (toast_ == TOAST_LOG_FAIL ? assets::L_LG_FAIL : assets::L_LG_SENT);
-      labelAt(g_, tl, 262, 292, toast_ == TOAST_LOG_FAIL ? col::BAD : col::GOOD, col::BG);
-    }
-  }

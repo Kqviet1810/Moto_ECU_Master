@@ -12,6 +12,7 @@
 
 #include "assets.h"
 #include "brand_assets.h"
+#include "home_assets.h"
 #include "inflate.h"
 #include "ecu_data.h"
 
@@ -336,11 +337,11 @@ inline void asciiR(lgfx::LovyanGFX* g, const assets::AscFont& f, const char* s, 
 // ------------------------------------------------------------------------------------------------
 class App {
  public:
-  enum Page : uint8_t { P_DASH, P_SET, P_DETAIL, P_LINK, P_HOME, P_VEH, P_NET, P_KEYS, P_TERMS, P_CONSENT, P_SPLASH };
+  enum Page : uint8_t { P_DASH, P_SET, P_DETAIL, P_LINK, P_HOME, P_VEH, P_NET, P_KEYS, P_TERMS, P_CONSENT, P_SPLASH, P_READ };
   // T_NET không có nội dung riêng: chạm vào là sang trang Thiết bị và kết nối (P_NET)
   enum Cat : uint8_t { C_SCREEN, C_GENERAL, C_SLOTS, C_ALARM, C_GAUGE, C_SENSOR, C_NET, C_INFO, C_COUNT };
   enum NetTab : uint8_t { NT_LINKS, NT_WIFI, NT_PAIR, NT_INFO, NT_STORE, NT_COUNT };
-  enum LinkTab : uint8_t { LT_OVER, LT_TABLES, LT_LAYOUT, LT_DTC, LT_ANALYZE, LT_COUNT };
+  enum LinkTab : uint8_t { LT_OVER, LT_TABLES, LT_DTC, LT_ANALYZE, LT_COUNT };
   // Yêu cầu từ trang Kết nối ECU gửi cho file .ino / tác vụ ECU (lấy bằng takeLinkRequest)
   enum LinkReq : uint8_t { LR_NONE, LR_CONNECT, LR_CANCEL, LR_REFRESH_DTC, LR_CAL_START, LR_CAL_STOP, LR_LOG_SAVE, LR_LOG_DUMP, LR_DISCONNECT };
   // Mã thông báo ngắn hiện ở trang Kết nối ECU (setLinkToast)
@@ -388,10 +389,12 @@ class App {
     for (int i = 0; i < NSLOT; i++)
       if (cfg.slot[i] >= M_COUNT || cfg.slot[i] == M_RPM) cfg.slot[i] = M_ECT;
     if (cfg.clockMin >= 1440) cfg.clockMin = 8 * 60;
-    if (cfg.hintYear != 0 && (cfg.hintYear < 2015 || cfg.hintYear > 2026)) cfg.hintYear = 0;
+    cfg.hintYear = 0;   // dòng xe / đời xe: máy tự nhận diện
     if (cfg.techMode > 1) cfg.techMode = 0;
     if (cfg.realKline > 1) cfg.realKline = 1;
-    if (cfg.hintModel > 3) cfg.hintModel = 0;
+    cfg.hintModel = 0;
+    cfg.realKline = 1;   // màn hình không còn công tắc nguồn dữ liệu: muốn xem thử thì dùng nút "Dùng thử"
+    cfg.techMode = 0;
     if (cfg.consent > 2) cfg.consent = 0;
     if (cfg.rot > 1) cfg.rot = 0;
     if (cfg.port > 1) cfg.port = 0;
@@ -455,6 +458,12 @@ class App {
   bool takeBrightnessChanged() { bool r = brightDirty_; brightDirty_ = false; return r; }
   bool takeRotChanged() { bool r = rotDirty_; rotDirty_ = false; return r; }   // đổi chiều màn hình: .ino đặt lại rotation + hiệu chuẩn
   int settingsCat() const { return cat_; }
+  // tâm của vùng bấm (hành động, tham số) đang có trên màn: để kịch bản mô phỏng bấm đúng nút mà không ghi cứng tọa độ
+  bool hitPos(int act, int arg, int& x, int& y) const {
+    for (int i = 0; i < nh_; i++)
+      if (hits_[i].act == act && hits_[i].arg == arg) { x = hits_[i].r.x + hits_[i].r.w / 2; y = hits_[i].r.y + hits_[i].r.h / 2; return true; }
+    return false;
+  }
   // ---- chiều màn hình: ngang 480x320 hoặc dọc 320x480. Trang chưa có bản dọc tự chuyển sang ngang (xem pagePortrait) ----
   int curW() const { return portrait_ ? PW : SCR_W; }
   int curH() const { return portrait_ ? PH : SCR_H; }
@@ -521,20 +530,28 @@ class App {
       pressSlot_ = -1;
       if (page_ == P_DASH) {
         if (phv_) pressSlot_ = (ph_.act == A_SETTINGS) ? -2 : (ph_.act == A_LINK ? -3 : ph_.arg);
+      } else if (page_ == P_HOME) {   // màn hình chính: tô sáng ô đang giữ, nhả tay mới mở
+        if (phv_) {
+          int k = (ph_.act == A_M_READ) ? 0 : ph_.act == A_M_DTC ? 1 : ph_.act == A_M_LIVE ? 2
+                  : (ph_.act == A_NET_OPEN && ph_.arg == NT_INFO) ? 4
+                  : (ph_.act == A_SETTINGS && ph_.r.y > 100) ? 3 : -1;
+          if (k >= 0) { pressSlot_ = k; needFull_ = true; }
+        }
       } else if (page_ != P_DETAIL && !rebooting_ && phv_) {
         act(ph_, x, now);
         if (isRepeat(ph_.act)) repeatAt_ = now + 420;
       }
     } else if (down && prevDown_) {  // đang giữ
-      if (page_ == P_DASH) {
-        if (phv_ && !ph_.r.contains(x, y)) { phv_ = false; pressSlot_ = -1; }
+      if (page_ == P_DASH || page_ == P_HOME) {
+        if (phv_ && !ph_.r.contains(x, y)) { if (page_ == P_HOME && pressSlot_ >= 0) needFull_ = true; phv_ = false; pressSlot_ = -1; }
       } else if (page_ != P_DETAIL && !rebooting_ && phv_) {
         if (ph_.act == A_BRIGHT) act(ph_, x, now);
         else if (isRepeat(ph_.act) && now >= repeatAt_) { act(ph_, x, now); repeatAt_ = now + 110; }
       }
     } else if (!down && prevDown_) {  // vừa nhả
       if (pressPage_ == page_) {
-        if (page_ == P_DASH && phv_ && ph_.r.contains(x, y)) act(ph_, x, now);
+        if (page_ == P_HOME && phv_ && !rebooting_) { if (pressSlot_ >= 0) needFull_ = true; pressSlot_ = -1; act(ph_, x, now); }
+        else if (page_ == P_DASH && phv_ && ph_.r.contains(x, y)) act(ph_, x, now);
         else if (page_ == P_DETAIL) gotoPage(P_DASH);
       }
       phv_ = false;
@@ -542,6 +559,8 @@ class App {
     }
     prevDown_ = down;
   }
+
+  void buttonPress(bool longPress, uint32_t now) { funcButton(longPress, now); }   // nút chức năng SW1
 
   // ---- vẽ những gì đã thay đổi; sau đó đọc dirty() để đẩy ra panel ----
   void render() {
@@ -560,7 +579,7 @@ class App {
         case P_DETAIL: drawDetail(); break;
         case P_LINK: drawLink(); break;
         case P_HOME: drawHome(); break;
-        case P_VEH: drawVehicle(); break;
+        case P_READ: drawRead(); break;
         case P_NET: drawNet(); break;
         case P_KEYS: drawKeys(); break;
         case P_TERMS: drawTerms(); break;
@@ -585,12 +604,13 @@ class App {
       if (page_ == P_SET && cat_ == C_SENSOR) live = sensorTxtChanged();
       if (page_ == P_SET && cat_ == C_GENERAL) live = (clkSig() != clkSigDrawn_);
       if (page_ == P_LINK && nowMs_ - lastRenderMs_ >= 250) live = (memcmp(&link_, &linkDrawn_, sizeof link_) != 0);
-      if (page_ == P_HOME) live = (homeSig() != homeSig_);
+      if (page_ == P_HOME || page_ == P_READ) live = (homeSig() != homeSig_);
       if (page_ == P_NET) live = (netSig() != netDrawnSig_) || (netTab_ == NT_STORE && stSig() != stDrawnSig_);
       if (live) {
         if (page_ == P_DETAIL) drawDetail();
         else if (page_ == P_LINK) drawLink();
         else if (page_ == P_HOME) drawHome();
+        else if (page_ == P_READ) drawRead();
         else if (page_ == P_NET) drawNet();
         else drawSettings();
         netDrawnSig_ = netSig();
@@ -610,6 +630,7 @@ class App {
   // ---- hằng ----
   static constexpr int HIST = 60;
   static constexpr uint16_t RPM_MAX_LIST[4] = {8000, 9000, 10000, 12000};
+public:
   enum Act : uint8_t {
     A_NONE, A_SETTINGS, A_BACK, A_DETAIL, A_CAT, A_BRIGHT, A_DEMO, A_TEMPU, A_SPEEDU, A_SHOWCLK,
     A_CALIB, A_SLOT, A_AL_SEL, A_AL_ADJ, A_AL_TOGGLE, A_AL_RESET, A_RPMMAX, A_REDLINE, A_TPS0, A_TPS1,
@@ -620,8 +641,9 @@ class App {
     A_ST_OPEN, A_ST_BACK, A_ST_PG, A_ST_PIN, A_ST_DEL, A_ST_DELVEH, A_ST_FMT, A_ST_SIM, A_ST_YES, A_ST_NO,
     A_TERMS_OPEN, A_TERMS_PG, A_TERMS_OK, A_NUDGE_GO, A_NUDGE_LATER, A_CONSENT_TICK, A_CONSENT_GO, A_CONSENT_LATER,
     A_THEME, A_RESET_ASK, A_RESET_YES, A_RESET_NO, A_SHEET_READ, A_CONSENT_MORE, A_CONSENT_MORE_OK,
-    A_ROT, A_PORT
+    A_ROT, A_PORT, A_M_READ, A_M_DTC, A_M_LIVE, A_HOMEGO, A_DTC_INFO, A_DTC_CLOSE
   };
+private:
   struct Hit {
     Rect r;
     uint8_t act;
@@ -633,7 +655,8 @@ class App {
   lgfx::LovyanGFX* g_ = nullptr;
   Data data_;
   Page page_ = P_DASH;
-  int8_t cat_ = -1;  // -1 = lưới Cài đặt; 0.. = trang của một nhóm
+  int8_t dtcSel_ = -1;   // mã lỗi đang mở bảng giải thích
+  int8_t cat_ = 0;   // mục Cài đặt đang chọn ở cột bên
   uint8_t detailMetric_ = M_RPM;
   uint8_t alMetric_ = M_ECT;
   bool needFull_ = true;
@@ -768,6 +791,7 @@ class App {
     updatePortrait();
     needFull_ = true;
     nh_ = 0;
+    dtcSel_ = -1;
     resetAsk_ = false;
     nudgeLatch_ = false;
     sheetLatch_ = false;
@@ -851,6 +875,7 @@ class App {
     nh_ = 0;
     addHit(grow(gearRect(), 8, 6), A_SETTINGS);
     addHit(chipHit(), A_LINK);
+    addHit({0, 0, 62, 36}, A_HOMEGO, -1);   // chạm logo: về màn hình chính
     for (int i = 0; i < NSLOT; i++) addHit(slotRect(i), A_DETAIL, i);
     addHit(gaugeRect(), A_DETAIL, NSLOT);  // NSLOT = đồng hồ vòng tua
   }
@@ -1068,6 +1093,7 @@ class App {
     if (nseg != ringSegs_ || ringCx_ != cx) { buildRing(nseg); ringCx_ = cx; }
 
     g_->fillRect(gr.x, gr.y, gr.w, gr.h, col::BG);
+    if (!portrait_) drawBike(true, cx, 170);   // đầu xe mờ ở phần trống dưới số vòng tua
 
     // vòng vạch
     float f = rpm / (float)cfg.rpmMax;
@@ -1171,19 +1197,6 @@ class App {
   }
 
 
-  void drawSettings() {
-    if (portrait_) { drawSettingsP(); return; }
-    if (cat_ < 0) drawSettingsHome();
-    else switch (cat_) {
-      case C_SCREEN: drawCatScreen(); break;
-      case C_GENERAL: drawCatGeneral(); break;
-      case C_SLOTS: drawCatSlots(); break;
-      case C_ALARM: drawCatAlarm(); break;
-      case C_GAUGE: drawCatGauge(); break;
-      case C_SENSOR: drawCatSensor(); break;
-      default: drawSettingsHome(); break;
-    }
-  }
 
   // Thanh trên: nút Quay lại (to), tiêu đề, giờ.
   void setHeader(uint16_t title) {
@@ -1202,27 +1215,6 @@ class App {
     g_->drawFastHLine(0, 44, W, col::BORDER);
   }
 
-  void drawSettingsHome() {
-    using namespace draw;
-    setHeader(assets::L_SET_TITLE);
-    static const uint16_t TT[C_COUNT] = {assets::L_CAT_SCREEN, assets::L_CAT_GENERAL, assets::L_CAT_SLOTS, assets::L_CAT_ALARM,
-                                         assets::L_CAT_GAUGE, assets::L_CAT_SENSOR, assets::L_CAT_NET, assets::L_CAT_INFO};
-    static const uint16_t TS[C_COUNT] = {assets::L_CAT_SCREEN_S, assets::L_CAT_GENERAL_S, assets::L_CAT_SLOTS_S, assets::L_CAT_ALARM_S,
-                                         assets::L_CAT_GAUGE_S, assets::L_CAT_SENSOR_S, assets::L_CAT_NET_S, assets::L_CAT_INFO_S};
-    static const uint8_t IC[C_COUNT] = {assets::I_EYE, assets::I_GEAR, assets::I_BARS, assets::I_WARN,
-                                        assets::I_SPEED, assets::I_THROTTLE, assets::I_WIFI, assets::I_INFO};
-    for (int i = 0; i < C_COUNT; i++) {
-      Rect r = {(int16_t)(8 + (i % 2) * 236), (int16_t)(52 + (i / 2) * 64), 228, 58};
-      g_->fillRoundRect(r.x, r.y, r.w, r.h, 12, col::CARD);
-      g_->drawRoundRect(r.x, r.y, r.w, r.h, 12, col::BORDER);
-      iconAt(g_, IC[i], r.x + 14, r.y + (r.h - 20) / 2, col::ACCENT, col::CARD);
-      labelAt(g_, TT[i], r.x + 46, r.y + 8, col::TEXT, col::CARD);
-      labelAt(g_, TS[i], r.x + 46, r.y + 34, col::MUTED, col::CARD);
-      const assets::Mask& ch = icon(assets::I_CHEV);
-      mask(g_, ch, r.x + r.w - 12 - ch.w, r.y + (r.h - ch.h) / 2, col::DIM, col::CARD);
-      addHit(r, A_CAT, i);
-    }
-  }
 
   // ---- bộ phận dùng chung (nút, thanh chọn, ô giá trị) ----
   void btnSquare(Rect r, bool plus, Act a, int arg) {
@@ -1279,218 +1271,11 @@ class App {
     addHit(r, a, arg);
   }
 
-  // ---- Màn hình: độ sáng, giao diện sáng/tối, xoay, hiệu chuẩn cảm ứng ----
-  void drawCatScreen() {
-    using namespace draw;
-    static const uint16_t THL[2] = {assets::L_THEME_DARK, assets::L_THEME_LIGHT};
-    static const uint16_t ROTL[2] = {assets::L_ROT_0, assets::L_ROT_180};
-    static const uint16_t ORL[2] = {assets::L_ORI_LAND, assets::L_ORI_PORT};
-    setHeader(assets::L_CAT_SCREEN);
-    const int RH = 46;
-    int y = 50;
-    labelRow(assets::L_SET_BRIGHT, y, RH);
-    {
-      int x0 = 178, x1 = 392, ty = y + RH / 2;
-      g_->fillRoundRect(x0, ty - 4, x1 - x0, 8, 4, col::TRACK);
-      int kx = x0 + (cfg.brightness - 10) * (x1 - x0) / 90;
-      g_->fillRoundRect(x0, ty - 4, kx - x0, 8, 4, col::ACCENT);
-      g_->fillCircle(kx, ty, 13, col::TEXT);
-      char s[8];
-      snprintf(s, sizeof s, "%d", cfg.brightness);
-      numR(g_, assets::NUM_S, s, 448, ty - assets::NUM_S.h / 2, col::TEXT, col::BG);
-      labelAt(g_, assets::L_UNIT_PCT, 451, ty - label(assets::L_UNIT_PCT).h / 2, col::MUTED, col::BG);
-      sliderX0_ = x0; sliderX1_ = x1;
-      addHit({(int16_t)(x0 - 16), (int16_t)y, (int16_t)(x1 - x0 + 32), RH}, A_BRIGHT);
-    }
-    rowLine(y + RH - 1); y += RH;
-    labelRow(assets::L_SET_THEME, y, RH);
-    segmentedN({330, (int16_t)(y + 7), 136, 32}, THL, 2, cfg.light ? 1 : 0, A_THEME);
-    rowLine(y + RH - 1); y += RH;
-    labelRow(assets::L_SET_ORIENT, y, RH);
-    segmentedN({330, (int16_t)(y + 7), 136, 32}, ORL, 2, cfg.port ? 1 : 0, A_PORT);
-    rowLine(y + RH - 1); y += RH;
-    labelRow(assets::L_SET_ROT, y, RH);
-    segmentedN({330, (int16_t)(y + 7), 136, 32}, ROTL, 2, cfg.rot ? 1 : 0, A_ROT);
-    rowLine(y + RH - 1); y += RH;
-    bigButton({14, (int16_t)(y + 6), 452, 36}, assets::L_SET_CALIB, col::ACCENT, A_CALIB);
-    labelAt(g_, assets::L_SET_ROTNOTE, 14, y + 50, col::DIM, col::BG);
-  }
 
-  // ---- Chung: DEMO, đơn vị, đồng hồ ----
-  void drawCatGeneral() {
-    using namespace draw;
-    static const uint16_t TL[2] = {assets::L_UNIT_C, assets::L_UNIT_F};
-    static const uint16_t SL[2] = {assets::L_UNIT_KMH, assets::L_UNIT_MPH};
-    setHeader(assets::L_CAT_GENERAL);
-    const int RH = 54;
-    const int CX = portrait_ ? 170 : 330, TX = portrait_ ? 242 : 402;   // vị trí điều khoản theo chiều màn hình
-    int y = 52;
-    labelRow(assets::L_SET_DEMO, y, RH);
-    {
-      Rect r = {(int16_t)TX, (int16_t)(y + 11), 64, 32};
-      g_->fillRoundRect(r.x, r.y, r.w, r.h, 16, cfg.demo ? col::ACCENT : col::TRACK);
-      g_->fillCircle(cfg.demo ? r.x + r.w - 16 : r.x + 16, r.y + 16, 11, cfg.demo ? col::ON_ACCENT : col::MUTED);
-      addHit({(int16_t)(r.x - 40), (int16_t)y, (int16_t)(r.w + 40), RH}, A_DEMO);
-    }
-    rowLine(y + RH - 1); y += RH;
-    labelRow(assets::L_SET_TEMP, y, RH);
-    segmentedN({(int16_t)CX, (int16_t)(y + 9), 136, 36}, TL, 2, cfg.fahrenheit ? 1 : 0, A_TEMPU);
-    rowLine(y + RH - 1); y += RH;
-    labelRow(assets::L_SET_SPEEDU, y, RH);
-    segmentedN({(int16_t)CX, (int16_t)(y + 9), 136, 36}, SL, 2, cfg.mph ? 1 : 0, A_SPEEDU);
-    rowLine(y + RH - 1); y += RH;
-    labelRow(assets::L_SET_SHOWCLK, y, RH);
-    {
-      Rect r = {(int16_t)TX, (int16_t)(y + 11), 64, 32};
-      g_->fillRoundRect(r.x, r.y, r.w, r.h, 16, cfg.showClock ? col::ACCENT : col::TRACK);
-      g_->fillCircle(cfg.showClock ? r.x + r.w - 16 : r.x + 16, r.y + 16, 11, cfg.showClock ? col::ON_ACCENT : col::MUTED);
-      addHit({(int16_t)(r.x - 40), (int16_t)y, (int16_t)(r.w + 40), RH}, A_SHOWCLK);
-    }
-    y += RH;
-    clkSigDrawn_ = clkSig();
-    int ty = y + 2;
-    if (!cfg.showClock) {
-      labelAt(g_, assets::L_CK_HINT, 14, ty + 8, col::DIM, col::BG);
-    } else if (wallMin_ >= 0) {
-      g_->fillCircle(20, ty + 16, 4, col::GOOD);
-      labelAt(g_, assets::L_CK_OK, 32, ty + 8, col::MUTED, col::BG);
-    } else if (net_.wifiState == NWS_OK) {
-      g_->fillCircle(20, ty + 16, 4, col::WARN);
-      labelAt(g_, assets::L_CK_WAIT, 32, ty + 8, col::WARN, col::BG);
-    } else {
-      g_->fillCircle(20, ty + 16, 4, col::WARN);
-      labelAt(g_, assets::L_CK_NEED, 32, ty + 8, col::WARN, col::BG);
-      Rect b = portrait_ ? Rect{222, (int16_t)ty, 84, 32} : Rect{356, (int16_t)ty, 110, 32};
-      g_->fillRoundRect(b.x, b.y, b.w, b.h, 10, col::CARD);
-      g_->drawRoundRect(b.x, b.y, b.w, b.h, 10, col::ACCENT);
-      labelIn(g_, assets::L_CK_GO, b, col::ACCENT, col::CARD);
-      addHit(b, A_CAT, C_NET);
-    }
-  }
 
-  // ---- Ô hiển thị: bản đồ thu nhỏ của màn hình chính; chạm một ô để đổi thông số ----
-  void drawCatSlots() {
-    using namespace draw;
-    setHeader(assets::L_CAT_SLOTS);
-    labelC(g_, assets::L_SLOT_HINT, 240, 53, col::MUTED, col::BG);
-    const Rect cell[NSLOT] = {{10, 74, 148, 74},  {10, 152, 148, 74},  {322, 74, 148, 74},
-                              {322, 152, 148, 74}, {10, 232, 148, 78}, {166, 232, 148, 78},
-                              {322, 232, 148, 78}};
-    for (int i = 0; i < NSLOT; i++) {
-      Rect r = cell[i];
-      Metric m = (Metric)cfg.slot[i];
-      g_->fillRoundRect(r.x, r.y, r.w, r.h, 12, col::CARD);
-      g_->drawRoundRect(r.x, r.y, r.w, r.h, 12, col::BORDER);
-      iconAt(g_, assets::METRIC_ICON[m], r.x + (r.w - 20) / 2, r.y + 10, col::ACCENT, col::CARD);
-      const assets::Mask& lb = label(assets::METRIC_CARD1[m]);
-      mask(g_, lb, r.x + (r.w - lb.w) / 2, r.y + 38 + (r.h - 74) / 2, col::TEXT, col::CARD);
-      addHit(r, A_SLOT, i);
-    }
-    Rect c = {166, 74, 148, 152};
-    g_->drawRoundRect(c.x, c.y, c.w, c.h, 12, col::TRACK);
-    iconAt(g_, assets::I_SPEED, c.x + (c.w - 20) / 2, c.y + 52, col::DIM, col::BG);
-    labelC(g_, assets::L_SLOT_GAUGE, c.x + c.w / 2, c.y + 80, col::DIM, col::BG);
-  }
 
-  // ---- Cảnh báo: chọn thông số rồi chỉnh bốn ngưỡng ----
-  void drawCatAlarm() {
-    using namespace draw;
-    setHeader(assets::L_CAT_ALARM);
-    Metric m = (Metric)alMetric_;
-    {
-      Rect lb = {10, 50, 52, 40}, rb = {418, 50, 52, 40};
-      g_->fillRoundRect(lb.x, lb.y, lb.w, lb.h, 10, col::TRACK);
-      g_->fillRoundRect(rb.x, rb.y, rb.w, rb.h, 10, col::TRACK);
-      g_->fillTriangle(lb.x + 31, lb.y + 11, lb.x + 31, lb.y + 29, lb.x + 19, lb.y + 20, col::TEXT);
-      g_->fillTriangle(rb.x + 21, rb.y + 11, rb.x + 21, rb.y + 29, rb.x + 33, rb.y + 20, col::TEXT);
-      addHit(grow(lb, 0, 3), A_AL_SEL, -1);
-      addHit(grow(rb, 0, 3), A_AL_SEL, 1);
-      const assets::Mask& tl = label(assets::METRIC_TITLE[m]);
-      int tw = 28 + tl.w, x = 240 - tw / 2;
-      iconAt(g_, assets::METRIC_ICON[m], x, 60, col::MUTED, col::BG);
-      labelAt(g_, assets::METRIC_TITLE[m], x + 28, 50 + (40 - tl.h) / 2, col::TEXT, col::BG);
-    }
-    if (m == M_RPM) {
-      labelC(g_, assets::L_AL_NONE, 240, 150, col::MUTED, col::BG);
-      labelC(g_, assets::L_GA_RED, 240, 180, col::DIM, col::BG);
-      return;
-    }
-    static const uint16_t LB[4] = {assets::L_AL_WARN_HI, assets::L_AL_ALARM_HI, assets::L_AL_WARN_LO, assets::L_AL_ALARM_LO};
-    const uint32_t LC[4] = {col::WARN, col::BAD, col::WARN, col::BAD};
-    Alarm& a = cfg.alarm[m];
-    float* F[4] = {&a.warnHi, &a.alarmHi, &a.warnLo, &a.alarmLo};
-    int y = 98;
-    for (int i = 0; i < 4; i++) {
-      g_->fillCircle(22, y + 21, 6, LC[i]);
-      labelAt(g_, LB[i], 38, y + (42 - label(LB[i]).h) / 2, col::TEXT, col::BG);
-      char s[12];
-      bool off = isnan(*F[i]);
-      if (off) snprintf(s, sizeof s, "--");
-      else snprintf(s, sizeof s, "%.*f", INFO[m].dec, toDisp(m, *F[i]));
-      stepper(466 - 92 - 88, y, 42, 92, s, off, A_AL_ADJ, i * 2, i * 2 + 1, A_AL_TOGGLE, i);
-      y += 43;
-    }
-    bigButton({14, 272, 150, 38}, assets::L_AL_RESET, col::ACCENT, A_AL_RESET);
-    labelAt(g_, unitLabel(m), 178, 272 + (38 - label(unitLabel(m)).h) / 2, col::MUTED, col::BG);
-  }
 
-  // ---- Vòng tua: vòng tua tối đa của đồng hồ và vạch đỏ ----
-  void drawCatGauge() {
-    using namespace draw;
-    setHeader(assets::L_CAT_GAUGE);
-    const int RH = 58;
-    int y = 54;
-    char s[8];
-    labelRow(assets::L_GA_MAX, y, RH);
-    snprintf(s, sizeof s, "%u", cfg.rpmMax);
-    stepper(466 - 96 - 88, y, RH, 96, s, false, A_RPMMAX, -1, 1);
-    rowLine(y + RH - 1); y += RH;
-    labelRow(assets::L_GA_RED, y, RH);
-    snprintf(s, sizeof s, "%u", cfg.rpmRed);
-    stepper(466 - 96 - 88, y, RH, 96, s, false, A_REDLINE, -1, 1);
-    rowLine(y + RH - 1); y += RH;
-    // xem trước thanh vòng tua
-    int bx = 14, bw = 452, by = y + 36;
-    g_->fillRoundRect(bx, by, bw, 14, 7, col::TRACK);
-    int rx = bx + (int)((long)bw * cfg.rpmRed / cfg.rpmMax);
-    g_->fillRoundRect(bx, by, rx - bx, 14, 7, col::ACCENT);
-    g_->fillRoundRect(rx, by, bx + bw - rx, 14, 7, col::BAD);
-    labelAt(g_, assets::L_GA_NOTE, 14, by + 34, col::DIM, col::BG);
-  }
 
-  // ---- Cảm biến: hiệu chuẩn bướm ga (TPS) ----
-  void drawCatSensor() {
-    using namespace draw;
-    setHeader(assets::L_CAT_SENSOR);
-    labelAt(g_, assets::L_SN_TPS, 14, 54, col::TEXT, col::BG);
-    labelAt(g_, assets::L_SN_TPS_NOTE, 14, 78, col::DIM, col::BG);
-    bool live = !isnan(data_.tpsRaw);
-    char s[12];
-    labelAt(g_, assets::L_SN_NOW, 14, 118, col::MUTED, col::BG);
-    if (live) {
-      snprintf(s, sizeof s, "%.2f", data_.tpsRaw);
-      num(g_, assets::NUM_M, s, 104, 104, col::TEXT, col::BG);
-      labelAt(g_, assets::L_UNIT_V, 104 + numWidth(assets::NUM_M, s) + 6, 104 + assets::NUM_M.h - 18, col::MUTED, col::BG);
-    } else {
-      labelAt(g_, assets::L_SN_NEEDLIVE, 104, 118, col::WARN, col::BG);
-    }
-    struct B { uint16_t lbl; float v; Act a; };
-    B b[2] = {{assets::L_SN_CLOSED, cfg.tpsV0, A_TPS0}, {assets::L_SN_OPEN, cfg.tpsV1, A_TPS1}};
-    for (int i = 0; i < 2; i++) {
-      Rect r = {14, (int16_t)(158 + i * 56), 452, 48};
-      g_->fillRoundRect(r.x, r.y, r.w, r.h, 10, col::CARD);
-      g_->drawRoundRect(r.x, r.y, r.w, r.h, 10, live ? col::ACCENT : col::BORDER);
-      labelAt(g_, b[i].lbl, r.x + 14, r.y + (r.h - label(b[i].lbl).h) / 2, live ? col::TEXT : col::DIM, col::CARD);
-      if (msgUntil_ && msgWhich_ == i + 1) {
-        labelAt(g_, assets::L_SN_SAVED, r.x + r.w - 14 - label(assets::L_SN_SAVED).w, r.y + (r.h - label(assets::L_SN_SAVED).h) / 2, col::GOOD, col::CARD);
-      } else {
-        snprintf(s, sizeof s, "%.2f", b[i].v);
-        numR(g_, assets::NUM_S, s, r.x + r.w - 34, r.y + (r.h - assets::NUM_S.h) / 2, col::TEXT, col::CARD);
-        labelAt(g_, assets::L_UNIT_V, r.x + r.w - 28, r.y + (r.h - label(assets::L_UNIT_V).h) / 2, col::MUTED, col::CARD);
-      }
-      if (live) addHit(r, b[i].a);
-    }
-  }
 
 
   void pushLinkReq(LinkReq r) {
@@ -1498,6 +1283,9 @@ class App {
   }
 #include "link_page_body.h"
 #include "home_net_body.h"
+#include "home_menu_body.h"
+#include "link_v2_body.h"
+#include "settings_body.h"
 #include "portrait_body.h"
 #include "portrait_pages.h"
 
@@ -1522,9 +1310,11 @@ class App {
     (void)now;
     if (actNew(h, x)) return;
     switch ((Act)h.act) {
-      case A_SETTINGS: navTo(P_SET); cat_ = -1; needFull_ = true; break;
+      case A_SETTINGS: navTo(P_SET); cat_ = C_SCREEN; needFull_ = true; break;
       case A_LINK: navTo(P_LINK); ltab_ = LT_OVER; break;
-      case A_LTAB: ltab_ = (LinkTab)h.arg; needFull_ = true; break;
+      case A_LTAB: ltab_ = (LinkTab)h.arg; dtcSel_ = -1; needFull_ = true; break;
+      case A_DTC_INFO: dtcSel_ = (int8_t)h.arg; needFull_ = true; break;
+      case A_DTC_CLOSE: dtcSel_ = -1; needFull_ = true; break;
       case A_LCONNECT:
         if (cfg.demo) { cfg.demo = 0; demoDirty_ = true; markCfg(); }  // bấm Kết nối = muốn dùng ECU: tắt DEMO
         pushLinkReq(LR_CONNECT);
@@ -1546,7 +1336,7 @@ class App {
       case A_TECH: cfg.techMode = !cfg.techMode; markCfg(); needFull_ = true; break;
       case A_SRC: cfg.realKline = (uint8_t)(h.arg ? 1 : 0); markCfg(); needFull_ = true; break;
       case A_BACK:
-        if (page_ == P_SET && cat_ >= 0) { cat_ = -1; needFull_ = true; } else navBack();
+        navBack();
         break;
       case A_DETAIL:
         detailMetric_ = (h.arg >= NSLOT) ? (uint8_t)M_RPM : cfg.slot[h.arg];

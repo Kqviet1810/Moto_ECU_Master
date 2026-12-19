@@ -418,6 +418,7 @@ SIM_API void sim_set_override(int metric, int on, float v) {
   S.ovVal[metric] = v;
 }
 SIM_API void sim_set_fail_mode(int m) { S.failMode = m; }
+SIM_API void sim_button(int longPress) { S.app->buttonPress(longPress != 0, S.lastFrame); }
 SIM_API void sim_force_redraw() { if (S.app) S.app->forceFull(); }
 
 // --- đọc trạng thái để trang hiển thị ---

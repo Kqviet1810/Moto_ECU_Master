@@ -71,3 +71,7 @@ aside { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .lost p { color: var(--mute); }
 
 .lost[hidden] { display: none; }
+
+.fnrow { display: flex; align-items: center; gap: 12px; justify-content: center; margin: 12px 0 4px; font-size: 13px; }
+.fnbtn { width: 46px; height: 46px; flex: none; border-radius: 50%; border: 3px solid #3a4350; background: radial-gradient(circle at 35% 30%, #4a5566, #151a21); box-shadow: 0 3px 0 #0b0e12; cursor: pointer; touch-action: none; }
+.fnbtn.down { transform: translateY(2px); box-shadow: 0 1px 0 #0b0e12; border-color: #00c9fd; }

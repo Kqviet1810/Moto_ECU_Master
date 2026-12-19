@@ -1,6 +1,6 @@
 'use strict';
 // Trang demo màn hình cảm ứng. Hình ảnh đến từ sim_stream (mã giao diện thật của firmware) qua WebSocket /ws.
-const W = 480, H = 320;
+let W = 480, H = 320;   // đổi chỗ khi màn hình ở chiều dọc
 // Kích thước vật lý theo datasheet YT350S006-DRT (mm)
 const ACTIVE_W = 73.44, ACTIVE_H = 48.96, GLASS_W = 83.79, GLASS_H = 54.86;
 
@@ -15,7 +15,7 @@ const padY = (s) => (GLASS_H - ACTIVE_H) / 2 / ACTIVE_H * H * s;
 
 function applyScale() {
   const st = $('stage');
-  if (zoomMode === 'real') scale = (ACTIVE_W / 25.4 * 96) / W;
+  if (zoomMode === 'real') scale = (ACTIVE_W / 25.4 * 96) / Math.max(W, H);
   else if (zoomMode === 'fit') {
     const availW = Math.max(300, st.clientWidth - 24), availH = Math.max(240, window.innerHeight - 230);
     const sw = Math.floor(availW / (W + 2 * padX(1))), sh = Math.floor(availH / (H + 2 * padY(1)));
@@ -54,7 +54,7 @@ $('shot').addEventListener('click', () => {
 });
 
 // ---------- trạng thái ----------
-const PAGES = ['Màn hình số liệu', 'Cài đặt', 'Chi tiết thông số', 'Kết nối ECU', 'Màn hình mở đầu', 'Chọn xe', 'Thiết bị và kết nối', 'Bàn phím'];
+const PAGES = ['Màn hình số liệu', 'Cài đặt', 'Chi tiết thông số', 'Kết nối ECU', 'Màn hình chính', 'Chọn xe', 'Thiết bị và kết nối', 'Bàn phím', 'Điều khoản', 'Đóng góp dữ liệu', 'Màn chào', 'Đọc ECU'];
 const ECU = ['chưa kết nối', 'đang dò', 'đã kết nối', 'dò không được'];
 const REQ = { 1: 'LR_CONNECT', 2: 'LR_CANCEL', 3: 'LR_REFRESH_DTC', 4: 'LR_CAL_START', 5: 'LR_CAL_STOP', 6: 'LR_LOG_SAVE', 7: 'LR_LOG_DUMP', 8: 'LR_DISCONNECT' };
 const state = { page: 4, demo: 0, ecu: 0, bl: 255 };
@@ -105,6 +105,7 @@ function onMsg(v) {
   if (t === 0x53) {                                                       // 'S'
     state.page = v.getUint8(1); state.demo = v.getUint8(2); state.ecu = v.getUint8(3); state.bl = v.getUint8(4);
     const req = v.getUint8(5);
+    setOrientation(!!v.getUint8(7));
     showState();
     if (req) logReq(req);
   } else if (t === 0x46) {                                                // 'F'
@@ -130,6 +131,36 @@ function onMsg(v) {
     }
   }
 }
+
+// ---------- chiều màn hình ----------
+function setOrientation(port) {
+  const w = port ? 320 : 480, h = port ? 480 : 320;
+  if (w === W && h === H) return;
+  W = w; H = h;
+  lcd.width = W; lcd.height = H;   // đổi cỡ canvas sẽ xoá hình: xin vẽ lại
+  applyScale();
+  send([0x52]);
+}
+
+// ---------- nút chức năng (SW1): bấm nhanh hoặc giữ 0,7 s; phím cách cũng được ----------
+let fnTimer = 0, fnDown = false;
+function fnPress() {
+  if (fnDown) return;
+  fnDown = true;
+  $('fn').classList.add('down');
+  fnTimer = setTimeout(() => { fnTimer = 0; send([0x42, 1]); }, 700);
+}
+function fnRelease() {
+  if (!fnDown) return;
+  fnDown = false;
+  $('fn').classList.remove('down');
+  if (fnTimer) { clearTimeout(fnTimer); fnTimer = 0; send([0x42, 0]); }
+}
+$('fn').addEventListener('pointerdown', (e) => { if (e.button > 0) return; $('fn').setPointerCapture(e.pointerId); fnPress(); });
+$('fn').addEventListener('pointerup', fnRelease);
+$('fn').addEventListener('pointercancel', fnRelease);
+window.addEventListener('keydown', (e) => { if (e.code === 'Space' && !e.repeat) { e.preventDefault(); fnPress(); } });
+window.addEventListener('keyup', (e) => { if (e.code === 'Space') { e.preventDefault(); fnRelease(); } });
 
 // ---------- cảm ứng ----------
 let touching = false;

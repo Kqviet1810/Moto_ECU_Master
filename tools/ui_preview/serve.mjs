@@ -51,7 +51,7 @@ function wsSend(sock, data) {
 }
 
 // Lệnh hợp lệ từ trang → mô phỏng (kích thước cố định theo loại)
-const CMD_LEN = { D: 5, U: 1, O: 7, F: 2, R: 1 };
+const CMD_LEN = { D: 5, U: 1, O: 7, F: 2, R: 1, B: 2 };
 
 server.on('upgrade', (req, sock) => {
   if (req.url !== '/ws' || !req.headers['sec-websocket-key']) { sock.destroy(); return; }
@@ -72,7 +72,7 @@ server.on('upgrade', (req, sock) => {
     for (;;) {
       if (!buf.length) break;
       let len = 0;
-      if (buf[0] === 0x53) len = 7;                                   // 'S'
+      if (buf[0] === 0x53) len = 8;                                   // 'S'
       else if (buf[0] === 0x46) {                                     // 'F'
         if (buf.length < 3) break;
         const n = buf.readUInt16LE(1);

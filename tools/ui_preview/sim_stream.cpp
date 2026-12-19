@@ -5,8 +5,9 @@
 //                             'O' u8 metric u8 bật f32 giá trị   ép giá trị cảm biến (thử cảnh báo)
 //                             'F' u8 chế độ       0 = dò thành công, 1 = ECU không trả lời
 //                             'R'                 vẽ lại toàn màn hình      'Q' thoát
+//                             'B' u8 giữ          nút chức năng (0 = bấm nhanh, 1 = giữ)
 // stdout (mô phỏng → trang):  'F' u16 n, n × { u16 x, y, w, h, w*h*3 byte RGB }   khung hình: chỉ những vùng đã đổi
-//                             'S' u8 page, demo, ecu, backlight, request, fahrenheit   trạng thái (khi có đổi)
+//                             'S' u8 page, demo, ecu, backlight, request, fahrenheit, dọc   trạng thái (khi có đổi)
 // Số nguyên nhiều byte: little-endian.
 #include "ui_sim.cpp"
 #include <poll.h>
@@ -26,7 +27,7 @@ int main() {
   sim_init(0);
   uint8_t in[256];
   size_t nin = 0;
-  uint8_t last[6] = {255, 255, 255, 255, 255, 255};
+  uint8_t last[7] = {255, 255, 255, 255, 255, 255, 255};
   static uint8_t out[8 * (ui::SCR_W * ui::SCR_H * 3 + 8) + 8];   // tối đa 8 vùng, mỗi vùng tới cả màn hình
   for (;;) {
     // --- lệnh từ trang ---
@@ -39,7 +40,7 @@ int main() {
       for (;;) {
         if (i >= nin) break;
         uint8_t c = in[i];
-        size_t need = c == 'D' ? 5 : c == 'O' ? 7 : c == 'F' ? 2 : 1;
+        size_t need = c == 'D' ? 5 : c == 'O' ? 7 : (c == 'F' || c == 'B') ? 2 : 1;
         if (nin - i < need) break;
         const uint8_t* q = in + i + 1;
         if (c == 'D') sim_touch(1, q[0] | (q[1] << 8), q[2] | (q[3] << 8));
@@ -47,6 +48,7 @@ int main() {
         else if (c == 'O') { float f; memcpy(&f, q + 2, 4); sim_set_override(q[0], q[1], f); }
         else if (c == 'F') sim_set_fail_mode(q[0]);
         else if (c == 'R') sim_force_redraw();
+        else if (c == 'B') sim_button(q[0]);
         else if (c == 'Q') return 0;
         i += need;
       }
@@ -55,6 +57,15 @@ int main() {
     }
     // --- một vòng loop() ---
     int n = sim_loop(nowMs() - t0);
+    uint8_t st[7] = {(uint8_t)sim_page(), (uint8_t)sim_demo(), (uint8_t)sim_ecu_state(), (uint8_t)sim_backlight(), 0, (uint8_t)sim_fahrenheit(), (uint8_t)(sim_height() > sim_width())};
+    int rq = sim_last_request();
+    st[4] = (uint8_t)rq;
+    if (st[0] != last[0] || st[1] != last[1] || st[2] != last[2] || st[3] != last[3] || st[5] != last[5] || st[6] != last[6] || rq) {
+      uint8_t msg[8] = {'S', st[0], st[1], st[2], st[3], st[4], st[5], st[6]};
+      fwrite(msg, 1, 8, stdout);
+      fflush(stdout);
+      memcpy(last, st, 7);
+    }
     if (n > 0) {
       uint8_t* p = out;
       *p++ = 'F';
@@ -77,15 +88,6 @@ int main() {
       }
       fwrite(out, 1, (size_t)(p - out), stdout);
       fflush(stdout);
-    }
-    uint8_t st[6] = {(uint8_t)sim_page(), (uint8_t)sim_demo(), (uint8_t)sim_ecu_state(), (uint8_t)sim_backlight(), 0, (uint8_t)sim_fahrenheit()};
-    int rq = sim_last_request();
-    st[4] = (uint8_t)rq;
-    if (st[0] != last[0] || st[1] != last[1] || st[2] != last[2] || st[3] != last[3] || st[5] != last[5] || rq) {
-      uint8_t msg[7] = {'S', st[0], st[1], st[2], st[3], st[4], st[5]};
-      fwrite(msg, 1, 7, stdout);
-      fflush(stdout);
-      memcpy(last, st, 6);
     }
     usleep(4000);
   }
