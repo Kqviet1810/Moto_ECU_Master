@@ -42,6 +42,7 @@ void FrameLog::exportText(LineFn fn, void* user) const {
     uint8_t kind = at(i + 1);
     uint32_t t = (uint32_t)at(i + 2) | ((uint32_t)at(i + 3) << 8) | ((uint32_t)at(i + 4) << 16) | ((uint32_t)at(i + 5) << 24);
     size_t pos = 0;
+    if (kind == K_DIAG) { i += 6 + n; continue; }   // chẩn đoán chỉ đi theo luồng vết, không vào rawlog
     if (kind == K_PULSE && n >= 4) {
       unsigned lo = at(i + 6) | (at(i + 7) << 8), hi = at(i + 8) | (at(i + 9) << 8);
       snprintf(line, sizeof(line), "%u PULSE %u %u", (unsigned)t, lo, hi);

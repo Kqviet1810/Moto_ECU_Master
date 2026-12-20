@@ -25,6 +25,13 @@ static QueueHandle_t g_keys = nullptr;         // từ luồng link tới loop()
 static volatile uint32_t g_publishAt = 0;
 static bool g_bleOn = false, g_rebootNeeded = false;
 static uint32_t g_rebootAt = 0;
+static volatile bool g_sweepReq = false;
+
+bool netTakeSweepRequest() {
+  bool r = g_sweepReq;
+  g_sweepReq = false;
+  return r;
+}
 
 // Yêu cầu áp dụng cấu hình mạng KHÔNG khởi động lại. Gọi từ luồng nào cũng được; việc thật chỉ chạy trong luồng link
 // (cùng luồng với wifiPoll, nên không tranh chấp trạng thái WiFi).
@@ -196,7 +203,7 @@ static void command(char* line) {
   char* a = word(s);
   if (!cmd || !strcmp(cmd, "help")) {
     console().println("[NET] :info | :pair | :ble on|off | :wifi off|ap|sta \"ten\" \"matkhau\" | :usb serial|net|midi | "
-                      ":dev [on|off] | :newkey | :reboot");
+                      ":dev [on|off] | :sweep | :newkey | :reboot");
   } else if (!strcmp(cmd, "info")) {
     printInfo();
   } else if (!strcmp(cmd, "pair")) {
@@ -240,6 +247,10 @@ static void command(char* line) {
       for (char* p = host; *p; p++) *p = (char)tolower(*p);
       console().printf("[DEV] %s | host %s.local | token %s\n", c.devlink ? "bat" : "tat (go :dev on)", host, c.devToken);
     }
+  } else if (!strcmp(cmd, "sweep")) {
+    // Chỉ phát lệnh ĐỌC bảng 0x00..0xFF (xem Prober::inventory); mất vài chục giây, chỉ làm khi xe đứng yên, khóa điện bật.
+    g_sweepReq = true;
+    console().println("[NET] se quet toan bo bang 0x00..0xFF o lan ket noi ke tiep (chi doc)");
   } else if (!strcmp(cmd, "newkey")) {
     devConfigNewKey();
     console().println("[NET] da doi ma ghep noi, mat khau WiFi thiet bi va ma DevLink");

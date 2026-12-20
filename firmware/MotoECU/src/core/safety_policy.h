@@ -42,6 +42,7 @@ class SafetyTransport : public ITransport {
   size_t write(const uint8_t* d, size_t n);
   int readByte(uint32_t timeoutMs) { return in_.readByte(timeoutMs); }
   void flushRx() { in_.flushRx(); }
+  bool takeDiag(LineDiag& d) { return in_.takeDiag(d); }
 
  private:
   ITransport& in_;

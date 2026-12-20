@@ -92,7 +92,7 @@ class Server {
     Sink* sink;
     bool used, hello, trusted, authed, bin, skip;
     uint8_t hz;
-    uint32_t idleMs, lastRxMs, lastLiveMs, lastSeq, lastLinkMs, linkHash, dtcHash;
+    uint32_t idleMs, lastRxMs, lastLiveMs, lastSeq, lastLinkMs, linkHash, dtcHash, rawHash, lastRawMs;
     uint16_t len;
     char line[kLineCap];
   };
@@ -105,6 +105,7 @@ class Server {
   bool sendJson(Client& c, bool droppable = false);
   void buildLink(bool withFrames);
   void buildDtc();
+  void buildRaw();   // byte thô khung mới nhất của các bảng phụ (0x20, 0xD0, 0xD1...): {"t":"raw","tb":[[32,"6E8000"],...]}
   bool allowed(const Client& c) const { return c.trusted || c.authed; }
 
   Host& host_;

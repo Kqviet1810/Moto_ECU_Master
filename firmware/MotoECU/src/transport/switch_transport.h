@@ -20,6 +20,7 @@ class SwitchTransport : public ITransport {
   size_t write(const uint8_t* d, size_t n) { return t_[sel_]->write(d, n); }
   int readByte(uint32_t timeoutMs) { return t_[sel_]->readByte(timeoutMs); }
   void flushRx() { t_[sel_]->flushRx(); }
+  bool takeDiag(LineDiag& d) { return t_[sel_]->takeDiag(d); }
 
  private:
   ITransport* t_[2];

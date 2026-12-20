@@ -84,7 +84,7 @@
     const uint8_t n = c == 0 ? L.nDtcCur : L.nDtcSto;
     if (!L.dtcRead || !live) { labelC(g_, assets::L_DT_NOTREAD, r.x + r.w / 2, r.y + r.h / 2, col::DIM, col::CARD); return; }
     if (n == 0) { labelC(g_, assets::L_DT_NONE, r.x + r.w / 2, r.y + r.h / 2, col::GOOD, col::CARD); return; }
-    for (int i = 0; i < n && i < kLinkDtc; i++) {
+    for (int i = 0; i < n && i < 3; i++) {   // bố cục chỉ đủ 3 hàng; mã còn lại xem qua web/vết
       const uint8_t* d = (c == 0) ? L.dtcCur[i] : L.dtcSto[i];
       Rect t = {(int16_t)(r.x + 8), (int16_t)(r.y + 30 + i * 40), (int16_t)(r.w - 16), 36};
       const uint32_t edge = c == 0 ? col::BAD : col::WARN;

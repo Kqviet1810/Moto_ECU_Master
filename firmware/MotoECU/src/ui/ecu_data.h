@@ -39,7 +39,7 @@ enum LinkFail : uint8_t { LF_NONE, LF_STUCK, LF_BUSY, LF_NORESP, LF_ABORT, LF_BL
 enum LinkVerdict : uint8_t { LV_NONE, LV_AMBIGUOUS, LV_CONFIDENT };
 enum LinkByteClass : uint8_t { LC_CONST, LC_FOLLOWS, LC_ANTI, LC_VARIES };
 
-constexpr int kLinkTables = 24, kLinkRank = 3, kLinkDtc = 3, kLinkBytes = 24;
+constexpr int kLinkTables = 24, kLinkRank = 3, kLinkDtc = 8, kLinkBytes = 24, kLinkAux = 8, kLinkAuxBytes = 32;
 
 struct LinkRank {
   char id[20];
@@ -75,6 +75,7 @@ struct LinkInfo {
   LinkRank rank[kLinkRank];
   bool dtcRead;
   uint8_t nDtcCur, nDtcSto, dtcCur[kLinkDtc][2], dtcSto[kLinkDtc][2];
+  uint8_t nAux, auxId[kLinkAux], auxLen[kLinkAux], auxData[kLinkAux][kLinkAuxBytes];   // bảng phụ: byte thô khung mới nhất
   uint32_t framesRx, reconnects, elapsedSec;
   uint8_t calState;                   // 0 chưa chụp, 1 đang chụp, 2 xong
   uint16_t calFrames;

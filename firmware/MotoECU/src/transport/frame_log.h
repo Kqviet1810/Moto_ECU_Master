@@ -10,7 +10,7 @@ namespace moto {
 
 class FrameLog {
  public:
-  enum Kind : uint8_t { K_TX = 1, K_RX = 2, K_PULSE = 3, K_MARK = 4 };
+  enum Kind : uint8_t { K_TX = 1, K_RX = 2, K_PULSE = 3, K_MARK = 4, K_DIAG = 5 };
   static const size_t kMaxPayload = 60;
 
   FrameLog(uint8_t* buf, size_t cap) : b_(buf), cap_(cap), tail_(0), head_(0), used_(0), records_(0), dropped_(0), tap_(0), tapUser_(0) {}
@@ -55,7 +55,10 @@ class LoggingTransport : public ITransport {
       log_->add(FrameLog::K_PULSE, in_.nowMs(), p, 4);
     }
     in_.wakePulse(lo, hi);
+    LineDiag d;
+    if (log_ && in_.takeDiag(d)) log_->add(FrameLog::K_DIAG, in_.nowMs(), (const uint8_t*)&d, sizeof d);
   }
+  bool takeDiag(LineDiag& d) { return in_.takeDiag(d); }
   bool configure(uint32_t baud) { return in_.configure(baud); }
   size_t write(const uint8_t* d, size_t n) {
     flushRxLog();

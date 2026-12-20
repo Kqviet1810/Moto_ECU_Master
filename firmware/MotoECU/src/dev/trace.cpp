@@ -92,6 +92,17 @@ void Tracer::frameTap(void* self, FrameLog::Kind kind, uint32_t tMs, const uint8
     char buf[96];
     int m = snprintf(buf, sizeof buf, "{\"k\":\"pulse\",\"t\":%u,\"lo\":%u,\"hi\":%u}", (unsigned)tMs, (unsigned)(p[0] | p[1] << 8), (unsigned)(p[2] | p[3] << 8));
     t->line(buf, (size_t)m);
+  } else if (kind == FrameLog::K_DIAG && n >= sizeof(LineDiag)) {
+    LineDiag d;
+    memcpy(&d, p, sizeof d);
+    char buf[300];
+    int m = snprintf(buf, sizeof buf,
+                     "{\"k\":\"dg\",\"t\":%u,\"lo_us\":%u,\"hi_us\":%u,\"idle_us\":%u,\"idle_low\":%u,\"idle_n\":%u,\"idle_first_low\":%d,"
+                     "\"lv\":[%u,%u,%u],\"nz\":[%u,%u],\"heap\":%u}",
+                     (unsigned)tMs, (unsigned)d.lowUs, (unsigned)d.highUs, (unsigned)d.idleUs, (unsigned)d.idleLow, (unsigned)d.idleN,
+                     d.idleFirstLow == 0xFFFF ? -1 : (int)d.idleFirstLow, d.lvlPre, d.lvlLowEnd, d.lvlHighEnd, d.noiseBefore, d.noiseAfter,
+                     (unsigned)d.heap);
+    t->line(buf, (size_t)m);
   } else if (kind == FrameLog::K_MARK) {
     char buf[48];
     int m = snprintf(buf, sizeof buf, "{\"k\":\"mark\",\"t\":%u}", (unsigned)tMs);

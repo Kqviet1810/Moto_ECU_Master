@@ -181,6 +181,8 @@ void Server::handle(Client& c, const char* line) {
     c.lastSeq = 0;
     c.linkHash = 0;
     c.dtcHash = 0;
+    c.rawHash = 0;
+    c.lastRawMs = 0;
     c.lastLiveMs = 0;
     sendHello(c);
     if (badKey) sendErr(c, "bad_key", locked_ ? "Thử sai quá nhiều lần, chờ 30 giây" : "Sai mã ghép nối");
@@ -288,6 +290,24 @@ void Server::buildDtc() {
   j.raw("]}");
 }
 
+void Server::buildRaw() {
+  const ui::LinkInfo& L = link_;
+  out_[0] = 0;
+  if (L.nAux == 0 || L.state != ui::LS_CONNECTED) return;
+  JsonBuf j(out_, kOutCap - 1);
+  j.raw("{\"t\":\"raw\",\"tb\":[");
+  bool any = false;
+  for (int i = 0; i < L.nAux && i < ui::kLinkAux; i++) {
+    if (L.auxLen[i] == 0) continue;
+    j.fmt("%s[%u,\"", any ? "," : "", (unsigned)L.auxId[i]);
+    for (int k = 0; k < L.auxLen[i] && k < ui::kLinkAuxBytes; k++) j.fmt("%02X", (unsigned)L.auxData[i][k]);
+    j.raw("\"]");
+    any = true;
+  }
+  j.raw("]}");
+  if (!j.ok() || !any) out_[0] = 0;
+}
+
 void Server::storageTick() {
   int id = -1;
   for (int guard = 0; guard < 8; guard++) {
@@ -324,6 +344,11 @@ void Server::tick() {
     buildDtc();
     uint32_t dh = fnv(out_);
     if (dh != c.dtcHash && sendJson(c)) c.dtcHash = dh;
+    buildRaw();
+    if (out_[0] && now - c.lastRawMs >= 200) {   // tối đa ~5 tin/giây; chỉ gửi khi byte đổi
+      uint32_t rh = fnv(out_);
+      if (rh != c.rawHash && sendJson(c, true)) { c.rawHash = rh; c.lastRawMs = now; }
+    }
 
     // Gửi ngay khi có số mới, chỉ bị giới hạn bởi tần số máy kia yêu cầu.
     uint32_t every = 1000u / c.hz;

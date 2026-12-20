@@ -29,6 +29,7 @@ void netWifiQr(char* out, size_t n);
 const char* netIdentText();
 // Bật/tắt WiFi do thiết bị phát, áp dụng ngay (nút BOOT giữ lâu).
 void netToggleAp();
+bool netTakeSweepRequest();   // true một lần sau khi người dùng gõ ":sweep" (quét 0x00..0xFF ở lần kết nối kế tiếp, không lưu cấu hình)
 
 // Cho màn hình cảm ứng (HMI): đọc trạng thái và áp dụng cấu hình giống các lệnh ':' trên console. Không có mật khẩu nào đi ra:
 // chỉ cho biết đã lưu mật khẩu WiFi nhà hay chưa.

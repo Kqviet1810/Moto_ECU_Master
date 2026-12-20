@@ -8,7 +8,9 @@ namespace moto {
 
 static const uint8_t kSnapTables = 24;   // số bảng có dữ liệu liệt kê được
 static const uint8_t kSnapRank = 3;
-static const uint8_t kSnapDtc = 3;       // một trang DTC chứa tối đa 3 mã
+static const uint8_t kSnapDtc = 8;       // số mã lỗi tối đa mỗi loại (đọc nhiều trang; mỗi trang 3 mã)
+static const uint8_t kSnapAux = 8;       // số bảng phụ được hỏi xen kẽ (ngoài bảng chính)
+static const uint8_t kSnapAuxBytes = 32; // số byte giữ lại mỗi bảng phụ
 static const uint8_t kSnapCalBytes = 24; // số byte hiển thị ở màn phân tích
 
 struct SnapRank {
@@ -59,6 +61,9 @@ struct EcuSnapshot {
   bool dtcRead;
   uint8_t nDtcCur, nDtcSto;
   uint8_t dtcCur[kSnapDtc][2], dtcSto[kSnapDtc][2];
+  // --- bảng phụ (byte thô khung mới nhất; 0x00 và bảng chính không nằm ở đây) ---
+  uint8_t nAux;
+  uint8_t auxId[kSnapAux], auxLen[kSnapAux], auxData[kSnapAux][kSnapAuxBytes];
   // --- thống kê ---
   uint32_t framesRx, reconnects, elapsedMs;
   // --- pha 5 ---

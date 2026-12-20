@@ -19,7 +19,7 @@ namespace moto {
 
 class KLineTransport : public ITransport {
  public:
-  KLineTransport() : installed_(false), baud_(0), pulses_(0), rejected_(0) {}
+  KLineTransport() : installed_(false), baud_(0), pulses_(0), rejected_(0), haveDiag_(false) { memset(&d_, 0, sizeof d_); }
   ~KLineTransport() { release(); }
 
   uint32_t nowMs() { return millis(); }
@@ -31,6 +31,7 @@ class KLineTransport : public ITransport {
   size_t write(const uint8_t* d, size_t n);
   int readByte(uint32_t timeoutMs);
   void flushRx();
+  bool takeDiag(LineDiag& d) { if (!haveDiag_) return false; d = d_; haveDiag_ = false; return true; }
 
   void release();                       // gỡ driver UART (trả chân về GPIO)
   uint32_t pulses() const { return pulses_; }       // số xung đã phát
@@ -42,6 +43,8 @@ class KLineTransport : public ITransport {
   static void waitUntilUs(int64_t deadlineUs);   // chờ tới mốc µs: ngủ phần thô, chờ bận ≈ 3 ms cuối để chính xác
   bool installed_;
   uint32_t baud_, pulses_, rejected_;
+  LineDiag d_;
+  bool haveDiag_;
 };
 
 }  // namespace moto

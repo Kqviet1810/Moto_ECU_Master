@@ -19,7 +19,7 @@ class EcuManager {
   typedef void (*ChangeFn)(void*);
 
   explicit EcuManager(ITransport& raw)
-      : safe_(raw), sess_(safe_), prober_(safe_, sess_), state_(ES_IDLE), failStreak_(0), lastReconnectMs_(0),
+      : safe_(raw), sess_(safe_), prober_(safe_, sess_), state_(ES_IDLE), failStreak_(0), nAux_(0), auxNext_(0), lastReconnectMs_(0),
         haveReconnect_(false), cancel_(false), listener_(0), listenerUser_(0), attemptMax_(0), seq_(0),
         calState_(0), calStartMs_(0), calEndMs_(0) {}
 
@@ -33,7 +33,7 @@ class EcuManager {
   void disconnect();   // về ES_IDLE, xóa số liệu
   // Đọc một khung bảng chính + giải mã. Gọi mỗi 100-200 ms. Trả ST_OK nếu có dữ liệu mới.
   Status poll();
-  // Đọc lại DTC trang 1 (hiện hành + đã lưu).
+  // Đọc lại mã lỗi (hiện hành 0x74 + đã lưu 0x73): lần lượt các trang 1..kDtcPages, dừng ở trang đầu tiên không có mã.
   Status refreshDtc();
 
   // ---- pha 5: phân tích byte có hướng dẫn (người dùng vặn ga trong lúc chụp) ----
@@ -55,6 +55,9 @@ class EcuManager {
   static void progressThunk(void* self) { static_cast<EcuManager*>(self)->notify(); }
   void notify() { if (listener_) listener_(listenerUser_); }
   void applyFrame(const honda::TableReading& tr, uint32_t now);
+  void buildAuxList();   // bảng có dữ liệu ở pha kiểm kê (trừ 0x00 và bảng chính) → hỏi xen kẽ mỗi vòng một bảng
+  void pollAux();
+  Status readDtcAll(uint8_t svc, DtcList& out, honda::DtcPage& first);
 
   SafetyTransport safe_;
   honda::HondaSession sess_;
@@ -63,6 +66,8 @@ class EcuManager {
   SignalRegistry reg_;
   EcuState state_;
   uint8_t failStreak_;
+  uint8_t nAux_, auxNext_;
+  uint8_t auxId_[kRegAux], auxFail_[kRegAux];
   uint32_t lastReconnectMs_;
   bool haveReconnect_;
   volatile bool cancel_;

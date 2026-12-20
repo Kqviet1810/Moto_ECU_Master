@@ -265,10 +265,13 @@ static void pollSerialCommands(const ui::LinkInfo& link) {
 }
 #endif
 
+static bool g_sweepOnce = false;   // ":sweep" trên console: quét toàn bộ bảng đúng một lần (không lưu cấu hình)
+
 static void requestConnect() {
   moto::ProbeConfig pc;
   pc.hintYear = app->cfg.hintYear;
-  pc.sweepAll = app->cfg.techMode != 0;
+  pc.sweepAll = app->cfg.techMode != 0 || g_sweepOnce;
+  g_sweepOnce = false;
   uint8_t backend = app->cfg.realKline ? 1 : 0;
   if (backend == 1 && g_benchBusy) return;   // đang tự kiểm bàn trên cùng UART
   g_svc->postConnect(pc, backend);
@@ -760,6 +763,11 @@ void loop() {
   powerTick(now);
   bootButtonTick(now);
   webCommandTick();
+  if (moto::netTakeSweepRequest()) {
+    g_sweepOnce = true;
+    if (g_ecuWanted) { g_svc->postDisconnect(); g_ecuWanted = false; }
+    requestConnect();
+  }
   moto::devHealthTick();
 
   if (now - lastFrame < 20) { delay(1); return; }  // ~50 khung/s tối đa

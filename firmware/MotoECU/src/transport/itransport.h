@@ -8,6 +8,20 @@
 
 namespace moto {
 
+// Số đo chẩn đoán của MỘT lần đánh thức (đo ở lớp thấp nhất, KLineTransport). Mục đích: tìm nguyên nhân dò lúc được lúc không
+// (docs/17): xung thật dài bao nhiêu, K có bị kéo thấp trong lúc nghỉ không, có rác ở RX không, heap, ...
+struct LineDiag {
+  uint32_t lowUs, highUs;        // độ dài thật hai nửa xung (µs, đo bằng esp_timer)
+  uint32_t idleUs;               // độ dài thật đoạn nghỉ cao trước xung
+  uint32_t heap;                 // heap trống khi phát xung
+  uint16_t idleLow;              // số mẫu (mỗi ~1 ms) thấy K THẤP trong đoạn nghỉ (phải bằng 0)
+  uint16_t idleN;                // tổng số mẫu của đoạn nghỉ
+  uint16_t idleFirstLow;         // ms từ đầu đoạn nghỉ tới mẫu thấp đầu tiên (0xFFFF = không có)
+  uint8_t lvlPre, lvlLowEnd, lvlHighEnd;   // mức K trước xung / ngay sau khi nhả xung thấp / cuối nửa cao
+  uint8_t noiseBefore, noiseAfter;         // byte RX đang chờ trước xung / sau xung (trước khi xả)
+  uint8_t pad;
+};
+
 class ITransport {
  public:
   virtual ~ITransport() {}
@@ -27,6 +41,8 @@ class ITransport {
   // Đọc 1 byte, chờ tối đa timeoutMs. -1 nếu hết giờ.
   virtual int readByte(uint32_t timeoutMs) = 0;
   virtual void flushRx() = 0;
+  // Lấy số đo chẩn đoán của lần wakePulse vừa xong (một lần). Mặc định: không có.
+  virtual bool takeDiag(LineDiag&) { return false; }
 };
 
 }  // namespace moto

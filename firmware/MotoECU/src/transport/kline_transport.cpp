@@ -56,14 +56,33 @@ int KLineTransport::lineLevel() {
 }
 
 void KLineTransport::idleHigh(uint32_t ms) {
-  if (installed_) uart_set_line_inverse(kPort, UART_SIGNAL_INV_DISABLE);   // chắc chắn TX ở mức nghỉ (cao)
-  delayMs(ms);
+  if (!installed_) configure(KLINE_BAUD);   // cần UART để TX nghỉ ở mức cao và để đọc được RX trong lúc nghỉ
+  memset(&d_, 0, sizeof d_);
+  d_.idleFirstLow = 0xFFFF;
+  if (!installed_) { delayMs(ms); return; }
+  uart_set_line_inverse(kPort, UART_SIGNAL_INV_DISABLE);   // chắc chắn TX ở mức nghỉ (cao)
+  int64_t t0 = esp_timer_get_time();
+  for (;;) {   // chẩn đoán: lấy mẫu mức K mỗi ~1 ms; K phải cao suốt đoạn nghỉ
+    int64_t el = esp_timer_get_time() - t0;
+    if (el >= (int64_t)ms * 1000) break;
+    if (!gpio_get_level((gpio_num_t)PIN_K_RX)) {
+      if (d_.idleLow < 0xFFFF) d_.idleLow++;
+      if (d_.idleFirstLow == 0xFFFF) d_.idleFirstLow = (uint16_t)(el / 1000);
+    }
+    if (d_.idleN < 0xFFFF) d_.idleN++;
+    vTaskDelay(1);
+  }
+  d_.idleUs = (uint32_t)(esp_timer_get_time() - t0);
 }
 
 void KLineTransport::wakePulse(uint32_t lowMs, uint32_t highMs) {
   if (lowMs < 1 || lowMs > kMaxLowMs || highMs > kMaxHighMs) { rejected_++; return; }
   if (!installed_ && !configure(KLINE_BAUD)) { rejected_++; return; }
   uart_wait_tx_done(kPort, pdMS_TO_TICKS(50));
+  size_t pend = 0;
+  uart_get_buffered_data_len(kPort, &pend);
+  d_.noiseBefore = pend > 255 ? 255 : (uint8_t)pend;
+  d_.lvlPre = gpio_get_level((gpio_num_t)PIN_K_RX) ? 1 : 0;
   uart_flush_input(kPort);
   // Kéo K xuống bằng cách đảo cực TX của chính UART (TX nghỉ = cao → đảo = thấp), khỏi phải gỡ/gắn lại chân.   [CẦN KIỂM T1]
   int64_t t0 = esp_timer_get_time();
@@ -71,7 +90,17 @@ void KLineTransport::wakePulse(uint32_t lowMs, uint32_t highMs) {
   waitUntilUs(t0 + (int64_t)lowMs * 1000);
   uart_set_line_inverse(kPort, UART_SIGNAL_INV_DISABLE);
   int64_t t1 = esp_timer_get_time();
+  d_.lvlLowEnd = gpio_get_level((gpio_num_t)PIN_K_RX) ? 1 : 0;
+  d_.lowUs = (uint32_t)(t1 - t0);
   waitUntilUs(t1 + (int64_t)highMs * 1000);
+  int64_t t2 = esp_timer_get_time();
+  d_.highUs = (uint32_t)(t2 - t1);
+  d_.lvlHighEnd = gpio_get_level((gpio_num_t)PIN_K_RX) ? 1 : 0;
+  pend = 0;
+  uart_get_buffered_data_len(kPort, &pend);
+  d_.noiseAfter = pend > 255 ? 255 : (uint8_t)pend;
+  d_.heap = (uint32_t)esp_get_free_heap_size();
+  haveDiag_ = true;
   uart_flush_input(kPort);   // xung tự gây ra break/byte rác ở RX
   pulses_++;
 }

@@ -29,6 +29,8 @@ bool EcuManager::connect(const ProbeConfig& cfgIn) {
   reg_.dtcSto = rep_.dtcStored;
   state_ = ES_CONNECTED;
   failStreak_ = 0;
+  buildAuxList();
+  refreshDtc();   // đọc đủ mọi trang mã lỗi ngay khi nối được (thường chỉ 2 lệnh khi xe không có lỗi)
   // Đưa khung cuối của lượt dò vào registry để giao diện có số liệu ngay (chỉ khi bố cục dùng được).
   if (reg_.layoutUsable && rep_.decoded.layout) {
     for (int i = 0; i < SGN_COUNT; i++) {
@@ -98,6 +100,7 @@ Status EcuManager::poll() {
   if (st == ST_OK && tr.state == TBL_DATA) {
     applyFrame(tr, now);
     failStreak_ = 0;
+    pollAux();
     return ST_OK;
   }
   if (++failStreak_ >= 3) {
@@ -109,16 +112,76 @@ Status EcuManager::poll() {
   return st == ST_OK ? ST_BAD_FORMAT : st;
 }
 
+static const uint8_t kDtcPages = 11;   // ECU trả đủ 11 trang cho mỗi loại (đã thấy trên Air Blade 2023 và K2CF)
+
+// Đọc lần lượt các trang của một loại mã lỗi; dừng ở trang đầu tiên không có mã (mã được xếp liên tục từ trang 1).
+Status EcuManager::readDtcAll(uint8_t svc, DtcList& out, honda::DtcPage& first) {
+  out = DtcList();
+  for (uint8_t pg = 1; pg <= kDtcPages; pg++) {
+    honda::DtcPage p;
+    Status s = sess_.readDtc(svc, pg, p);
+    if (s != ST_OK) return pg == 1 ? s : ST_OK;   // trang sau không đọc được: giữ phần đã có
+    if (pg == 1) first = p;
+    if (p.count == 0) break;
+    for (uint8_t i = 0; i < p.count && i < 3; i++) out.add(p.main[i], p.sub[i]);
+  }
+  return ST_OK;
+}
+
 Status EcuManager::refreshDtc() {
   if (state_ != ES_CONNECTED) return ST_NOT_CONNECTED;
   honda::DtcPage p;
-  Status s = sess_.readDtc(honda::SVC_DTC_CURRENT, 1, p);
-  if (s == ST_OK) { reg_.dtcCur = p; reg_.dtcCount = p.count; }
+  DtcList cur;
+  Status s = readDtcAll(honda::SVC_DTC_CURRENT, cur, p);
+  if (s == ST_OK) { reg_.dtcCur = p; reg_.dtcCurL = cur; reg_.dtcCount = cur.n; }
   honda::DtcPage q;
-  Status s2 = sess_.readDtc(honda::SVC_DTC_STORED, 1, q);
-  if (s2 == ST_OK) reg_.dtcSto = q;
+  DtcList sto;
+  Status s2 = readDtcAll(honda::SVC_DTC_STORED, sto, q);
+  if (s2 == ST_OK) { reg_.dtcSto = q; reg_.dtcStoL = sto; }
   rep_.dtcRead = rep_.dtcRead || s == ST_OK || s2 == ST_OK;
   return s != ST_OK ? s : s2;
+}
+
+void EcuManager::buildAuxList() {
+  nAux_ = 0;
+  auxNext_ = 0;
+  reg_.nAux = 0;
+  for (int id = 1; id < 256 && nAux_ < kRegAux; id++) {
+    if (id == rep_.primaryTable || rep_.tables[id].state != TBL_DATA) continue;
+    auxId_[nAux_] = (uint8_t)id;
+    auxFail_[nAux_] = 0;
+    reg_.aux[nAux_].id = (uint8_t)id;
+    reg_.aux[nAux_].len = 0;
+    nAux_++;
+  }
+  reg_.nAux = nAux_;
+}
+
+// Mỗi vòng hỏi thêm MỘT bảng phụ (luân phiên). Lỗi bảng phụ không tính vào failStreak_ (không làm rớt phiên);
+// bảng im lặng 5 lần liên tiếp thì bỏ khỏi danh sách để không kéo chậm nhịp bảng chính.
+void EcuManager::pollAux() {
+  if (nAux_ == 0) return;
+  uint8_t i = (uint8_t)(auxNext_ % nAux_);
+  auxNext_ = (uint8_t)((i + 1) % nAux_);
+  honda::TableReading tr;
+  uint8_t savedRetries = sess_.cfg.retries;
+  sess_.cfg.retries = 0;
+  Status st = sess_.readTable(auxId_[i], tr);
+  sess_.cfg.retries = savedRetries;
+  if (st == ST_OK && tr.state == TBL_DATA) {
+    auxFail_[i] = 0;
+    for (uint8_t k = 0; k < reg_.nAux; k++) {
+      if (reg_.aux[k].id != auxId_[i]) continue;
+      reg_.aux[k].len = tr.len < kRegAuxBytes ? tr.len : (uint8_t)kRegAuxBytes;
+      memcpy(reg_.aux[k].d, tr.data, reg_.aux[k].len);
+    }
+    return;
+  }
+  if (++auxFail_[i] >= 5) {   // bỏ bảng phụ này khỏi vòng hỏi
+    for (uint8_t k = i; k + 1 < nAux_; k++) { auxId_[k] = auxId_[k + 1]; auxFail_[k] = auxFail_[k + 1]; }
+    nAux_--;
+    if (auxNext_ > i) auxNext_--;
+  }
 }
 
 bool EcuManager::startCalibration() {
@@ -184,10 +247,16 @@ void EcuManager::snapshot(EcuSnapshot& s) {
     s.rank[i].viol = rep_.score.ranked[i].violations;
   }
   s.dtcRead = rep_.dtcRead;
-  s.nDtcCur = reg_.dtcCur.count < kSnapDtc ? reg_.dtcCur.count : kSnapDtc;
-  s.nDtcSto = reg_.dtcSto.count < kSnapDtc ? reg_.dtcSto.count : kSnapDtc;
-  for (uint8_t i = 0; i < s.nDtcCur; i++) { s.dtcCur[i][0] = reg_.dtcCur.main[i]; s.dtcCur[i][1] = reg_.dtcCur.sub[i]; }
-  for (uint8_t i = 0; i < s.nDtcSto; i++) { s.dtcSto[i][0] = reg_.dtcSto.main[i]; s.dtcSto[i][1] = reg_.dtcSto.sub[i]; }
+  s.nDtcCur = reg_.dtcCurL.n < kSnapDtc ? reg_.dtcCurL.n : kSnapDtc;
+  s.nDtcSto = reg_.dtcStoL.n < kSnapDtc ? reg_.dtcStoL.n : kSnapDtc;
+  for (uint8_t i = 0; i < s.nDtcCur; i++) { s.dtcCur[i][0] = reg_.dtcCurL.c[i][0]; s.dtcCur[i][1] = reg_.dtcCurL.c[i][1]; }
+  for (uint8_t i = 0; i < s.nDtcSto; i++) { s.dtcSto[i][0] = reg_.dtcStoL.c[i][0]; s.dtcSto[i][1] = reg_.dtcStoL.c[i][1]; }
+  s.nAux = reg_.nAux < kSnapAux ? reg_.nAux : kSnapAux;
+  for (uint8_t i = 0; i < s.nAux; i++) {
+    s.auxId[i] = reg_.aux[i].id;
+    s.auxLen[i] = reg_.aux[i].len < kSnapAuxBytes ? reg_.aux[i].len : kSnapAuxBytes;
+    memcpy(s.auxData[i], reg_.aux[i].d, s.auxLen[i]);
+  }
   s.framesRx = reg_.frames;
   s.reconnects = rep_.reconnects;
   s.elapsedMs = (state_ == ES_PROBING) ? (safe_.nowMs() - rep_.startMs) : (rep_.endMs - rep_.startMs);

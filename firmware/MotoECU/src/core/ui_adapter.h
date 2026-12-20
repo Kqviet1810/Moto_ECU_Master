@@ -90,6 +90,11 @@ inline void fillLinkInfo(const EcuSnapshot& s, ui::LinkInfo& L) {
   L.nDtcSto = s.nDtcSto < ui::kLinkDtc ? s.nDtcSto : (uint8_t)ui::kLinkDtc;
   memcpy(L.dtcCur, s.dtcCur, sizeof L.dtcCur);
   memcpy(L.dtcSto, s.dtcSto, sizeof L.dtcSto);
+  static_assert(kSnapDtc == ui::kLinkDtc && kSnapAux == ui::kLinkAux && kSnapAuxBytes == ui::kLinkAuxBytes, "kich thuoc LinkInfo != EcuSnapshot");
+  L.nAux = s.nAux;
+  memcpy(L.auxId, s.auxId, sizeof L.auxId);
+  memcpy(L.auxLen, s.auxLen, sizeof L.auxLen);
+  memcpy(L.auxData, s.auxData, sizeof L.auxData);
   L.framesRx = s.framesRx;
   L.reconnects = s.reconnects;
   L.elapsedSec = s.elapsedMs / 1000;
