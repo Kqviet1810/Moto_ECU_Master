@@ -1,11 +1,55 @@
-# 12. Bàn giao cho Claude ở máy kế tiếp (cập nhật 2026-12-19, cuối ngày)
+# 12. Bàn giao cho Claude ở máy kế tiếp (cập nhật 2026-12-22, cuối ngày)
 
 Đọc hết tệp này trước khi làm. Ghi nhớ của Claude nằm riêng từng máy, nên **những gì cần nhớ đều ở đây**.
-Nhánh làm việc: `setup-platformio`.
+Nhánh làm việc từ 20/12: **`V1.1`** (V1 đóng băng ở commit a0d8c17, thẻ `V1`, nhánh `setup-platformio`). Các phần cũ dưới đây nhắc `setup-platformio` là trước V1.1.
 **MỚI (tối 2026-12-17): board đã nối xe thật và đọc được ECU. Đọc `docs/17_ket_qua_xe_that.md` TRƯỚC**: bảng giải mã đã kiểm, việc dở (chân chống, hiệu chuẩn tốc độ), thẻ SD hỏng, các bẫy. Các dòng "chưa chạy trên board" bên dưới là cũ.
-**MỚI (2026-12-19): đọc mục "Phiên 2026-12-19" ngay dưới đây TRƯỚC**, rồi mới tới 2026-12-18 (màn hình dọc, Cài đặt mới, flash 4 MB, đèn nền, giờ SNTP).
+**MỚI (2026-12-22): đọc mục "Phiên 20–22/12 (V1.1)" ngay dưới đây TRƯỚC** (cập nhật phần mềm cho khách, bỏ LittleFS, dò ECU tự lặp, thương hiệu ỐC, điều tra đánh thức chập chờn).
+**(2026-12-19): đọc mục "Phiên 2026-12-19" ngay dưới đây TRƯỚC**, rồi mới tới 2026-12-18 (màn hình dọc, Cài đặt mới, flash 4 MB, đèn nền, giờ SNTP).
 
-## Phiên 2026-12-19 (mới nhất)
+## Phiên 20–22/12 (V1.1, mới nhất)
+Người dùng nói bằng **tiếng Việt, rất thẳng, ghét "màu mè"/neon, chỉ chấp nhận kết quả đã kiểm**: chụp ảnh mô phỏng xem TRƯỚC khi nạp giao diện; nạp mà chưa xem là lỗi nặng.
+Mọi thứ dưới đây **build được và qua test PC nhưng CHƯA chạy trên board thật** (board lúc cuối phiên không cắm USB, không trên WiFi).
+
+### 1. Cập nhật phần mềm cho máy khách (việc lớn nhất, đọc `docs/19_cap_nhat_phan_mem.md`)
+- Cài đặt → **Cập nhật**: từ thẻ SD (`.ocfw`) hoặc WiFi (GitHub Releases `releases/latest/download/latest.json`). Gói ký ECDSA P-256; máy kiểm chữ ký, số bản mới hơn, SHA-256 rồi mới chuyển khe; hỏng thì tự quay về bản cũ.
+- Mã: `src/update/` (`fw_package.h` thuần, test PC; `fw_installer.*` ghi flash + mbedtls; `updater.*` luồng WiFi và bước SD trong `loop()`), giao diện `settings_body.h` (`setUpdate`), dữ liệu `UpdInfo` trong `ecu_data.h`, nối ở `MotoECU.ino` (`updateUiTick`).
+- Công cụ: `tools/release/make_keys.py` (một lần), `sign_fw.py` (đóng gói + ký, ra `dist/`, không vào git). Bản bán ra: `pio run -e release` (DevLink tắt).
+- **KHÓA KÝ RIÊNG CHỈ CÓ TRÊN MÁY 1**: `~/.ocddos-keys/release_p256.pem`, ngoài repo. Máy 2 **không ký được** cho tới khi người dùng chép khóa sang an toàn. Đừng tạo khóa mới (sẽ không khớp khóa công khai trong `update_pubkey.h`, và máy đã nạp sẽ từ chối).
+- **Bảng phân vùng đổi** (`partitions.csv`: bỏ LittleFS, hai khe app 0x1F0000) ⇒ máy đang chạy bản cũ **phải nạp cáp một lần**; đừng thử cập nhật qua mạng sang bản này.
+- Flash bản bán ra 1.932.077 / 2.031.616 (95,1 %, còn ~99 KB). Đừng thêm tính năng lớn mà chưa đo.
+- **Việc phải thử trên board** (danh sách ở mục 7 của docs/19): kiểm chữ ký mbedtls, ghi flash, HTTPS, SD; GitHub Release đầu tiên người dùng tự tạo (không có công cụ `gh`).
+
+### 2. Bỏ bộ nhớ trong (LittleFS)
+Phiên đo chỉ lưu trên **thẻ SD**; không có thẻ thì không lưu (`storage_service.cpp`). Nhật ký thô ra file đã bỏ (`logBegin(toFile)` luôn false, nút "Lưu log" sẽ báo lỗi; còn nút gửi ra Serial). Người dùng báo bản cũ "đọc 2 xe là reset" giống lúc đầy bộ nhớ trong: **chưa xác nhận nguyên nhân** (chưa đọc được lý do reset vì board offline). Nếu còn reset sau khi nạp bản mới: `devlink.mjs info` có `esp_reset_reason`, và `log`.
+
+### 3. Dò ECU: đánh thức chập chờn (người dùng đòi kết quả, không nhận giải thích)
+- Phát hiện phía mình: máy chỉ dò khi bấm BẮT ĐẦU và **dừng sau 18 lần (~43 s)**, trong khi ECU hay chỉ trả lời sau 15–55 s tính từ lúc dò. Đã sửa: tối đa 72 lần/lượt (`PROBE_MAX_WAKE_ATTEMPTS`), danh sách thử ưu tiên xung 70/120 (tất cả 20 lần thành công đều dùng 70/120: 17 kiểu A, 3 kiểu B), và `EcuService::step` **tự làm lượt mới** khi hết lượt mà ECU im lặng (chỉ nguồn K-line thật; Hủy/Ngắt dừng; `setRetryRounds(n)` chỉ để test).
+- Đã kiểm: đường đánh thức (`kline_transport`, `honda_session`, `prober`) **không đổi** từ 17/12 tới V1, V1 chỉ thêm chẩn đoán; xung đo đúng 70,023/120,002 ms, K nghỉ cao, không nhiễu. Vết 20/12: 22 xung A/70 y hệt thất bại rồi lần 23 thành công ⇒ không phải do độ dài xung. **Vì sao ECU sẵn sàng muộn: chưa biết** (nghi cần thời gian sau khi bật khóa điện, người dùng bác giả thuyết này; chưa có số đo từ lúc bật khóa).
+- **Thí nghiệm quyết định, chưa làm**: bật khóa điện, ghi giờ, bấm BẮT ĐẦU một lần, để yên; đọc vết (`~/.motoecu-traces/`, `tools/dev/probe_diag.py`) xem nối sau bao lâu kể từ lúc bật khóa.
+
+### 4. Giao diện thương hiệu ỐC (ốc sên cưỡi xe máy) và đơn giản hóa
+- Logo ỐC thay chữ M/MOTRIX (`oc_assets.h` sinh bởi `tools/ui_preview/gen_oc_assets.py` từ `brand/oc_logo.png`); tên thương hiệu cuối cùng chưa chốt (OCDDOS chỉ là mẫu thử của người dùng).
+- Cài đặt còn: Màn hình (chỉ xoay 0/180), Ô hiển thị, Vòng tua, Kết nối (Liên kết + WiFi; DevLink luôn bật ở bản dev), **Cập nhật**. Bỏ: màn dọc, giao diện sáng, trang thông tin, điều khoản/đồng ý (`sanitize()` ép). Trang ECU chỉ còn Tổng quan + Chi tiết (13 ô giải mã; dấu "~" là giá trị ước lượng IAT/INJ/IGN).
+- K2C bảng 0x17: TPS hệ số 0,625, **bỏ hai hàng MAP** (chưa xác nhận trên xe).
+- Còn thiếu: ghi chú trang web (`web/index.html`, `gen_web_brand.py`) và README, docs còn tên MOTRIX; đổi trang web phải xem trước (`node tools/dev/preview.mjs`) và đợi "chốt".
+
+### 5. Công cụ và bẫy trên máy Windows này
+- Chụp ảnh giao diện không cần SDL/WSL: `bash tools/ui_preview/sim_windows.sh <thư mục>` (cần đã `pio run` một lần để có LovyanGFX trong `.pio/libdeps`; g++ của scoop). Trang Cập nhật: `UI_SIM_MAIN=sim_update.cpp bash tools/ui_preview/sim_windows.sh <thư mục>`. `sim_screens.cpp` chụp mọi trang chính.
+- Sinh lại nhãn/icon: `PYTHONUTF8=1 PYTHONIOENCODING=utf-8 py -X utf8 tools/ui_preview/gen_ui_assets.py` (máy này thiếu DLL cairo; script đã chịu được và dùng lại icon cũ trong `assets.h`; nhãn mới thêm ở `ui_extra.py`).
+- Build: `PYTHONUTF8=1 ~/.platformio/penv/Scripts/pio.exe run -e esp32s3` (hoặc `-e release`). Nạp: `node tools/dev/devlink.mjs flash .pio/build/esp32s3/firmware.bin` (cùng mạng, board IP trước đó 192.168.1.143; **không dùng được cho máy khách**).
+- Test PC trên Windows: `make build/unit_tests build/link_tests build/storage_tests` trong `tools/pc_tests` rồi chạy từng tệp `.exe` (`make test` tổng thể hỏng vì `device_native.cpp` cần `sys/select.h`: chạy trong WSL). Kết quả cuối phiên: unit 999, link 829, storage 294 đạt. Bộ giả lập ECU: `py -X utf8 tools/ecu_sim/run_tests.py --dut tools/pc_tests/build/dut_runner.exe` = 374/375 đạt.
+- **Test còn trượt (thật, chưa xử lý)**: "CONFIDENT sai ≤ 0,5 % trên 600 ECU lạ" đo được 4/600 (V1 là 0/600). Nguyên nhân: bỏ hai hàng MAP của K2C 0x17 làm bố cục này dễ khớp nhầm dữ liệu ngẫu nhiên (cả 4 ca bị nhận là `k2c_t17`). Cần quyết: siết điều kiện chấm điểm hay giữ.
+- `cairosvg` import ném `OSError`, không phải `ImportError` (đã vá `gen_ui_assets.py`).
+
+### Việc kế tiếp (theo thứ tự)
+1. **Người dùng cắm USB board** → nạp cáp bản `esp32s3` 1.1.0 (bảng phân vùng mới) → kiểm màn hình, vào Cập nhật.
+2. Thử cập nhật từ SD với bản `1.1.1` (đổi tạm `kFwVersion`, ký, chép vào SD), rồi các ca xấu (docs/19 mục 7). Sau đó WiFi qua release thử.
+3. Thí nghiệm khóa điện ở mục 3; đọc lý do reset nếu còn reset khi đọc 2 xe.
+4. Xóa phiên cũ còn trong bộ nhớ trong của máy 1 (chưa hỏi người dùng xóa; bản mới bỏ LittleFS nên bảng phân vùng mới tự bỏ chúng khi nạp cáp).
+5. Xử lý test "CONFIDENT sai"; đổi tên thương hiệu trong web/README/docs khi người dùng chốt tên.
+6. Hỏi người dùng có muốn đẩy `V1.1`, `setup-platformio` (commit V1 chưa đẩy) và thẻ `V1` lên GitHub không. **Chưa đẩy gì** tới lúc viết dòng này.
+
+## Phiên 2026-12-19
 - **Trang chủ MOTRIX 5 ô** (`home_menu_body.h`, `home_assets.h` sinh bởi `tools/ui_preview/gen_home_assets.py`). Chọn xe đã bỏ, ECU tự nhận diện.
 - **Cài đặt và Thiết bị & kết nối** viết lại chung một khung (`settings_body.h`): cột mục bên trái, bản dọc là hàng biểu tượng.
 - **Kết nối ECU** (`link_v2_body.h`): bỏ tab Bố cục và chế độ kỹ thuật; bảng xếp theo số byte; mã lỗi có bảng giải thích (nghĩa mã **chưa đối chiếu sổ sửa chữa**).

@@ -2,6 +2,8 @@
 
 Đọc `docs/12_ban_giao_viec_dang_do.md` trước khi làm: trạng thái hiện tại, việc kế tiếp, cách dựng môi trường và yêu cầu của người dùng. Rồi đọc `docs/17_ket_qua_xe_that.md`: kết quả đo trên xe thật và việc dở mới nhất.
 
+Cập nhật phần mềm cho máy khách (Cài đặt → Cập nhật, ký ECDSA, GitHub Releases): `docs/19_cap_nhat_phan_mem.md`. DevLink chỉ để phát triển.
+
 Lưu trữ phiên đo (thẻ SD, "Xe của tôi", chat hex): `docs/16_ke_hoach_luu_tru_va_devlink.md` mục 0. Lõi ở `src/storage/` là C++ thuần, kiểm thử bằng `make -C tools/pc_tests test`.
 
 Đọc cuộc trò chuyện thiết bị ↔ ECU không dây để kiểm tra độ chính xác giải mã (mục đích chính của người dùng): `docs/13_devlink.md` mục 6 (`node tools/dev/devlink.mjs trace --ref rpm=...`). Cần số đọc độc lập (đồng hồ / máy chẩn đoán) mới xác nhận được; vết vào `~/.motoecu-traces/`, không đưa vào repo.
