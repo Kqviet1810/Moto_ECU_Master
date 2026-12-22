@@ -37,6 +37,15 @@ void devBootCheck() {
   p.end();
 }
 
+// Cho bộ cập nhật tại chỗ (update/fw_installer): đánh dấu bản mới chưa "khỏe" để devBootCheck quay về bản cũ nếu nó hỏng.
+void devMarkUpdatePending() {
+  Preferences p;
+  p.begin(kNs, false);
+  p.putBool("pending", true);
+  p.putUChar("boots", 0);
+  p.end();
+}
+
 void devHealthTick() {
   static bool done = false;
   if (done || millis() < kHealthyMs) return;

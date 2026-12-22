@@ -220,8 +220,7 @@
     if (portrait_) { drawSplashP(); return; }
     nh_ = 0;
     g_->fillScreen((uint32_t)0x000000);
-    static const uint32_t kCols[4] = {0xF5F8FA, 0x00C9FD, 0x414B57, 0xC6D0DB};
-    cimg(g_, brand::SPLASH, 0, 0, kCols, 0x000000);
+    ocimg(g_, oc::SPLASH, (SCR_W - oc::SPLASH.w) / 2, 22, 0x000000);   // logo ỐC + FW V1.1.0
     splashBar(splashProgress(nowMs_ - splashAt_));
     splashDone_ = false;
   }
@@ -421,7 +420,7 @@
         navTo((link_.present && link_.state == LS_CONNECTED) ? P_LINK : P_READ);
         return true;
       case A_M_DTC:
-        if (link_.present && link_.state == LS_CONNECTED) { ltab_ = LT_DTC; pushLinkReq(LR_REFRESH_DTC); navTo(P_LINK); }
+        if (link_.present && link_.state == LS_CONNECTED) { ltab_ = LT_TABLES; navTo(P_LINK); }
         else navTo(P_READ);
         return true;
       case A_M_LIVE:

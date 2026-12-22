@@ -71,41 +71,49 @@ bool Prober::wakeSearch(const ProbeConfig& cfg, const EcuProfile* prof, ProbeRep
   notify(cfg);
   uint8_t maxA = cfg.maxAttempts;
   if (maxA > sizeof(rep.attempts) / sizeof(rep.attempts[0])) maxA = sizeof(rep.attempts) / sizeof(rep.attempts[0]);
-  for (uint8_t pass = 0; pass < 2; pass++) {
-    for (uint8_t vi = 0; vi < 3; vi++) {
-      for (uint8_t ti = 0; ti < kWakeTimingCount; ti++) {
-        if (rep.attemptCount >= maxA) return false;
-        if (cancelled(cfg)) { rep.result = PR_ABORTED; return false; }
-        uint8_t variantIdx = prof->wakeVariantOrder[vi];
-        const honda::WakeVariant* var = honda::wakeVariant(variantIdx);
-        if (!var) continue;
-        const WakeTiming& T = kWakeTimings[ti];
-        if (rep.attemptCount > 0) t_.delayMs(cfg.gapMs);
+  // Vết xe thật (20 lần nối thành công): CẢ 20 lần đều dùng xung 70/120 ms (17 lần biến thể A, 3 lần B); xung 25/25 và 60/130 chưa
+  // từng thành công, biến thể C (không khung) cũng chưa. Nên 2 trong 3 lần thử là 70/120 xen kẽ hai biến thể đầu của profile;
+  // lần còn lại duyệt dần các tổ hợp khác (để vẫn chạy được trên đời xe có thời gian khác).
+  uint8_t combos[9][2];
+  uint8_t nExp = 0;
+  for (uint8_t vi = 0; vi < 3; vi++)
+    for (uint8_t ti = 0; ti < kWakeTimingCount && nExp < 9; ti++)
+      if (!(vi < 2 && ti == 0)) { combos[nExp][0] = vi; combos[nExp][1] = ti; nExp++; }
+  uint8_t expIdx = 0;
+  for (uint8_t n = 0; n < maxA; n++) {
+    uint8_t vi, ti;
+    if (n % 3 != 2) { vi = (uint8_t)(n % 3); ti = 0; }
+    else { vi = combos[expIdx % nExp][0]; ti = combos[expIdx % nExp][1]; expIdx++; }
+    if (rep.attemptCount >= maxA) return false;
+    if (cancelled(cfg)) { rep.result = PR_ABORTED; return false; }
+    uint8_t variantIdx = prof->wakeVariantOrder[vi];
+    const honda::WakeVariant* var = honda::wakeVariant(variantIdx);
+    if (!var) continue;
+    const WakeTiming& T = kWakeTimings[ti];
+    if (rep.attemptCount > 0) t_.delayMs(cfg.gapMs);
 
-        WakeAttempt& a = rep.attempts[rep.attemptCount++];
-        rep.curVariant = variantIdx;
-        rep.curTiming = ti;
-        notify(cfg);
-        a.variant = variantIdx;
-        a.timing = ti;
-        a.gotWakeReply = false;
-        a.initStatus = ST_NOT_CONNECTED;
-        s_.cfg.echo = honda::ECHO_AUTO;
-        a.wakeStatus = s_.wake(*var, T.idleMs, T.lowMs, T.highMs, &a.gotWakeReply);
-        if (a.wakeStatus == ST_BLOCKED) { rep.result = PR_BLOCKED; return false; }
-        if (a.wakeStatus == ST_OK) a.initStatus = s_.init();
-        if (a.initStatus == ST_BLOCKED) { rep.result = PR_BLOCKED; return false; }
-        a.echoSeen = s_.echoSeen();
-        notify(cfg);
-        if (a.initStatus == ST_OK) {
-          rep.connected = true;
-          rep.wakeVariant = variantIdx;
-          rep.timingIdx = ti;
-          rep.echoKnown = s_.echoKnown();
-          rep.echoSeen = s_.echoSeen();
-          return true;
-        }
-      }
+    WakeAttempt& a = rep.attempts[rep.attemptCount++];
+    rep.curVariant = variantIdx;
+    rep.curTiming = ti;
+    notify(cfg);
+    a.variant = variantIdx;
+    a.timing = ti;
+    a.gotWakeReply = false;
+    a.initStatus = ST_NOT_CONNECTED;
+    s_.cfg.echo = honda::ECHO_AUTO;
+    a.wakeStatus = s_.wake(*var, T.idleMs, T.lowMs, T.highMs, &a.gotWakeReply);
+    if (a.wakeStatus == ST_BLOCKED) { rep.result = PR_BLOCKED; return false; }
+    if (a.wakeStatus == ST_OK) a.initStatus = s_.init();
+    if (a.initStatus == ST_BLOCKED) { rep.result = PR_BLOCKED; return false; }
+    a.echoSeen = s_.echoSeen();
+    notify(cfg);
+    if (a.initStatus == ST_OK) {
+      rep.connected = true;
+      rep.wakeVariant = variantIdx;
+      rep.timingIdx = ti;
+      rep.echoKnown = s_.echoKnown();
+      rep.echoSeen = s_.echoSeen();
+      return true;
     }
   }
   return false;

@@ -74,30 +74,124 @@
 
   // ================================================================ Cài đặt ================
   void drawSettings() {
-    static const uint16_t TT[6] = {assets::L_CAT_SCREEN, assets::L_CAT_GENERAL, assets::L_CAT_SLOTS, assets::L_CAT_ALARM,
-                                   assets::L_CAT_GAUGE, assets::L_CAT_SENSOR};
-    static const uint8_t IC[6] = {assets::I_EYE, assets::I_GEAR, assets::I_BARS, assets::I_WARN, assets::I_SPEED, assets::I_THROTTLE};
-    NavItem it[7];
-    for (int i = 0; i < 6; i++) it[i] = {IC[i], &draw::label(TT[i]), nullptr, A_CAT, i};
-    it[6] = {-1, &home::T_INFO1, &home::T_INFO2, A_CAT, C_NET};
-    const int sel = (cat_ >= 0 && cat_ < 6) ? cat_ : 0;
-    const Area a = drawShell(it, 7, sel, draw::label(TT[sel]), draw::label(assets::L_SET_TITLE));
-    switch (sel) {
-      case C_GENERAL: setGeneral(a); break;
+    // V1.1: chỉ còn Màn hình, Ô hiển thị, Vòng tua, Kết nối
+    static const uint8_t CATS[3] = {C_SCREEN, C_SLOTS, C_GAUGE};
+    static const uint16_t TT[3] = {assets::L_CAT_SCREEN, assets::L_CAT_SLOTS, assets::L_CAT_GAUGE};
+    static const uint8_t IC[3] = {assets::I_EYE, assets::I_BARS, assets::I_SPEED};
+    NavItem it[5];
+    for (int i = 0; i < 3; i++) it[i] = {IC[i], &draw::label(TT[i]), nullptr, A_CAT, CATS[i]};
+    it[3] = {assets::I_GEAR, &draw::label(assets::L_CAT_NET), nullptr, A_CAT, C_NET};
+    it[4] = {assets::I_UPDATE, &draw::label(assets::L_CAT_UPD), nullptr, A_CAT, C_UPD};
+    int si = 0;
+    for (int i = 0; i < 3; i++) if (cat_ == CATS[i]) si = i;
+    if (cat_ == C_UPD) si = 4;
+    const assets::Mask& ttl = draw::label(si == 4 ? assets::L_CAT_UPD : TT[si]);
+    const Area a = drawShell(it, 5, si, ttl, draw::label(si == 4 ? assets::L_CAT_UPD : assets::L_SET_TITLE));
+    if (si == 4) { setUpdate(a); return; }
+    switch (CATS[si]) {
       case C_SLOTS: setSlots(a); break;
-      case C_ALARM: setAlarm(a); break;
       case C_GAUGE: setGauge(a); break;
-      case C_SENSOR: setSensor(a); break;
       default: setScreen(a); break;
+    }
+  }
+
+  // ---- Cập nhật phần mềm ----
+  static uint16_t updErrLabel(uint8_t e) {
+    switch (e) {
+      case 1: return assets::L_UPD_E_NOWIFI;
+      case 2: return assets::L_UPD_E_NET;
+      case 3: return assets::L_UPD_E_NOSD;
+      case 4: return assets::L_UPD_E_NOFILE;
+      case 5: return assets::L_UPD_E_FORMAT;
+      case 6: return assets::L_UPD_E_SIG;
+      case 7: return assets::L_UPD_E_OLD;
+      case 8: return assets::L_UPD_E_SIZE;
+      case 9: return assets::L_UPD_E_FLASH;
+      case 10: return assets::L_UPD_E_HASH;
+      default: return assets::L_UPD_E_MEM;
+    }
+  }
+  // nút lớn: biểu tượng + tên + một dòng gợi ý
+  void updChoice(Rect r, int ico, uint16_t name, uint16_t hint, int arg) {
+    using namespace draw;
+    card(r);
+    iconAt(g_, ico, r.x + 14, r.y + (r.h - 20) / 2, col::ACCENT, col::CARD);
+    labelAt(g_, name, r.x + 46, r.y + 9, col::TEXT, col::CARD);
+    labelAt(g_, hint, r.x + 46, r.y + 32, col::DIM, col::CARD);
+    addHit(r, A_UPD, arg);
+  }
+  void updButton(Rect r, uint16_t lbl, bool primary, int arg) {
+    using namespace draw;
+    if (primary) {
+      g_->fillRoundRect(r.x, r.y, r.w, r.h, 10, col::ACCENT);
+      labelIn(g_, lbl, r, col::ON_ACCENT, col::ACCENT);
+    } else {
+      card(r, col::BORDER, 10);
+      labelIn(g_, lbl, r, col::TEXT, col::CARD);
+    }
+    addHit(r, A_UPD, arg);
+  }
+  void setUpdate(Area a) {
+    using namespace draw;
+    updDrawnSig_ = updSig();
+    const UpdInfo& u = upd_;
+    int y = a.y;
+    // bản đang dùng (và bản mới nếu đã biết)
+    card({(int16_t)a.x, (int16_t)y, (int16_t)a.w, 56});
+    onCard(assets::L_UPD_CUR, a.x + 12, y + 8, col::MUTED);
+    ascii(g_, assets::ASC_M, u.cur[0] ? u.cur : "-", a.x + 12, y + 30, col::TEXT, col::CARD);
+    if (u.next[0] && u.state != UU_IDLE && u.state != UU_CHECKING) {
+      onCard(assets::L_UPD_NEW, a.x + a.w / 2 + 12, y + 8, col::MUTED);
+      ascii(g_, assets::ASC_M, u.next, a.x + a.w / 2 + 12, y + 30, u.state == UU_AVAILABLE ? col::GOOD : col::MUTED, col::CARD);
+    }
+    y += 64;
+    const int bw = a.w;
+    switch (u.state) {
+      case UU_CHECKING:
+        labelC(g_, assets::L_UPD_CHECKING, a.x + a.w / 2, y + 40, col::MUTED, col::BG);
+        break;
+      case UU_UPTODATE:
+        iconAt(g_, assets::I_CHECK, a.x + a.w / 2 - 10, y + 18, col::GOOD, col::BG);
+        labelC(g_, assets::L_UPD_UPTODATE, a.x + a.w / 2, y + 50, col::TEXT, col::BG);
+        updButton({(int16_t)a.x, (int16_t)(y + 100), (int16_t)bw, 44}, assets::L_UPD_CLOSE, false, UQ_CLOSE);
+        break;
+      case UU_AVAILABLE:
+        labelC(g_, assets::L_UPD_AVAIL, a.x + a.w / 2, y + 26, col::GOOD, col::BG);
+        labelC(g_, assets::L_UPD_KEEP, a.x + a.w / 2, y + 54, col::DIM, col::BG);
+        updButton({(int16_t)a.x, (int16_t)(y + 92), (int16_t)bw, 46}, assets::L_UPD_GO, true, UQ_INSTALL);
+        updButton({(int16_t)a.x, (int16_t)(y + 146), (int16_t)bw, 40}, assets::L_UPD_CANCEL, false, UQ_CANCEL);
+        break;
+      case UU_INSTALLING:
+      case UU_DONE: {
+        const bool done = u.state == UU_DONE;
+        labelC(g_, done ? assets::L_UPD_DONE : assets::L_UPD_INSTALLING, a.x + a.w / 2, y + 22, done ? col::GOOD : col::TEXT, col::BG);
+        const int bx = a.x + 8, bwid = a.w - 16, by = y + 62;
+        g_->fillRoundRect(bx, by, bwid, 12, 6, col::TRACK);
+        const int fw = bwid * (done ? 100 : u.pct) / 100;
+        if (fw > 0) g_->fillRoundRect(bx, by, fw < 12 ? 12 : fw, 12, 6, done ? col::GOOD : col::ACCENT);
+        char t[8];
+        snprintf(t, sizeof t, "%d%%", done ? 100 : u.pct);
+        asciiC(g_, assets::ASC_M, t, a.x + a.w / 2, by + 24, col::TEXT, col::BG);
+        if (!done) labelC(g_, assets::L_UPD_KEEP, a.x + a.w / 2, by + 56, col::WARN, col::BG);
+        if (!done) updButton({(int16_t)a.x, (int16_t)(y + 168), (int16_t)bw, 36}, assets::L_UPD_CANCEL, false, UQ_CANCEL);
+        break;
+      }
+      case UU_ERROR:
+        iconAt(g_, assets::I_WARN, a.x + a.w / 2 - 10, y + 14, col::WARN, col::BG);
+        labelC(g_, updErrLabel(u.err), a.x + a.w / 2, y + 46, col::TEXT, col::BG);
+        updButton({(int16_t)a.x, (int16_t)(y + 100), (int16_t)bw, 44}, assets::L_UPD_CLOSE, false, UQ_CLOSE);
+        break;
+      default:   // chưa làm gì: hai nguồn cập nhật
+        updChoice({(int16_t)a.x, (int16_t)y, (int16_t)bw, 58}, assets::I_WIFI, assets::L_UPD_B_WIFI, assets::L_UPD_H_WIFI, UQ_CHECK_WIFI);
+        updChoice({(int16_t)a.x, (int16_t)(y + 66), (int16_t)bw, 58}, assets::I_SDCARD, assets::L_UPD_B_SD, assets::L_UPD_H_SD, UQ_SCAN_SD);
+        break;
     }
   }
 
   // ---- Màn hình ----
   void setScreen(Area a) {
     using namespace draw;
-    static const uint16_t THL[2] = {assets::L_THEME_DARK, assets::L_THEME_LIGHT};
     static const uint16_t ROTL[2] = {assets::L_ROT_0, assets::L_ROT_180};
-    static const uint16_t ORL[2] = {assets::L_ORI_LAND, assets::L_ORI_PORT};
     int y = a.y;
     card({(int16_t)a.x, (int16_t)y, (int16_t)a.w, 64});
     onCard(assets::L_SET_BRIGHT, a.x + 12, y + 8, col::TEXT);
@@ -116,16 +210,14 @@
     }
     y += 70;
     const int rh = portrait_ ? 48 : 44;
-    group(a.x, y, a.w, 3, rh);
-    const struct { uint16_t name; const uint16_t* opt; int sel; Act act; } R[3] = {
-        {assets::L_SET_THEME, THL, cfg.light ? 1 : 0, A_THEME},
-        {assets::L_SET_ORIENT, ORL, cfg.port ? 1 : 0, A_PORT},
+    group(a.x, y, a.w, 1, rh);
+    const struct { uint16_t name; const uint16_t* opt; int sel; Act act; } R[1] = {
         {assets::L_SET_ROT, ROTL, cfg.rot ? 1 : 0, A_ROT}};
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 1; i++) {
       rowName(R[i].name, a.x, y + i * rh, rh);
       segmentedN({(int16_t)(a.x + a.w - 144), (int16_t)(y + i * rh + (rh - 30) / 2), 136, 30}, R[i].opt, 2, R[i].sel, R[i].act);
     }
-    y += 3 * rh + 6;
+    y += 1 * rh + 6;
     bigButton({(int16_t)a.x, (int16_t)y, (int16_t)a.w, 36}, assets::L_SET_CALIB, col::ACCENT, A_CALIB);
     y += 40;
     if (!portrait_) {
@@ -314,17 +406,12 @@
   void drawNet() {
     static const uint16_t TL[NT_COUNT] = {assets::L_NT_T_LINKS, assets::L_NT_T_WIFI, assets::L_NT_T_PAIR, assets::L_NT_T_INFO, assets::L_ST_TAB};
     static const uint8_t IC[NT_COUNT] = {assets::I_PLUG, assets::I_WIFI, assets::I_QR, assets::I_INFO, assets::I_CHIP};
-    NavItem it[NT_COUNT];
-    for (int i = 0; i < NT_COUNT; i++) it[i] = {IC[i], &draw::label(TL[i]), nullptr, A_NTAB, i};
-    const int sel = netTab_ < NT_COUNT ? netTab_ : 0;
-    const Area a = drawShell(it, NT_COUNT, sel, draw::label(TL[sel]), home::T_DEVICE);
-    switch (sel) {
-      case NT_LINKS: netLinks(a); break;
-      case NT_WIFI: netWifi(a); break;
-      case NT_PAIR: netPair(a); break;
-      case NT_STORE: netStore(a); break;
-      default: netAbout(a); break;
-    }
+    // V1.1: chỉ còn một trang liên lạc: Bluetooth và USB (máy tính); DevLink luôn bật
+    NavItem it[2];
+    for (int i = 0; i < 2; i++) it[i] = {IC[i], &draw::label(TL[i]), nullptr, A_NTAB, i};
+    const int sel = netTab_ == NT_WIFI ? 1 : 0;
+    const Area a = drawShell(it, 2, sel, draw::label(TL[sel]), home::T_DEVICE);
+    if (sel == 1) netWifi(a); else netLinks(a);
   }
 
   // hàng nút cuối trang: Hủy thay đổi · Áp dụng
@@ -342,16 +429,18 @@
 
   void netLinks(Area a) {
     using namespace draw;
-    const int rh = portrait_ ? 76 : 55;
-    group(a.x, a.y, a.w, 4, rh);
+    const int rh = portrait_ ? 76 : 56;
+    group(a.x, a.y, a.w, 3, rh);
+    dDev_ = 1;   // DevLink luôn bật
     const uint16_t hint[4] = {
         assets::L_NT_H_BLE,
         (uint16_t)(dWifi_ == NWM_AP ? assets::L_NT_H_WAP : (dWifi_ == NWM_STA ? assets::L_NT_H_WSTA : assets::L_NT_H_WOFF)),
         (uint16_t)(dUsb_ == NUM_NET ? assets::L_NT_H_USBN : (dUsb_ == NUM_MIDI ? assets::L_NT_H_USBM : assets::L_NT_H_USBS)),
         assets::L_NT_H_DEV};
     static const uint8_t IC[4] = {assets::I_BLUETOOTH, assets::I_WIFI, assets::I_USB, assets::I_CHIP};
-    for (int i = 0; i < 4; i++) {
-      const int y = a.y + i * rh;
+    for (int ii = 0; ii < 3; ii++) {
+      const int i = ii;   // Bluetooth (0), WiFi (1, để DevLink), USB (2)
+      const int y = a.y + ii * rh;
       iconAt(g_, IC[i], a.x + 10, y + 7, col::MUTED, col::CARD);
       if (i == 0) ascii(g_, assets::ASC_M, "Bluetooth", a.x + 38, y + 10, col::TEXT, col::CARD);
       else if (i == 1) ascii(g_, assets::ASC_M, "WiFi", a.x + 38, y + 10, col::TEXT, col::CARD);
@@ -365,8 +454,8 @@
         const SegOpt o[3] = {{assets::L_NT_OFF, nullptr}, {assets::L_NT_AP, nullptr}, {assets::L_NT_STA, nullptr}};
         segN(r, o, 3, dWifi_, A_N_WIFI);
       } else if (i == 2) {
-        const SegOpt o[3] = {{0, "Serial"}, {assets::L_NT_NET, nullptr}, {0, "MIDI"}};
-        segN(r, o, 3, dUsb_, A_N_USB);
+        dUsb_ = NUM_SERIAL;   // USB chỉ để nối máy tính
+        ascii(g_, assets::ASC_S, "PC", r.x + r.w - 30, r.y + 8, col::MUTED, col::CARD);
       } else {
         const SegOpt o[2] = {{assets::L_NT_OFF, nullptr}, {assets::L_NT_ON, nullptr}};
         segN(r, o, 2, i == 0 ? dBle_ : dDev_, i == 0 ? A_N_BLE : A_N_DEV);

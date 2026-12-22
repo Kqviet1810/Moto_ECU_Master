@@ -290,7 +290,7 @@ static void t_recorder() {
     Recorder rec(st, hb, sizeof hb, tb, sizeof tb);
     svc.setChatHook(&Recorder::hook, &rec);
     ui::Data d; ui::LinkInfo L; uint32_t now = 0;
-    moto::ProbeConfig pc; svc.postConnect(pc, 1); svc.step();
+    svc.setRetryRounds(1); moto::ProbeConfig pc; svc.postConnect(pc, 1); svc.step();
     svc.latest(d, L); CHECK(L.state == ui::LS_FAILED);
     rec.tick(now, L, d, 12000); now += 50; rec.tick(now, L, d, 12000);
     CHECK(rec.savedCount() == 1);

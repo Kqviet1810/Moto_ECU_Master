@@ -31,6 +31,7 @@ struct Sim {
   ui::App* app = nullptr;
   ui::Data data;
   ui::LinkInfo link;
+  ui::UpdInfo upd;
   uint8_t rgba[ui::SCR_W * ui::SCR_H * 4];
   uint32_t lastFrame = 0, tStart = 0, probeStart = 0;
   bool down = false;
@@ -301,6 +302,7 @@ SIM_API int sim_loop(uint32_t now) {
   app.feedLink(S.link);
   app.feedNet(S.net);
   app.feedStore(S.stv);
+  app.feedUpd(S.upd);
   app.tick(now);
   { ui::StoreReq sr; if (app.takeStoreReq(sr)) { stApply(sr); stBuild(sr); app.feedStore(S.stv); } }
 

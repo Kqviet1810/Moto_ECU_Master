@@ -49,21 +49,56 @@
     }
   }
   // cỡ ô theo số bảng đọc được, để lấp vừa phần màn còn lại
-  void drawLinkTables() {
-    drawTableCounts(8, 80, 4, 110, 118);
-    const int n = link_.nList;
-    if (n == 0) draw::labelC(g_, assets::L_TB_NONE, 240, 214, col::DIM, col::BG);
-    else if (n <= 8) drawTableGrid(8, 142, 4, 110, 84, 118, 90);
-    else if (n <= 12) drawTableGrid(8, 142, 4, 110, 52, 118, 58);
-    else drawTableGrid(8, 140, 6, 72, 40, 78, 45);
+  // Byte thô của bảng phụ (bảng đã nhận nhưng không phải bảng chính); false nếu chưa có
+  bool auxByte(uint8_t tbl, uint8_t off, uint8_t& out) const {
+    for (int i = 0; i < link_.nAux && i < kLinkAux; i++)
+      if (link_.auxId[i] == tbl && link_.auxLen[i] > off) { out = link_.auxData[i][off]; return true; }
+    return false;
   }
-  void drawLinkTablesP() {
-    drawTableCounts(8, 82, 2, 150, 154);
-    const int n = link_.nList;
-    if (n == 0) draw::labelC(g_, assets::L_TB_NONE, PW / 2, 280, col::DIM, col::BG);
-    else if (n <= 8) drawTableGrid(8, 204, 2, 150, 62, 154, 68);
-    else drawTableGrid(8, 204, 4, 73, 40, 77, 45);
+  // Chi tiết: toàn bộ 13 đại lượng giải mã được. "~" = ước lượng (IAT, phun, đánh lửa) chưa kiểm chứng trên xe.
+  void drawLinkDetailList(int x0, int y0, int cols, int cw, int rh) {
+    using namespace draw;
+    struct It { const char* name; char val[16]; bool ok; bool est; };
+    It it[13];
+    auto setv = [&](int i, const char* n, bool ok, const char* fmtS, float v, bool est) {
+      it[i].name = n; it[i].ok = ok; it[i].est = est;
+      if (ok) snprintf(it[i].val, sizeof it[i].val, fmtS, v); else snprintf(it[i].val, sizeof it[i].val, "--");
+    };
+    const Data& d = data_;
+    auto sets = [&](int i, const char* n, bool ok, const char* str, bool est) {
+      it[i].name = n; it[i].ok = ok; it[i].est = est;
+      snprintf(it[i].val, sizeof it[i].val, "%s", ok ? str : "--");
+    };
+    auto mv = [&](Metric m) { return d.valid[m]; };
+    char t[16];
+    setv(0, "RPM", mv(M_RPM), "%.0f", d.v[M_RPM], false);
+    setv(1, "TPS %", mv(M_TPS), "%.1f", d.v[M_TPS], false);
+    setv(2, "TPS V", !isnan(d.tpsRaw) && d.connected, "%.2f", d.tpsRaw, false);
+    fmt(M_ECT, d.v[M_ECT], mv(M_ECT), t, sizeof t); sets(3, cfg.fahrenheit ? "ECT F" : "ECT C", mv(M_ECT), t, false);
+    setv(4, "ECT V", !isnan(d.ectV) && d.connected, "%.2f", d.ectV, false);
+    fmt(M_IAT, d.v[M_IAT], mv(M_IAT), t, sizeof t); sets(5, cfg.fahrenheit ? "IAT F" : "IAT C", mv(M_IAT), t, true);
+    setv(6, "IAT V", !isnan(d.iatV) && d.connected, "%.2f", d.iatV, true);
+    setv(7, "VBAT V", mv(M_BATT), "%.1f", d.v[M_BATT], false);
+    fmt(M_SPEED, d.v[M_SPEED], mv(M_SPEED), t, sizeof t); sets(8, cfg.mph ? "SPEED MPH" : "SPEED KMH", mv(M_SPEED), t, false);
+    uint8_t b0 = 0, b1 = 0;
+    const bool o2 = d.connected && auxByte(0x20, 0, b0);
+    setv(9, "O2 V", o2, "%.2f", b0 * 5.0f / 256.0f, false);
+    const bool st = d.connected && auxByte(0x20, 1, b1);
+    setv(10, "STFT %", st, "%+.1f", (float)b1 - 128.0f, false);
+    setv(11, "INJ RAW", mv(M_INJ), "%.0f", d.v[M_INJ] * 250.0f, true);   // đơn vị thô của ECU (ms / 0,004)
+    setv(12, "IGN DEG", mv(M_IGN), "%.1f", d.v[M_IGN], true);
+    for (int i = 0; i < 13; i++) {
+      Rect r = {(int16_t)(x0 + (i % cols) * (cw + 4)), (int16_t)(y0 + (i / cols) * (rh + 4)), (int16_t)cw, (int16_t)rh};
+      card(r);
+      ascii(g_, assets::ASC_S, it[i].name, r.x + 8, r.y + 6, col::MUTED, col::CARD);
+      char u[20];
+      snprintf(u, sizeof u, "%s%s", (it[i].ok && it[i].est) ? "~" : "", it[i].val);
+      num(g_, assets::NUM_S, u, r.x + 8, r.y + r.h - assets::NUM_S.h - 6, it[i].ok ? col::TEXT : col::DIM, col::CARD);
+    }
+    labelAt(g_, assets::L_DT_EST, x0 + 2, y0 + 4 * (rh + 4) + 2, col::DIM, col::BG);
   }
+  void drawLinkTables() { drawLinkDetailList(8, 78, 4, 113, 50); }
+  void drawLinkTablesP() { drawLinkDetailList(8, 82, 2, 150, 40); }
 
   // ---- Mã lỗi: mỗi mã là một ô; chạm ô để mở bảng giải thích ----
   static const assets::Mask* dtcName(uint8_t main) {

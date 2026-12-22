@@ -41,7 +41,7 @@
     static const assets::Mask* const ICO[5] = {&home::IC_ECU, &home::IC_DTC, &home::IC_LIVE, &home::IC_SET, &home::IC_DEV};
     static const assets::Mask* const TXT[5] = {&home::T_READ, &home::T_DTC, nullptr, &home::T_SET, nullptr};
     static const Act ACT[5] = {A_M_READ, A_M_DTC, A_M_LIVE, A_SETTINGS, A_NET_OPEN};
-    const bool down = (pressSlot_ == i), lit = down;   // viền xanh và quầng sáng chỉ hiện khi đang nhấn
+    const bool down = (pressSlot_ == i), lit = down || (i == 0 && pressSlot_ < 0);   // ô chính luôn có viền nhấn; nhấn thì thêm quầng
     const uint32_t fill = down ? col::CARD_PRESS : col::CARD;
     if (lit)
       for (int k = 3; k >= 1; k--)
@@ -76,16 +76,18 @@
     using namespace draw;
     nh_ = 0;
     g_->fillScreen((uint32_t)col::BG);
-    const uint32_t lc[4] = {col::TEXT, col::ACCENT, col::SIL, col::MUTED};
-    if (portrait_) {
-      cimg(g_, home::LOGO, (PW - home::LOGO.w) / 2, 88, lc, col::BG);
-      homeTagline(PW / 2, 164);
-    } else if (!col::isLight) {
-      drawPic(home::HERO, 0, 40);   // logo, đầu xe, khẩu hiệu nguyên bản
-    } else {
-      drawBike(false, SCR_W - 76, 39);
-      cimg(g_, home::LOGO, 36, 56, lc, col::BG);
-      homeTagline(192, 132);
+    if (portrait_) ocimg(g_, oc::HOME, (PW - oc::HOME.w) / 2, 50, col::BG);
+    else {
+      // đầu xe mờ tan dần ở mép (nền trùng nền màn hình), logo ốc lớn, khẩu hiệu giữa hai vạch mảnh
+      ocimg(g_, oc::BIKEG, SCR_W - oc::BIKEG.w, 38, col::BG);
+      const int lx = 60;
+      ocimg(g_, oc::LOGOL, lx, 40, col::BG);
+      const assets::Mask& tg = home::T_TAG;
+      const int tcx = lx + oc::LOGOL.w / 2, ty = 144;
+      mask(g_, tg, tcx - tg.w / 2, ty, col::MUTED, col::BG);
+      const int gap = tg.w / 2 + 10, len = 26;
+      g_->drawFastHLine(tcx - gap - len, ty + 7, len, (uint32_t)col::BORDER);
+      g_->drawFastHLine(tcx + gap, ty + 7, len, (uint32_t)col::BORDER);
     }
     if (portrait_) {
       for (int i = 0; i < 3; i++) homeTile({(int16_t)(12 + i * 102), 208, 92, 112}, i);
@@ -129,8 +131,7 @@
 
     const int lx = portrait_ ? PW / 2 : 394, ly = portrait_ ? 40 : 58;
     const uint32_t lc[4] = {col::TEXT, col::ACCENT, col::SIL, col::MUTED};
-    drawBike(false, lx, ly);
-    cimg(g_, brand::WORD_SMALL, lx - brand::WORD_SMALL.w / 2, portrait_ ? 162 : 196, lc, col::BG);
+    ocimg(g_, oc::GHOST, lx - oc::GHOST.w / 2, ly + 10, col::BG, 0.5f);   // logo ỐC mờ
 
     const Rect b = portrait_ ? Rect{8, 372, 304, 72} : Rect{8, 242, 464, 68};
     g_->fillSmoothRoundRect(b.x, b.y, b.w, b.h, 14, (uint32_t)col::ACCENT);

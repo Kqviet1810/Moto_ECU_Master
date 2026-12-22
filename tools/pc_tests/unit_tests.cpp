@@ -10,6 +10,7 @@
 #include "../../firmware/MotoECU/src/services/ecu_service.h"
 #include "../../firmware/MotoECU/src/transport/switch_transport.h"
 #include "../../firmware/MotoECU/src/services/power_button.h"
+#include "../../firmware/MotoECU/src/update/fw_package.h"
 #include <string>
 #include <type_traits>
 
@@ -303,7 +304,7 @@ static void t_manager() {
     ProbeConfig pc; CHECK(!m.connect(pc));
     CHECK(m.state() == ES_FAILED && m.report().result == PR_NO_RESPONSE);
     EcuSnapshot s; m.snapshot(s);
-    CHECK(s.state == ES_FAILED && s.result == PR_NO_RESPONSE && !s.connected && s.attempt > 0 && s.attempt <= 18 && s.nList == 0);
+    CHECK(s.state == ES_FAILED && s.result == PR_NO_RESPONSE && !s.connected && s.attempt > 0 && s.attempt <= PROBE_MAX_WAKE_ATTEMPTS && s.nList == 0);
     CHECK(m.poll() == ST_NOT_CONNECTED);
     CHECK(m.policy().blockedCount() == 0);
     m.disconnect(); EcuSnapshot s2; m.snapshot(s2); CHECK(s2.state == ES_IDLE && s2.seq > s.seq && s2.attempt == 0);
@@ -318,7 +319,7 @@ static void t_manager() {
     CHECK(s.state == ES_CONNECTED && s.connected && s.stage == PS_DONE && s.verdict == VERDICT_CONFIDENT && s.layoutUsable);
     CHECK(!strcmp(s.layoutId, "ab2023_t17") && s.nRank == kSnapRank && s.rank[0].score >= s.rank[1].score);
     CHECK(s.ecmValid && s.ecmId[0] == 0x01 && s.nList >= 2 && s.listId[0] == 0x00);
-    CHECK(s.attempt == 1 && s.attemptMax == 18 && s.tblDone == s.tblTotal);
+    CHECK(s.attempt == 1 && s.attemptMax == PROBE_MAX_WAKE_ATTEMPTS && s.tblDone == s.tblTotal);
     CHECK(!m.startCalibration() == false);                 // đang kết nối → được phép
     for (int i = 0; i < 40; i++) { m.poll(); sim.delayMs(100); }
     CHECK(m.calibrating() && m.calibrationFrames() >= 35);
@@ -496,6 +497,7 @@ static void t_switch() {
   CHECK(h.calls == 1 && h.last == 0 && sw.selected() == 0 && L.simulated && L.state == ui::LS_CONNECTED);
   svc.postLog(true); svc.step(); CHECK(!strcmp(cap.first, "# source=sim"));
   svc.postDisconnect(); svc.step();
+  svc.setRetryRounds(1);                          // thật ra máy dò mãi; bản thử chỉ một lượt
   svc.postConnect(pc, 1); svc.step();             // nguồn "thật" = ScriptTransport không có ECU → thất bại, nhưng đã chọn đúng backend
   svc.latest(d, L);
   CHECK(h.calls == 2 && h.last == 1 && sw.selected() == 1 && !L.simulated && L.state == ui::LS_FAILED && !d.connected);
@@ -606,8 +608,63 @@ static void t_power_button() {
   }
 }
 
+static void t_update() {
+  using namespace moto::fwpkg;
+  { // số bản
+    CHECK(parseVersion("fw-1.1.0") == ((1u << 16) | (1u << 8) | 0));
+    CHECK(parseVersion("v2.10.3") == ((2u << 16) | (10u << 8) | 3));
+    CHECK(parseVersion("1.2") == ((1u << 16) | (2u << 8)));
+    CHECK(parseVersion("") == 0 && parseVersion("abc") == 0 && parseVersion(nullptr) == 0 && parseVersion("1.999.0") == 0);
+    CHECK(parseVersion("1.2.0") > parseVersion("1.1.9") && parseVersion("1.10.0") > parseVersion("1.9.0"));
+    char b[16];
+    versionStr(parseVersion("fw-12.0.7"), b, sizeof b);
+    CHECK(!strcmp(b, "12.0.7"));
+    versionStr(0, b, sizeof b);
+    CHECK(!strcmp(b, "0.0.0"));
+  }
+  { // đầu gói
+    uint8_t h[kHdrLen];
+    memset(h, 0, sizeof h);
+    memcpy(h, "OCFW", 4); h[4] = 1; h[5] = kChipEsp32S3;
+    uint32_t sz = 1800000, ver = (1u << 16) | (2u << 8);
+    memcpy(h + 8, &sz, 4); memcpy(h + 12, &ver, 4);   // máy thử là little-endian như ESP32
+    memcpy(h + 48, "MOTOECU", 7);
+    memset(h + 16, 0xAB, 32); memset(h + 64, 0xCD, 64);
+    Header hd;
+    CHECK(parse(h, 0x1F0000, hd) == E_OK && hd.imageSize == sz && hd.version == ver && hd.sha[0] == 0xAB && hd.sig[63] == 0xCD);
+    CHECK(parse(h, 1000000, hd) == E_SIZE);                       // lớn hơn khe
+    uint8_t g[kHdrLen]; memcpy(g, h, sizeof g);
+    g[0] = 'X'; CHECK(parse(g, 0x1F0000, hd) == E_MAGIC);
+    memcpy(g, h, sizeof g); g[4] = 2; CHECK(parse(g, 0x1F0000, hd) == E_FORMAT);
+    memcpy(g, h, sizeof g); g[5] = 5; CHECK(parse(g, 0x1F0000, hd) == E_CHIP);
+    memcpy(g, h, sizeof g); memcpy(g + 48, "OTHER", 6); CHECK(parse(g, 0x1F0000, hd) == E_PRODUCT);
+    memcpy(g, h, sizeof g); uint32_t tiny = 10; memcpy(g + 8, &tiny, 4); CHECK(parse(g, 0x1F0000, hd) == E_SIZE);
+  }
+  { // latest.json
+    const char* j = R"JS({
+     "version": "1.2.0",
+     "file": "oc-1.2.0.ocfw",
+     "size": 1816912,
+     "notes": "a \"b\""
+    })JS";
+    char v[32];
+    CHECK(jsonGet(j, "version", v, sizeof v) == 5 && !strcmp(v, "1.2.0"));
+    CHECK(jsonGet(j, "file", v, sizeof v) && !strcmp(v, "oc-1.2.0.ocfw"));
+    CHECK(jsonGet(j, "size", v, sizeof v) && !strcmp(v, "1816912"));
+    CHECK(jsonGet(j, "notes", v, sizeof v) && !strcmp(v, "a \"b\""));
+    CHECK(jsonGet(j, "missing", v, sizeof v) == 0);
+    char small[4];
+    CHECK(jsonGet(j, "file", small, sizeof small) == 3);          // cắt gọn, không tràn
+  }
+  { // tên tệp từ máy chủ không được chứa đường dẫn lạ
+    CHECK(safeFileName("oc-1.2.0.ocfw"));
+    CHECK(!safeFileName("../evil.ocfw") && !safeFileName("a/b.ocfw") && !safeFileName("http://x.ocfw") && !safeFileName(".hidden"));
+    CHECK(!safeFileName("") && !safeFileName("a b.ocfw") && !safeFileName("x..y.ocfw"));
+  }
+}
+
 int main() {
-  t_codec(); t_safety(); t_decode_real(); t_scorer(); t_calibration_guard(); t_analyzer(); t_framelog(); t_accumulator(); t_manager(); t_linkinfo(); t_service(); t_switch(); t_profiles(); t_status(); t_power_button();
+  t_codec(); t_safety(); t_decode_real(); t_scorer(); t_calibration_guard(); t_analyzer(); t_framelog(); t_accumulator(); t_manager(); t_linkinfo(); t_service(); t_switch(); t_profiles(); t_status(); t_power_button(); t_update();
   printf("unit_tests: %d đạt, %d trượt\n", g_pass, g_fail);
   return g_fail ? 1 : 0;
 }

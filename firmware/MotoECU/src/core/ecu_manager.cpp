@@ -11,7 +11,7 @@ bool EcuManager::connect(const ProbeConfig& cfgIn) {
   cancel_ = false;
   calState_ = 0;
   cal_.reset();
-  attemptMax_ = cfg.maxAttempts > 18 ? 18 : cfg.maxAttempts;   // ma trận 2 lượt × 3 biến thể × 3 timing
+  attemptMax_ = cfg.maxAttempts > 72 ? 72 : cfg.maxAttempts;   // ma trận 8 lượt × 3 biến thể × 3 timing
   state_ = ES_PROBING;
   reg_ = SignalRegistry();
   prober_.run(cfg, rep_);

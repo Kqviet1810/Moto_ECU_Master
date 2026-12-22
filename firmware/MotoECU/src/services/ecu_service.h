@@ -2,7 +2,7 @@
 // Là C++ thuần (không Arduino/FreeRTOS) nên chạy và kiểm thử được trên PC. Phần dính nền tảng nằm trong MotoECU.ino:
 //   * luồng ECU (FreeRTOS) gọi step() lặp lại rồi ngủ theo giá trị trả về;
 //   * hai hàm khóa (mutex) cho setLock();
-//   * LogIo ghi log ra LittleFS / Serial.
+//   * LogIo ghi log ra Serial.
 //
 // Quy tắc luồng:
 //   - Luồng GIAO DIỆN chỉ gọi: post*(), latest(), takeLogResult().
@@ -70,6 +70,8 @@ class EcuService {
   EcuManager& manager() { return mgr_; }
   FrameLog& log() { return log_; }
   void setPollMs(uint32_t ms) { pollMs_ = ms; }
+  // Số lượt dò tối đa cho một lần bấm Kết nối với ECU thật (0 = dò mãi đến khi nối được hoặc bị hủy). Chỉ bản thử đặt khác 0.
+  void setRetryRounds(uint32_t n) { maxRounds_ = n; }
 
  private:
   enum Cmd : uint8_t { C_CONNECT = 1, C_DISCONNECT = 2, C_DTC = 4, C_CAL_START = 8, C_CAL_STOP = 16, C_LOG_FILE = 32, C_LOG_SERIAL = 64 };
@@ -100,6 +102,8 @@ class EcuService {
   dev::Tracer* trace_;
   // --- dùng chung (bảo vệ bằng lock) ---
   uint8_t pending_;
+  uint32_t maxRounds_ = 0;
+  bool autoRetry_ = false;   // lượt dò thật (K-line) tự làm lại khi hết lượt mà ECU im lặng
   ProbeConfig cfg_;
   ui::Data pubData_;
   ui::LinkInfo pubLink_;

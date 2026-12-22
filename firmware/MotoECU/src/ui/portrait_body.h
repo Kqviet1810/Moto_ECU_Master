@@ -7,8 +7,6 @@
   void drawHeaderDashP() {
     using namespace draw;
     g_->fillRect(0, 0, PW, 66, col::BG);
-    { const uint32_t lc[4] = {col::TEXT, col::ACCENT, col::SIL, col::MUTED}; draw::cimg(g_, brand::MARK_SMALL, 8, 7, lc, col::BG); }
-    { const uint32_t lc[4] = {col::TEXT, col::ACCENT, col::SIL, col::MUTED}; draw::cimg(g_, brand::WORD_SMALL, PW / 2 - brand::WORD_SMALL.w / 2, 12, lc, col::BG); }
     Rect gr = gearRect();
     uint32_t bg = (pressSlot_ == -2) ? col::CARD_PRESS : col::CARD;
     g_->fillRoundRect(gr.x, gr.y, gr.w, gr.h, 10, bg);
@@ -185,9 +183,7 @@
     using namespace draw;
     nh_ = 0;
     g_->fillScreen((uint32_t)0x000000);
-    const uint32_t lc[4] = {0xF5F8FA, 0x00C9FD, 0x414B57, 0xC6D0DB};
-    cimg(g_, brand::MARK_HERO, PW / 2 - brand::MARK_HERO.w / 2, 170, lc, 0x000000);
-    cimg(g_, brand::WORD_SMALL, PW / 2 - brand::WORD_SMALL.w / 2, 244, lc, 0x000000);
+    ocimg(g_, oc::SPLASH, (PW - oc::SPLASH.w) / 2, 140, 0x000000);
     splashBar(splashProgress(nowMs_ - splashAt_));
     splashDone_ = false;
   }

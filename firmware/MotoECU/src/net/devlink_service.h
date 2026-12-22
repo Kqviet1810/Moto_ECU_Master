@@ -10,6 +10,8 @@ namespace moto {
 void devBootCheck();
 // Gọi đều đặn trong loop(): chạy ổn 30 s thì xác nhận bản đang chạy là tốt.
 void devHealthTick();
+// Bộ cập nhật tại chỗ vừa ghi xong bản mới: đánh dấu "chưa khỏe" (quay về bản cũ nếu bản mới hỏng khi khởi động).
+void devMarkUpdatePending();
 
 struct DevHooks {
   void (*flashStart)();   // ngắt ECU, báo người dùng trước khi ghi flash (chạy trong luồng DevLink)

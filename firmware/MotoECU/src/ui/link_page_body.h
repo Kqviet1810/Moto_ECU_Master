@@ -38,8 +38,7 @@
     labelC(g_, assets::L_LK_TITLE, 240, 8, col::TEXT, col::BG);
     drawClockR(470, 10, col::MUTED);
     g_->drawFastHLine(0, 35, SCR_W, col::BORDER);
-    static const uint16_t TL[LT_COUNT] = {assets::L_LK_T_OVER, assets::L_LK_T_TABLES,
-                                        assets::L_LK_T_DTC, assets::L_LK_T_ANALYZE};
+    static const uint16_t TL[LT_COUNT] = {assets::L_LK_T_OVER, assets::L_LK_T_TABLES};
     for (int i = 0; i < LT_COUNT; i++) {
       Rect r = {(int16_t)(8 + i * 117), 41, 113, 30};
       bool on = (ltab_ == i);

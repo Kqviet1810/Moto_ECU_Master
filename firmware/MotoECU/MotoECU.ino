@@ -30,7 +30,6 @@
 #include <time.h>
 #include <math.h>
 #include "driver/gpio.h"
-#include <LittleFS.h>
 
 #define LGFX_USE_V1
 #include <LovyanGFX.hpp>
@@ -49,10 +48,11 @@
 #include "src/net/devlink_service.h"
 #include "src/net/usb_gadget.h"
 #include "src/storage_hw/storage_service.h"
+#include "src/update/updater.h"
 #include "src/storage/ui_bridge.h"
 
 using moto::console;   // in ra USB-C, đồng thời giữ lại cho DevLink đọc qua WiFi
-static const char* const kFwVersion = "fw-1.0.0";   // khớp chữ "FW V1.0.0" in sẵn trong màn chào (gen_brand_assets.py)
+static const char* const kFwVersion = "fw-1.1.0";   // khớp chữ "FW V1.0.0" in sẵn trong màn chào (gen_brand_assets.py)
 static const char* const kDecoderVer = "dec-1";   // đổi khi thay đổi cách giải mã: phiên đã lưu ghi kèm để giải mã lại đúng bản
 
 // ------------------------------------------------------------------------------------------------
@@ -156,7 +156,6 @@ static moto::EcuService* g_svc = nullptr;
 static moto::dev::Tracer* g_trace = nullptr;   // luồng vết ECU cho DevLink (tắt cho tới khi công cụ đăng ký)
 #endif
 static SemaphoreHandle_t g_mtx = nullptr;
-static bool g_fsOk = false;
 static bool g_ecuWanted = false;   // UI đã yêu cầu kết nối (và chưa tắt)
 static volatile bool g_ecuHold = false;   // người dùng (web) hoặc lượt nạp qua mạng đã chủ động ngắt → không tự kết nối lại
 static QueueHandle_t g_webCmds = nullptr;
@@ -171,29 +170,33 @@ static void ecuPace(void*) {
   if (g_sw.selected() == 0 && g_svc->manager().state() == moto::ES_PROBING) vTaskDelay(pdMS_TO_TICKS(45));
 }
 
-// ---- ghi nhật ký thô: LittleFS (/rawlog.txt, giữ thêm bản trước) hoặc Serial ----
-static File g_logFile;
-static bool g_logToFile = false, g_logErr = false;
+// ---- ghi nhật ký thô: chỉ ra Serial (V1.1: không ghi vào flash trong chip; lưu phiên đo là việc của thẻ SD) ----
 static bool logBegin(void*, bool toFile) {
-  g_logToFile = toFile;
-  g_logErr = false;
-  if (!toFile) { console().println("----- BEGIN MOTOECU RAWLOG -----"); return true; }
-  if (!g_fsOk) return false;
-  if (LittleFS.exists("/rawlog.txt")) {
-    LittleFS.remove("/rawlog_prev.txt");
-    LittleFS.rename("/rawlog.txt", "/rawlog_prev.txt");
-  }
-  g_logFile = LittleFS.open("/rawlog.txt", "w");
-  return (bool)g_logFile;
+  if (toFile) return false;
+  console().println("----- BEGIN MOTOECU RAWLOG -----");
+  return true;
 }
-static void logLine(void*, const char* text) {
-  if (g_logToFile) { if (g_logFile.println(text) == 0) g_logErr = true; }
-  else console().println(text);
-}
+static void logLine(void*, const char* text) { console().println(text); }
 static bool logEnd(void*) {
-  if (!g_logToFile) { console().println("----- END MOTOECU RAWLOG -----"); return true; }
-  g_logFile.close();
-  return !g_logErr;
+  console().println("----- END MOTOECU RAWLOG -----");
+  return true;
+}
+
+// Cập nhật phần mềm (Cài đặt → Cập nhật): trạng thái sang giao diện, yêu cầu từ giao diện sang bộ cập nhật.
+static void updateUiTick(uint32_t now) {
+  for (uint8_t q = app->takeUpdReq(); q != ui::UQ_NONE; q = app->takeUpdReq()) moto::updatePost((moto::UpdReq)q);
+  moto::updateTick(now);
+  static uint32_t last = 0;
+  if (now - last < 100) return;
+  last = now;
+  moto::UpdStatus st;
+  moto::updateGet(st);
+  ui::UpdInfo ui_;
+  ui_.present = true;
+  ui_.state = st.state; ui_.src = st.src; ui_.err = st.err; ui_.pct = st.pct;
+  strlcpy(ui_.cur, st.cur, sizeof ui_.cur);
+  strlcpy(ui_.next, st.next, sizeof ui_.next);
+  app->feedUpd(ui_);
 }
 
 static void ecuTask(void*) {
@@ -678,11 +681,13 @@ void setup() {
   lcd.setRotation(app->lcdRotation());   // hướng đã chọn ở Cài đặt → Màn hình (ngang/dọc, lật 180°)
   // đèn nền vẫn tắt: bật trong loop() sau khi màn chào đã vẽ (không còn cảnh màn đen sáng lên rất lâu trước khi có hình)
 
-  g_fsOk = LittleFS.begin(true);   // true = tự định dạng lần đầu; dùng cho nhật ký thô
-  console().printf("[FS] LittleFS: %s\n", g_fsOk ? "OK" : "LOI (khong luu duoc log vao flash)");
   {
     moto::StorageInit si = {sdBusEnter, sdBusLeave, saveRecSim, kFwVersion, kDecoderVer, loadRecSim()};
     moto::storageBegin(si);
+  }
+  {
+    moto::UpdHooks uh = {onOtaStart, sdBusEnter, sdBusLeave, kFwVersion};
+    moto::updateInit(uh);
   }
   g_stv.present = moto::storageStore() != nullptr;   // chưa đọc lần nào: giao diện hiện "đang đọc"
   startEcuService();
@@ -843,6 +848,7 @@ void loop() {
   if (app->takeSaveRequest(now)) saveConfig();
 
   moto::storageFrameEnd();        // trả bus SPI cho màn hình trước khi vẽ
+  updateUiTick(now);              // cập nhật phần mềm: đưa trạng thái cho giao diện, nhận yêu cầu, chạy bước SD
 
   // --- vẽ ---
   app->render();

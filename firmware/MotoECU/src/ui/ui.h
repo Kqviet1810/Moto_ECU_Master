@@ -12,6 +12,7 @@
 
 #include "assets.h"
 #include "brand_assets.h"
+#include "oc_assets.h"
 #include "home_assets.h"
 #include "inflate.h"
 #include "ecu_data.h"
@@ -170,6 +171,10 @@ void uiAuditHook(int x, int y, int w, int h, int kind);   // chỉ có khi dựn
 
 namespace draw {
 
+inline uint32_t rgb565to888(uint16_t c) {
+  const uint32_t r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
+  return ((r << 3 | r >> 2) << 16) | ((g << 2 | g >> 4) << 8) | (b << 3 | b >> 2);
+}
 inline uint16_t to565(uint32_t c) {
   return (uint16_t)(((c >> 8) & 0xF800) | ((c >> 5) & 0x07E0) | ((c >> 3) & 0x001F));
 }
@@ -250,6 +255,31 @@ inline void cimg(lgfx::LovyanGFX* g, const brand::Img& im, int x, int y, const u
         buf[i] = !a ? bg565 : (a == 63 ? c565[v >> 6] : blend565(cols[v >> 6], bg, (uint8_t)((a << 2) | (a >> 4))));
       }
       g->pushImage(x, y + bd.y + r0, im.w, n, reinterpret_cast<const lgfx::rgb565_t*>(buf));
+    }
+  }
+}
+
+// Vẽ logo ỐC (oc_assets.h: ảnh 255 màu, chỉ số 255 = trong suốt -> màu nền bg).
+inline void ocimg(lgfx::LovyanGFX* g, const oc::Pic& p, int x, int y, uint32_t bg, float vis = 1.0f) {
+  uint16_t* buf = pixBuf();
+  uint8_t* unz = unzBuf();
+  uint16_t lut[256];
+  for (int i = 0; i < 255; i++) lut[i] = vis >= 1.0f ? p.pal[i] : to565(mix888(rgb565to888(p.pal[i]), bg, vis));
+  lut[255] = to565(bg);
+  for (int k = 0; k < p.nb; k++) {
+    const oc::Band& bd = p.b[k];
+    const uint8_t* src = bd.a;
+    if (bd.z) {
+      if (inf::inflateRaw(bd.a, bd.z, unz, UNZ_BYTES) != (int)p.w * bd.h) continue;
+      src = unz;
+    }
+    int rows = 4096 / p.w;
+    if (rows < 1) rows = 1;
+    for (int r0 = 0; r0 < bd.h; r0 += rows) {
+      int n = (bd.h - r0 < rows) ? (bd.h - r0) : rows;
+      const uint8_t* s = src + (size_t)r0 * p.w;
+      for (int i = 0; i < n * p.w; i++) buf[i] = lut[s[i]];
+      g->pushImage(x, y + bd.y + r0, p.w, n, reinterpret_cast<const lgfx::rgb565_t*>(buf));
     }
   }
 }
@@ -339,9 +369,9 @@ class App {
  public:
   enum Page : uint8_t { P_DASH, P_SET, P_DETAIL, P_LINK, P_HOME, P_VEH, P_NET, P_KEYS, P_TERMS, P_CONSENT, P_SPLASH, P_READ };
   // T_NET không có nội dung riêng: chạm vào là sang trang Thiết bị và kết nối (P_NET)
-  enum Cat : uint8_t { C_SCREEN, C_GENERAL, C_SLOTS, C_ALARM, C_GAUGE, C_SENSOR, C_NET, C_INFO, C_COUNT };
+  enum Cat : uint8_t { C_SCREEN, C_GENERAL, C_SLOTS, C_ALARM, C_GAUGE, C_SENSOR, C_NET, C_INFO, C_UPD, C_COUNT };
   enum NetTab : uint8_t { NT_LINKS, NT_WIFI, NT_PAIR, NT_INFO, NT_STORE, NT_COUNT };
-  enum LinkTab : uint8_t { LT_OVER, LT_TABLES, LT_DTC, LT_ANALYZE, LT_COUNT };
+  enum LinkTab : uint8_t { LT_OVER, LT_TABLES, LT_COUNT, LT_DTC, LT_ANALYZE };
   // Yêu cầu từ trang Kết nối ECU gửi cho file .ino / tác vụ ECU (lấy bằng takeLinkRequest)
   enum LinkReq : uint8_t { LR_NONE, LR_CONNECT, LR_CANCEL, LR_REFRESH_DTC, LR_CAL_START, LR_CAL_STOP, LR_LOG_SAVE, LR_LOG_DUMP, LR_DISCONNECT };
   // Mã thông báo ngắn hiện ở trang Kết nối ECU (setLinkToast)
@@ -397,8 +427,12 @@ class App {
     cfg.techMode = 0;
     if (cfg.consent > 2) cfg.consent = 0;
     if (cfg.rot > 1) cfg.rot = 0;
-    if (cfg.port > 1) cfg.port = 0;
+    cfg.port = 0;   // V1.1: chỉ màn hình ngang
     if (cfg.showClock > 1) cfg.showClock = 0;
+    cfg.light = 0;                 // V1.1: chỉ giao diện tối
+    cfg.termsVer = TERMS_VER;      // V1.1: bỏ điều khoản và hỏi đồng ý
+    cfg.consent = 1;               // chỉ kết nối, không gửi gì ra ngoài
+    cfg.consentVer = CONSENT_VER;
     cfg.demo = 0;   // DEMO không lưu lại giữa các lần bật máy
   }
 
@@ -439,6 +473,16 @@ class App {
     out = stReq_;
     return true;
   }
+  // cập nhật phần mềm: .ino đưa trạng thái vào (vài lần mỗi giây) và lấy yêu cầu người dùng ra (UQ_NONE nếu trống)
+  void feedUpd(const UpdInfo& u) { upd_ = u; }
+  uint8_t takeUpdReq() {
+    if (nupdq_ == 0) return UQ_NONE;
+    uint8_t r = updq_[0];
+    for (int i = 1; i < nupdq_; i++) updq_[i - 1] = updq_[i];
+    nupdq_--;
+    return r;
+  }
+  bool updBusy() const { return upd_.present && (upd_.state == UU_INSTALLING || upd_.state == UU_DONE); }
   const LinkInfo& linkInfo() const { return link_; }
   // yêu cầu người dùng bấm ở trang Kết nối ECU (hàng đợi nhỏ; LR_NONE nếu trống)
   LinkReq takeLinkRequest() {
@@ -603,6 +647,7 @@ class App {
       if (page_ == P_DETAIL) live = (sampleSeq_ != lastDetailSeq_) || detailTxtChanged();
       if (page_ == P_SET && cat_ == C_SENSOR) live = sensorTxtChanged();
       if (page_ == P_SET && cat_ == C_GENERAL) live = (clkSig() != clkSigDrawn_);
+      if (page_ == P_SET && cat_ == C_UPD) live = (updSig() != updDrawnSig_);
       if (page_ == P_LINK && nowMs_ - lastRenderMs_ >= 250) live = (memcmp(&link_, &linkDrawn_, sizeof link_) != 0);
       if (page_ == P_HOME || page_ == P_READ) live = (homeSig() != homeSig_);
       if (page_ == P_NET) live = (netSig() != netDrawnSig_) || (netTab_ == NT_STORE && stSig() != stDrawnSig_);
@@ -641,7 +686,7 @@ public:
     A_ST_OPEN, A_ST_BACK, A_ST_PG, A_ST_PIN, A_ST_DEL, A_ST_DELVEH, A_ST_FMT, A_ST_SIM, A_ST_YES, A_ST_NO,
     A_TERMS_OPEN, A_TERMS_PG, A_TERMS_OK, A_NUDGE_GO, A_NUDGE_LATER, A_CONSENT_TICK, A_CONSENT_GO, A_CONSENT_LATER,
     A_THEME, A_RESET_ASK, A_RESET_YES, A_RESET_NO, A_SHEET_READ, A_CONSENT_MORE, A_CONSENT_MORE_OK,
-    A_ROT, A_PORT, A_M_READ, A_M_DTC, A_M_LIVE, A_HOMEGO, A_DTC_INFO, A_DTC_CLOSE
+    A_ROT, A_PORT, A_M_READ, A_M_DTC, A_M_LIVE, A_HOMEGO, A_DTC_INFO, A_DTC_CLOSE, A_UPD
   };
 private:
   struct Hit {
@@ -671,6 +716,7 @@ private:
   // thanh nhắc WiFi: đủ điều kiện = ở màn hình mở đầu, đã đồng ý điều khoản, chưa bấm Để sau, chưa vào WiFi, không đang dò/nối ECU.
   // Hiện ra sau khi nhàn rỗi >= 3 giây; đã hiện thì giữ nguyên (chạm màn hình không làm nó biến mất) cho tới khi hết đủ điều kiện.
   bool nudgeEligible() const {
+    return false;   // V1.1: không còn gợi ý WiFi
     if (page_ != P_HOME || !termsOk() || nudgeOff_ || !net_.present || net_.wifiState == NWS_OK) return false;
     return !(link_.present && (link_.state == LS_CONNECTED || link_.state == LS_PROBING));
   }
@@ -832,6 +878,13 @@ private:
   }
   // Giờ: lấy từ mạng (SNTP) khi WiFi nhà đã vào; .ino gọi setWallClock mỗi nửa giây khi đã có giờ thật.
   // Chưa có giờ thật thì clockMinutes() vẫn chạy từ cfg.clockMin (chỉ dùng để ghi mốc đồng ý điều khoản), nhưng KHÔNG hiện lên màn hình.
+  UpdInfo upd_;
+  uint8_t updq_[4] = {0, 0, 0, 0}, nupdq_ = 0;
+  uint32_t updDrawnSig_ = 0;
+  uint32_t updSig() const {
+    return ((uint32_t)upd_.state) | ((uint32_t)upd_.err << 4) | ((uint32_t)upd_.pct << 8) | ((uint32_t)upd_.src << 16) |
+           (net_.wifiState == NWS_OK ? 1u << 20 : 0u) | (upd_.next[0] ? 1u << 21 : 0u) | (upd_.cur[0] ? 1u << 22 : 0u);
+  }
   uint32_t clkSigDrawn_ = 0;
   uint32_t clkSig() const { return (net_.wifiState == NWS_OK ? 1u : 0u) + (wallMin_ >= 0 ? 2u : 0u) + (cfg.showClock ? 4u : 0u); }
   int wallMin_ = -1;
@@ -979,7 +1032,7 @@ private:
     using namespace draw;
     if (portrait_) { drawHeaderDashP(); return; }
     g_->fillRect(0, 0, SCR_W, 36, col::BG);
-    { const uint32_t lc[4] = {col::TEXT, col::ACCENT, col::SIL, col::MUTED}; draw::cimg(g_, brand::MARK_SMALL, 10, 7, lc, col::BG); }   // logo M
+    draw::ocimg(g_, oc::BAR, 6, 2, col::BG);                        // logo ốc (thay chữ M)
     {
       bool pr = (pressSlot_ == -3);
       Rect cr = chipRect();
@@ -987,7 +1040,6 @@ private:
       g_->drawRoundRect(cr.x, cr.y, cr.w, cr.h, 11, col::BORDER);
     }
     drawStatus(chipState(), 77, 18);
-    { const uint32_t lc[4] = {col::TEXT, col::ACCENT, col::SIL, col::MUTED}; draw::cimg(g_, brand::WORD_SMALL, 240 - brand::WORD_SMALL.w / 2, 12, lc, col::BG); }
     drawClockR(424, 10, col::TEXT);
     Rect gr = gearRect();
     uint32_t bg = (pressSlot_ == -2) ? col::CARD_PRESS : col::CARD;
@@ -1093,7 +1145,7 @@ private:
     if (nseg != ringSegs_ || ringCx_ != cx) { buildRing(nseg); ringCx_ = cx; }
 
     g_->fillRect(gr.x, gr.y, gr.w, gr.h, col::BG);
-    if (!portrait_) drawBike(true, cx, 170);   // đầu xe mờ ở phần trống dưới số vòng tua
+    if (!portrait_) ocimg(g_, oc::GHOSTS, cx - oc::GHOSTS.w / 2, 188, col::BG, 0.42f);   // logo ỐC mờ dưới số vòng tua
 
     // vòng vạch
     float f = rpm / (float)cfg.rpmMax;
@@ -1336,13 +1388,19 @@ private:
       case A_TECH: cfg.techMode = !cfg.techMode; markCfg(); needFull_ = true; break;
       case A_SRC: cfg.realKline = (uint8_t)(h.arg ? 1 : 0); markCfg(); needFull_ = true; break;
       case A_BACK:
+        if (updBusy()) break;   // đang ghi firmware: không rời trang
         navBack();
+        break;
+      case A_UPD:
+        if (nupdq_ < 4) updq_[nupdq_++] = (uint8_t)h.arg;
+        needFull_ = true;
         break;
       case A_DETAIL:
         detailMetric_ = (h.arg >= NSLOT) ? (uint8_t)M_RPM : cfg.slot[h.arg];
         gotoPage(P_DETAIL);
         break;
       case A_CAT:
+        if (updBusy()) break;
         if (h.arg == C_NET || h.arg == C_INFO) { netTab_ = (h.arg == C_NET) ? NT_LINKS : NT_INFO; initDraft(); navTo(P_NET); break; }
         cat_ = (int8_t)h.arg; needFull_ = true;
         break;

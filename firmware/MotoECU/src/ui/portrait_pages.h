@@ -13,8 +13,7 @@
     addHit({0, 0, 124, 40}, A_BACK);
     labelC(g_, assets::L_LK_TITLE, 200, 8, col::TEXT, col::BG);
     g_->drawFastHLine(0, 35, PW, col::BORDER);
-    static const uint16_t TL[LT_COUNT] = {assets::L_LK_T_OVER, assets::L_LK_T_TABLES,
-                                        assets::L_LK_T_DTC, assets::L_LK_T_ANALYZE};
+    static const uint16_t TL[LT_COUNT] = {assets::L_LK_T_OVER, assets::L_LK_T_TABLES};
     int sum = 0;
     for (int i = 0; i < LT_COUNT; i++) sum += label(TL[i]).w;
     const int pad = (PW - 12 - sum) / LT_COUNT;

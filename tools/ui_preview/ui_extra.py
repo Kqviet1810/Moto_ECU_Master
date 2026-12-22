@@ -7,6 +7,7 @@ from PIL import Image, ImageDraw
 
 # (id, các dòng, cỡ chữ px, kiểu)  – cùng quy ước với LABELS trong gen_ui_assets.py
 EXTRA_LABELS = [
+    ("DT_EST", ["~  giá trị ước lượng, chưa kiểm chứng trên xe"], 12, "m"),
     # ---- màn hình mở đầu ----
     ("HM_STEPS",   ["Chuẩn bị"], 12, "s"),
     ("HM_S1",      ["Tắt máy, bật khóa điện sang ON"], 13, "m"),
@@ -198,7 +199,7 @@ EXTRA_LABELS = [
     ("CAT_SENSOR",  ["Cảm biến"], 16, "s"),
     ("CAT_NET",     ["Kết nối"], 16, "s"),
     ("CAT_INFO",    ["Thông tin"], 16, "s"),
-    ("CAT_SCREEN_S",  ["Độ sáng, giao diện, xoay"], 12, "m"),
+    ("CAT_SCREEN_S",  ["Độ sáng, hướng, xoay"], 12, "m"),
     ("CAT_GENERAL_S", ["Đơn vị, giờ, chế độ DEMO"], 12, "m"),
     ("CAT_SLOTS_S",   ["Thông số trên màn chính"], 12, "m"),
     ("CAT_ALARM_S",   ["Ngưỡng báo động"], 12, "m"),
@@ -225,9 +226,38 @@ EXTRA_LABELS = [
     ("ROT_0",      ["Thường"], 13, "s"),
     ("ROT_180",    ["Lật 180°"], 13, "s"),
     ("SET_ROTNOTE", ["Lật 180° khi lắp màn hình ngược. Cảm ứng tự theo chiều mới."], 11, "m"),
+    # ---- Cập nhật phần mềm ----
+    ("CAT_UPD",    ["Cập nhật"], 16, "s"),
+    ("UPD_TITLE",  ["Cập nhật phần mềm"], 14, "s"),
+    ("UPD_CUR",    ["Bản đang dùng"], 12, "m"),
+    ("UPD_NEW",    ["Bản mới"], 12, "m"),
+    ("UPD_B_WIFI", ["Kiểm tra bản mới qua WiFi"], 14, "s"),
+    ("UPD_B_SD",   ["Cập nhật từ thẻ SD"], 14, "s"),
+    ("UPD_H_SD",   ["Chép tệp .ocfw vào thẻ SD rồi cắm vào máy"], 11, "m"),
+    ("UPD_H_WIFI", ["Cần nối WiFi nhà có Internet"], 11, "m"),
+    ("UPD_CHECKING", ["Đang kiểm tra..."], 14, "s"),
+    ("UPD_UPTODATE", ["Bạn đang dùng bản mới nhất"], 14, "s"),
+    ("UPD_AVAIL",  ["Có bản mới"], 14, "s"),
+    ("UPD_GO",     ["Cập nhật ngay"], 14, "s"),
+    ("UPD_CANCEL", ["Hủy"], 13, "s"),
+    ("UPD_CLOSE",  ["Đóng"], 13, "s"),
+    ("UPD_INSTALLING", ["Đang cập nhật"], 15, "s"),
+    ("UPD_KEEP",   ["Đừng tắt nguồn hoặc rút thẻ"], 12, "m"),
+    ("UPD_DONE",   ["Xong, đang khởi động lại"], 14, "s"),
+    ("UPD_E_NOWIFI", ["Chưa nối WiFi nhà"], 13, "s"),
+    ("UPD_E_NET",  ["Không tải được, kiểm tra mạng"], 13, "s"),
+    ("UPD_E_NOSD", ["Không thấy thẻ SD"], 13, "s"),
+    ("UPD_E_NOFILE", ["Thẻ không có tệp cập nhật"], 13, "s"),
+    ("UPD_E_FORMAT", ["Không phải tệp cập nhật của máy"], 13, "s"),
+    ("UPD_E_SIG",  ["Sai chữ ký, không dùng tệp này"], 13, "s"),
+    ("UPD_E_OLD",  ["Không mới hơn bản đang dùng"], 13, "s"),
+    ("UPD_E_SIZE", ["Tệp hỏng hoặc thẻ bị rút"], 13, "s"),
+    ("UPD_E_FLASH", ["Lỗi ghi bộ nhớ máy"], 13, "s"),
+    ("UPD_E_HASH", ["Tệp bị hỏng, thử tải lại"], 13, "s"),
+    ("UPD_E_MEM",  ["Thiếu bộ nhớ, khởi động lại rồi thử"], 13, "s"),
 ]
 
-EXTRA_ICONS = ["bluetooth", "wifi", "usb", "qr", "plug", "moto", "chip", "info", "backspace", "shift", "eye", "check", "chev", "play"]
+EXTRA_ICONS = ["bluetooth", "wifi", "usb", "qr", "plug", "moto", "chip", "info", "backspace", "shift", "eye", "check", "chev", "play", "update", "sdcard"]
 
 _S = 80            # ảnh vẽ 80x80 rồi thu về 20x20 (siêu lấy mẫu x4)
 _K = _S / 24.0     # lưới 24x24 như bộ icon cũ
@@ -329,6 +359,14 @@ def _draw(name, d):
         _line(d, [(5, 12.6), (10, 17.6), (19.6, 7)])
     elif name == "chev":
         _line(d, [(9, 5), (16, 12), (9, 19)])
+    elif name == "update":
+        _line(d, [(12, 3.6), (12, 15)])
+        _line(d, [(7.4, 10.6), (12, 15.2), (16.6, 10.6)])
+        _line(d, [(4.4, 16.4), (4.4, 20.2), (19.6, 20.2), (19.6, 16.4)])
+    elif name == "sdcard":
+        _line(d, [(6.4, 21), (6.4, 6.2), (10.2, 2.8), (17.6, 2.8), (17.6, 21)], closed=True)
+        for t in (10.2, 13, 15.8):
+            _line(d, [(t, 6.2), (t, 9.4)])
     elif name == "play":
         _line(d, [(8, 5), (19, 12), (8, 19)], closed=True)
     else:

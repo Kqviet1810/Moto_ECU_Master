@@ -8,3 +8,9 @@ firmware/MotoECU/src/web/
 # Vết ECU / phiên tải về từ thiết bị (có thể chứa dữ liệu xe): mặc định nằm ngoài repo, đây chỉ là lưới an toàn
 trace-*.jsonl
 *.trace.jsonl
+
+# bản cập nhật đã ký (sinh bởi tools/release/sign_fw.py; đưa lên GitHub Release, không vào git)
+/dist/
+
+# Python
+__pycache__/

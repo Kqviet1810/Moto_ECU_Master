@@ -20,7 +20,7 @@ import re
 
 try:
     import cairosvg
-except ImportError:  # không có cairosvg: dùng lại icon cũ và hình xe đã có trong assets.h (xem reuse_existing)
+except (ImportError, OSError):  # không có cairosvg: dùng lại icon cũ và hình xe đã có trong assets.h (xem reuse_existing)
     cairosvg = None
 from PIL import Image, ImageDraw, ImageFont
 
@@ -120,7 +120,7 @@ LABELS = [
     # ---- trang Kết nối ECU ----
     ("LK_TITLE",   ["Kết nối ECU"], 17, "s"),
     ("LK_T_OVER",  ["Tổng quan"], 13, "s"),
-    ("LK_T_TABLES", ["Bảng"], 13, "s"),
+    ("LK_T_TABLES", ["Chi tiết"], 13, "s"),
     ("LK_T_LAYOUT", ["Bố cục"], 13, "s"),
     ("LK_T_DTC",   ["Mã lỗi"], 13, "s"),
     ("LK_T_ANALYZE", ["Phân tích"], 13, "s"),

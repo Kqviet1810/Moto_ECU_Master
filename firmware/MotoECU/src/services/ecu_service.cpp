@@ -18,19 +18,22 @@ void EcuService::postConnect(const ProbeConfig& cfg, uint8_t backend) {
   cfg_ = cfg;
   backendPending_ = backend;
   pending_ = (uint8_t)((pending_ | C_CONNECT) & ~C_DISCONNECT);
+  autoRetry_ = true;
   unlock();
 }
 void EcuService::postDisconnect() {
-  mgr_.requestCancel();          // nếu đang dò: dừng sớm
   lock();
+  autoRetry_ = false;            // người dùng đã ngắt: không tự dò lại
   pending_ = (uint8_t)((pending_ | C_DISCONNECT) & ~C_CONNECT);
   unlock();
+  mgr_.requestCancel();          // nếu đang dò: dừng sớm
 }
 void EcuService::postCancel() {
-  mgr_.requestCancel();
   lock();
+  autoRetry_ = false;
   pending_ = (uint8_t)(pending_ & ~C_CONNECT);
   unlock();
+  mgr_.requestCancel();
 }
 void EcuService::postRefreshDtc() { lock(); pending_ |= C_DTC; unlock(); }
 void EcuService::postCalibration(bool start) {
@@ -123,7 +126,18 @@ uint32_t EcuService::step() {
     }
     log_.clear();         // đoạn chat của phiên này không lẫn với phiên trước
     logT_.mark();
-    mgr_.connect(cfg);    // chặn tới khi xong; tiến độ được xuất bản qua listener
+    // Một lần bấm = dò đến khi nối được hoặc người dùng hủy. ECU thường chỉ nhận đánh thức sau vài chục giây kể từ lúc bật
+    // khóa điện (vết 19-20/12: 15-55 s), mà trước đây dò dừng sau 18 lần (~43 s) rồi bắt người dùng bấm lại.
+    // Hết một lượt (tối đa PROBE_MAX_WAKE_ATTEMPTS lần) mà ECU im lặng thì làm lượt mới ngay, không chờ ai bấm.
+    for (uint32_t round = 1;; round++) {
+      bool ok = mgr_.connect(cfg);    // chặn tới khi xong; tiến độ được xuất bản qua listener
+      if (ok || backend != 1 || mgr_.report().result != PR_NO_RESPONSE) break;
+      if (maxRounds_ && round >= maxRounds_) break;
+      lock();
+      bool again = autoRetry_ && pending_ == 0;   // có lệnh mới (ngắt, đổi nguồn...) thì dừng để xử lý lệnh đó
+      unlock();
+      if (!again) break;
+    }
     if (chatFn_) chatFn_(chatUser_, 1, *this);
   }
   if (cmd & C_CAL_START) mgr_.startCalibration();

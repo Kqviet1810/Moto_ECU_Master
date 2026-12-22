@@ -175,7 +175,7 @@ TRUTH_SIGNALS = {
     "ab2023_t17": ["rpm", "ect", "iat", "vbat", "speed"],
     "wave_t17": ["rpm", "ect", "vbat", "speed"],
     "h11_t11": ["rpm", "ect", "iat", "vbat", "speed", "map"],
-    "k2c_t17": ["rpm", "ect", "iat", "vbat", "speed", "map"],
+    "k2c_t17": ["rpm", "ect", "iat", "vbat", "speed"],   # V1.1: bỏ MAP của K2C 0x17 (chưa xác nhận trên xe)
     "k2c_t11": ["rpm", "ect", "iat", "vbat", "speed", "map"],
 }
 

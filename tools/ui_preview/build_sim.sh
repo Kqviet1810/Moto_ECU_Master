@@ -11,12 +11,13 @@ LGFX=${2:-$ROOT/.pio/libdeps/esp32s3/LovyanGFX}
 OUT=${3:-$HOME/.cache/ui_sim/$MODE}
 [ -d "$LGFX/src/lgfx" ] || { echo "không thấy LovyanGFX ở $LGFX"; exit 1; }
 mkdir -p "$OUT/obj"
+mkdir -p "$OUT/stub/linux"; [ -f "$OUT/stub/linux/fb.h" ] || : > "$OUT/stub/linux/fb.h"   # Windows/emscripten không có linux/fb.h: chỉ cần để biên dịch common.cpp
 SRC=$LGFX/src
 FILES=$(for d in lgfx/Fonts/efont lgfx/Fonts/IPA lgfx/Fonts/lvgl lgfx/utility lgfx/v1/lv_font lgfx/v1 lgfx/v1/panel lgfx/v1/touch lgfx/v1/misc; do
   find "$SRC/$d" -maxdepth 1 \( -name "*.c" -o -name "*.cpp" \) 2>/dev/null
 done)
 # Nền "framebuffer" của LovyanGFX = không cần SDL/màn hình, chỉ cần sprite.
-FLAGS="-DLGFX_LINUX_FB -DLGFX_USE_V1 -I$SRC -O1 -w"
+FLAGS="-DLGFX_LINUX_FB -DLGFX_USE_V1 -I$SRC -I$OUT/stub -O1 -w"
 case $MODE in
   native)
     CC=${CC:-clang}; CXX=${CXX:-clang++}
@@ -25,7 +26,7 @@ case $MODE in
   wasm)
     CC=emcc; CXX=em++
     # emscripten không định nghĩa __linux__ → ép nền framebuffer; Panel_fb dùng <linux/fb.h> nên không biên dịch ở đây
-    FLAGS="$FLAGS -D__linux__ -DLGFX_NO_FB_PANEL"
+    FLAGS="$FLAGS -D__linux__ -DLGFX_NO_FB_PANEL -include cstdlib"
     PLAT=$SRC/lgfx/v1/platforms/framebuffer/common.cpp
     ;;
   *) echo "chế độ lạ: $MODE"; exit 1;;

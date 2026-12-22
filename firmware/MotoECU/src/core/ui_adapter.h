@@ -27,6 +27,8 @@ inline void fillUiData(const SignalRegistry& r, ui::Data& d) {
     d.candidate[map[i].m] = (sv->conf != CONF_CONFIRMED);
   }
   if (r.s[SGN_TPS_V].valid) d.tpsRaw = r.s[SGN_TPS_V].v;
+  if (r.connected && r.s[SGN_ECT_V].valid) d.ectV = r.s[SGN_ECT_V].v;
+  if (r.connected && r.s[SGN_IAT_V].valid) d.iatV = r.s[SGN_IAT_V].v;
   if (r.connected) { d.v[ui::M_DTC] = r.dtcCount; d.valid[ui::M_DTC] = true; }
 }
 

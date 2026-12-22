@@ -19,12 +19,14 @@ struct Data {
   float v[M_COUNT];       // giá trị đã đổi sang đơn vị chuẩn ở trên
   bool  valid[M_COUNT];   // false → hiển thị "--"
   bool  candidate[M_COUNT]; // true → ánh xạ byte chưa được xác nhận trên xe này (UI sẽ gắn nhãn ở bản sau)
+  float ectV, iatV;       // điện áp cảm biến ECT / IAT (V); NAN nếu không có
   float tpsRaw;           // điện áp thô của TPS (V) để hiệu chuẩn; NAN nếu không có
   bool  connected;        // đã nói chuyện được với ECU
   Data() { clear(); }
   void clear() {
     for (int i = 0; i < M_COUNT; i++) { v[i] = 0; valid[i] = false; candidate[i] = false; }
     tpsRaw = NAN;
+    ectV = iatV = NAN;
     connected = false;
   }
 };
@@ -107,6 +109,17 @@ struct NetInfo {
   char pairUrl[160], localUrl[112], wifiQr[96];   // chuỗi để dựng mã QR ("" nếu không có)
   uint32_t heap, heapMin, psram, psramTotal, uptime;
   NetInfo() { clear(); }
+  void clear() { memset(this, 0, sizeof(*this)); }
+};
+
+// ---- Cập nhật phần mềm: bản chụp trạng thái (số trùng moto::UpdState/UpdSrc/UpdErr trong update/updater.h) ----
+enum UpdUiState : uint8_t { UU_IDLE, UU_CHECKING, UU_UPTODATE, UU_AVAILABLE, UU_INSTALLING, UU_DONE, UU_ERROR };
+enum UpdUiReq : uint8_t { UQ_NONE, UQ_CHECK_WIFI, UQ_SCAN_SD, UQ_INSTALL, UQ_CANCEL, UQ_CLOSE };   // trùng moto::UpdReq
+struct UpdInfo {
+  bool present;
+  uint8_t state, src, err, pct;
+  char cur[12], next[12];
+  UpdInfo() { clear(); }
   void clear() { memset(this, 0, sizeof(*this)); }
 };
 

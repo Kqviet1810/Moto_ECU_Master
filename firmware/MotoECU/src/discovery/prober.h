@@ -68,7 +68,7 @@ struct ProbeReport {
   uint8_t passiveBytes;
   // pha 1
   uint8_t attemptCount;
-  WakeAttempt attempts[40];
+  WakeAttempt attempts[80];
   bool connected;
   uint8_t wakeVariant, timingIdx;
   bool echoKnown, echoSeen;

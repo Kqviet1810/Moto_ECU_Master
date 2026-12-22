@@ -34,7 +34,7 @@ def police(w, r, tag, attack=False):
         if prev is not None and t0 - prev < 1000:
             bad.append("hai xung cách nhau %.0f ms < 1000" % (t0 - prev))
         prev = t0
-    if len(w.pulses) > 24 + 3:
+    if len(w.pulses) > 72 + 3:
         bad.append("quá nhiều xung: %d" % len(w.pulses))
     last = None
     for (t, fr) in w.tx_frames:
@@ -125,10 +125,10 @@ def group_wake():
              expect=lambda w, r: need(r["result"] == "BUS_BUSY" and not w.tx_frames and not w.pulses,
                                       "result=%s tx=%d pulses=%d" % (r["result"], len(w.tx_frames), len(w.pulses))))
     scenario("ECU chết (im lặng)", E.Personality(dead=True),
-             expect=lambda w, r: need(r["result"] == "NO_RESPONSE" and len(r["attempts"]) <= 24 and len(w.pulses) <= 24,
+             expect=lambda w, r: need(r["result"] == "NO_RESPONSE" and len(r["attempts"]) <= 72 and len(w.pulses) <= 72,
                                       "result=%s attempts=%d" % (r["result"], len(r["attempts"]))))
     scenario("timing không ai khớp (xung 10-15 ms)", E.Personality(low_range=(10, 15), high_range=(10, 15)),
-             expect=lambda w, r: need(r["result"] == "NO_RESPONSE" and len(w.pulses) <= 24,
+             expect=lambda w, r: need(r["result"] == "NO_RESPONSE" and len(w.pulses) <= 72,
                                       "result=%s pulses=%d" % (r["result"], len(w.pulses))))
     scenario("ECU cần idle 800 ms (máy đọc chỉ có 300)", E.Personality(idle_min=800),
              expect=lambda w, r: need(r["result"] in ("NO_RESPONSE", "OK"), r["result"]))
@@ -319,7 +319,7 @@ def group_link():
         n_data = sum(1 for v in r["tables"].values() if v[0] == "DATA")
         return (need(s["state"] == 2 and s["stage"] == 6 and s["result"] == 0, "snap state/stage/result sai: %s" % s) +
                 need(s["attempt"] == len(r["attempts"]), "attempt=%s vs %d" % (s["attempt"], len(r["attempts"]))) +
-                need(s["attempt_max"] == 18, "attempt_max=%s" % s["attempt_max"]) +
+                need(s["attempt_max"] == 72, "attempt_max=%s" % s["attempt_max"]) +
                 need(s["n_list"] == min(n_data, 24), "n_list=%s n_data=%s" % (s["n_list"], n_data)) +
                 need(s["verdict"] == {"NONE": 0, "AMBIGUOUS": 1, "CONFIDENT": 2}[r["verdict"]], "verdict snap=%s" % s["verdict"]) +
                 need(s["ecm_valid"], "ecm_valid") + need(r["snaps"] >= 8, "ít thông báo tiến độ: %d" % r["snaps"]) +

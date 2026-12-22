@@ -1,7 +1,6 @@
 // storage_service.cpp - xem storage_service.h
 #include "storage_service.h"
 #include <Arduino.h>
-#include <LittleFS.h>
 #include <new>
 #if FEATURE_SD_STORE
 #include <SD.h>
@@ -34,8 +33,6 @@ static void busEnterOnce() {
 static uint64_t sdTotal() { return SD.totalBytes(); }
 static uint64_t sdUsed() { return SD.usedBytes(); }
 #endif
-static uint64_t flashTotal() { return LittleFS.totalBytes(); }
-static uint64_t flashUsed() { return LittleFS.usedBytes(); }
 
 static void simToggled(void*, bool on) {
   if (g_in.onSimToggle) g_in.onSimToggle(on);
@@ -60,7 +57,7 @@ bool storageBegin(const StorageInit& in) {
       if (!sd) SD.end();
     }
     if (sd) console().printf("[STORE] the SD %llu MB (CHUA thu tren board that: kiem tra man hinh / cam ung con dung khong)\n", SD.cardSize() >> 20);
-    else console().println("[STORE] khong thay the SD: luu vao flash (LittleFS)");
+    else console().println("[STORE] khong thay the SD");
     if (!sd) { g_in.busLeave(); g_busHeld = false; }
   }
 #endif
@@ -69,12 +66,12 @@ bool storageBegin(const StorageInit& in) {
     g_fs = new store::ArduinoFs(SD, sdTotal, sdUsed, busEnterOnce);
 #endif
   } else {
-    // 192 KB flash dùng chung với /rawlog.txt: giữ ít phiên, đoạn chat ngắn, chừa chỗ trống
-    lim.minFreeBytes = 48u * 1024u;
-    lim.keepFull = 3;
-    lim.chatCap = 24u * 1024u;
-    lim.unmatchedKeep = 3;
-    g_fs = new store::ArduinoFs(LittleFS, flashTotal, flashUsed, nullptr);
+    // V1.1: chỉ lưu phiên đo trên thẻ SD. Không có thẻ thì KHÔNG ghi phiên vào flash trong chip (chỉ 192 KB, đầy sau vài phiên).
+    console().println("[STORE] khong co the SD: khong luu phien do");
+    free(hp); free(tp);
+    storageFrameEnd();
+    g_ready = false;
+    return false;
   }
   g_onSd = sd;
   g_store = new store::Store(*g_fs, lim);

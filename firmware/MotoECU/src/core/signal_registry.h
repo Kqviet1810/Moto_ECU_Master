@@ -35,8 +35,8 @@ struct SignalRegistry {
   uint32_t frames;            // số khung đã nhận
   uint8_t lastRaw[kMaxData];  // payload khung bảng chính gần nhất (cho phân tích byte / hiển thị kỹ thuật)
   uint8_t lastRawLen;
-  SignalRegistry() : connected(false), layoutUsable(false), layoutConfident(false), layoutId(""), dtcCount(0), frames(0),
-                     lastRawLen(0), nAux(0) {
+  SignalRegistry() : connected(false), layoutUsable(false), layoutConfident(false), layoutId(""), dtcCount(0), nAux(0), frames(0),
+                     lastRawLen(0) {
     memset(aux, 0, sizeof(aux));
     for (int i = 0; i < SGN_COUNT; i++) stampMs[i] = 0;
     memset(lastRaw, 0, sizeof(lastRaw));
