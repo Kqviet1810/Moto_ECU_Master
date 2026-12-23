@@ -48,6 +48,12 @@ Bảng phân vùng đổi ở V1.1 (bỏ LittleFS, mỗi khe app 0x1F0000, `part
 `pio run -e release -t upload` (hoặc `bash tools/board/flash.sh release` trong WSL). Sau lần này khách tự cập nhật được.
 Muốn đổi bảng phân vùng lần nữa cũng phải nạp cáp lại, nên bảng này là bảng giao cho khách.
 
+### Gói cho khách nạp bằng Arduino IDE
+`py -X utf8 tools/release/make_arduino_package.py` → `dist/MotoECU_arduino_<số bản>.zip` (thư mục sketch `MotoECU/`: `MotoECU.ino`, `src/`, `partitions.csv`, `build_opt.h` cờ bản bán ra với DevLink tắt, `HUONG_DAN_NAP.txt`).
+Khách cần Arduino IDE, core **esp32 2.0.17**, thư viện LovyanGFX 1.2.21 và NimBLE-Arduino 1.4.3, và đặt đúng menu Tools (hướng dẫn trong gói). `MotoECU.ino` có `#error` nếu quên PSRAM hoặc USB CDC On Boot.
+`py -X utf8 tools/release/verify_arduino_package.py` biên dịch đúng gói này bằng PlatformIO với cờ giống Arduino IDE và báo cỡ ảnh (94,9 % khe app; 98,4 % nếu IDE không áp dụng `-fno-exceptions`). **Chưa thử bằng Arduino IDE thật.**
+Số bản trong gói phải khớp bản đã ký đưa lên GitHub Release (cùng `kFwVersion`).
+
 ## 6. Giới hạn đã biết
 * **Dung lượng:** bản bán ra 1.932.077 / 2.031.616 byte (95,1%): còn khoảng 99 KB. Tải qua HTTPS ngốn khoảng 150 KB so với bản không có. Đừng thêm tính năng lớn mà chưa đo.
 * **WiFi cần bộ nhớ trong:** TLS cần khoảng 48 KB khối trống lớn nhất; nếu không đủ, màn hình báo "Thiếu bộ nhớ" (khởi động lại rồi thử).

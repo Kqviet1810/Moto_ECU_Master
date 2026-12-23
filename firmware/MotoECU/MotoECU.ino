@@ -24,6 +24,14 @@
   Chân theo sơ đồ 12/12 (src/config/board_pins.h): TFT CS=10 DC=16 RST=18 SCK=12 MOSI=11 MISO=13 · touch CS=14 IRQ=8 ·
   đèn nền=15 (mức CAO = sáng, qua Q7 AO3402).
 */
+// Cấu hình Tools sai thì báo ngay lúc biên dịch (nạp lên rồi mới hỏng rất khó tìm). Xem README.md / HUONG_DAN_NAP.txt.
+#ifndef BOARD_HAS_PSRAM
+#error "Tools -> PSRAM phai chon 'QSPI PSRAM' (module ESP32-S3 N4R2)"
+#endif
+#if !defined(ARDUINO_USB_CDC_ON_BOOT) || !ARDUINO_USB_CDC_ON_BOOT
+#error "Tools -> USB CDC On Boot phai chon 'Enabled'"
+#endif
+
 #include <Arduino.h>
 #include <new>
 #include <Preferences.h>
