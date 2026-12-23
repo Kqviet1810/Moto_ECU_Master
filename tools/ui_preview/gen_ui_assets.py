@@ -504,6 +504,29 @@ def rgb565(r, g, b):
     return ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)
 
 
+def prune_unused_labels():
+    """Bỏ nhãn không còn được mã nào gọi tên (L_xxx) để tiết kiệm flash. Nhãn theo thông số (M1_/M2_/MT_/UNIT_) luôn giữ vì tra bằng bảng.
+    Đặt UI_KEEP_ALL_LABELS=1 để tắt."""
+    import re
+    if os.environ.get("UI_KEEP_ALL_LABELS"):
+        return
+    root = os.path.join(HERE, "..", "..")
+    used = set()
+    for sub in ("firmware", os.path.join("tools", "ui_preview"), os.path.join("tools", "pc_tests")):
+        for dp, _dn, fns in os.walk(os.path.join(root, sub)):
+            for fn in fns:
+                if not fn.endswith((".h", ".cpp", ".ino", ".c", ".inc")) or (fn == "assets.h" and dp.endswith(os.path.join("src", "ui"))):
+                    continue
+                try:
+                    with open(os.path.join(dp, fn), encoding="utf8", errors="ignore") as f:
+                        used.update(re.findall(r"\bL_([A-Z0-9_]+)", f.read()))
+                except OSError:
+                    pass
+    keep = [e for e in ALL_LABELS if e[0] in used or e[0].startswith(("M1_", "M2_", "MT_", "UNIT_"))]
+    print("nhãn bỏ vì không dùng: %d" % (len(ALL_LABELS) - len(keep)))
+    ALL_LABELS[:] = keep
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--font-dir", help="thư mục chứa Barlow-*.ttf (mặc định: fonts/)")
@@ -515,6 +538,7 @@ def main():
 
     fonts = find_fonts(args.font_dir)
     ALL_LABELS.extend(portrait_wraps(fonts))
+    prune_unused_labels()
     reused = reuse_existing(args.out) if (not cairosvg and os.path.exists(args.out)) else None
     if not cairosvg and not reused:
         sys.exit("cần cairosvg (pip install cairosvg) hoặc assets.h hiện có để lấy lại icon và hình xe")

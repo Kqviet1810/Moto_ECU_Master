@@ -97,7 +97,10 @@
     }
     labelAt(g_, assets::L_DT_EST, x0 + 2, y0 + 4 * (rh + 4) + 2, col::DIM, col::BG);
   }
-  void drawLinkTables() { drawLinkDetailList(8, 78, 4, 113, 50); }
+  void drawLinkTables() {
+    drawLinkDetailList(8, 56, 4, 113, 46);
+    linkButton({165, 278, 150, 32}, assets::L_LK_BACKOV, A_LTAB, LT_OVER, col::BORDER, true);
+  }
   void drawLinkTablesP() { drawLinkDetailList(8, 82, 2, 150, 40); }
 
   // ---- Mã lỗi: mỗi mã là một ô; chạm ô để mở bảng giải thích ----

@@ -11,57 +11,49 @@
     else draw::iconAt(g_, ico, x, y, fg, bg);
   }
   // Khung trang; trả về vùng dành cho nội dung.
+  // Nền chuyển sắc có sẵn trong ảnh nền (cột bên trái + đường kẻ dọc ở x≈158 nằm trong ảnh); ở đây chỉ vẽ phần chữ/icon/mục chọn.
+  // Bản màn hình dọc đã bỏ từ V1.1 (cfg.port luôn 0), nên không còn nhánh dọc.
+  void gradPill(int x, int y, int w, int h, int rad, uint32_t c0, uint32_t c1) {   // nút bo tròn chuyển sắc trái → phải
+    g_->fillSmoothRoundRect(x, y, w, h, rad, c1);
+    g_->fillSmoothRoundRect(x, y, rad * 2 + 4, h, rad, c0);
+    const int a = rad + 2, b = w - rad;
+    for (int i = a; i < b; i++) g_->drawFastVLine(x + i, y, h, (uint32_t)draw::mix888(c1, c0, (float)(i - a) / (float)(b - a)));
+  }
+  // thanh đầu trang chung: nút quay lại + tên trang bên trái, wifi/đồng hồ bên phải (logo nằm trong ảnh nền)
+  void sceneHeader(const assets::Mask& title, bool logoLeft) {
+    using namespace draw;
+    if (!logoLeft) {
+      iconAt(g_, assets::I_BACK, 16, 13, col::TEXT, col::BG);
+      mask(g_, title, 46, (46 - title.h) / 2, col::TEXT, col::BG);
+      addHit({0, 0, 110, 46}, A_BACK);
+    }
+    const bool wf = net_.present && (net_.wifiState == NWS_OK || net_.wifiState == NWS_AP);
+    iconAt(g_, assets::I_WIFI, 440, 13, wf ? col::TEXT : col::DIM, col::BG);
+    drawClockR(430, 14, col::MUTED);
+  }
   Area drawShell(const NavItem* it, int n, int sel, const assets::Mask& title, const assets::Mask& header) {
     using namespace draw;
+    (void)title;
     nh_ = 0;
-    g_->fillScreen(col::BG);
-    if (!portrait_) {
-      g_->fillRect(0, 0, SIDE_W, SCR_H, col::CARD);
-      iconAt(g_, assets::I_BACK, 12, 10, col::TEXT, col::CARD);
-      labelAt(g_, assets::L_SET_BACK, 42, (40 - label(assets::L_SET_BACK).h) / 2, col::TEXT, col::CARD);
-      g_->drawFastHLine(0, 39, SIDE_W, col::BORDER);
-      addHit({0, 0, SIDE_W, 40}, A_BACK);
-      for (int i = 0; i < n; i++) {
-        const int y = 40 + i * 40;
-        const bool on = (i == sel);
-        const uint32_t bg = on ? col::BG : col::CARD, fg = on ? col::TEXT : col::MUTED;
-        if (on) {
-          g_->fillRect(0, y, SIDE_W, 40, col::BG);
-          g_->fillRect(0, y, 4, 40, col::ACCENT);
-        }
-        navIcon(it[i].ico, 10, y + 10, on ? col::ACCENT : col::MUTED, bg);
-        if (it[i].t2) {
-          mask(g_, *it[i].t, 36, y + 5, fg, bg);
-          mask(g_, *it[i].t2, 36, y + 20, fg, bg);
-        } else {
-          mask(g_, *it[i].t, 36, y + (40 - it[i].t->h) / 2, fg, bg);
-        }
-        addHit({0, (int16_t)y, SIDE_W, 40}, it[i].act, it[i].arg);
-      }
-      mask(g_, title, 134, (40 - title.h) / 2, col::TEXT, col::BG);
-      drawClockR(470, 12, col::MUTED);
-      g_->drawFastHLine(132, 39, 340, col::BORDER);
-      return {132, 46, 340, 268};
-    }
-    Rect r = {6, 4, 44, 34};
-    card(r, col::BORDER, 10);
-    iconAt(g_, assets::I_BACK, r.x + 12, r.y + 7, col::TEXT, col::CARD);
-    addHit({0, 0, 60, 42}, A_BACK);
-    mask(g_, header, PW / 2 - header.w / 2 + 12, (42 - header.h) / 2, col::TEXT, col::BG);
-    g_->fillRect(0, 43, PW, 44, col::CARD);
-    const int cw = PW / n;
+    sceneBg(1);
+    sceneHeader(header, false);
     for (int i = 0; i < n; i++) {
-      const int x = (PW - cw * n) / 2 + i * cw;
+      const int y = 58 + i * 44;
       const bool on = (i == sel);
-      if (on) {
-        g_->fillRect(x, 43, cw, 44, col::BG);
-        g_->fillRect(x + 6, 84, cw - 12, 3, col::ACCENT);
+      if (on) gradPill(12, y, 130, 40, 10, col::SEL0, col::SEL1);
+      const uint32_t fg = on ? col::TEXT : col::MUTED;
+      const int iw = it[i].ico < 0 ? home::IC_DEV_S.w : icon((uint8_t)it[i].ico).w;
+      const int ih = it[i].ico < 0 ? home::IC_DEV_S.h : icon((uint8_t)it[i].ico).h;
+      navIcon(it[i].ico, 24 - iw / 2 + 12, y + (40 - ih) / 2, on ? col::TEXT : col::MUTED, col::BG);
+      if (it[i].t2) {
+        mask(g_, *it[i].t, 50, y + 5, fg, col::BG);
+        mask(g_, *it[i].t2, 50, y + 20, fg, col::BG);
+      } else {
+        mask(g_, *it[i].t, 50, y + (40 - it[i].t->h) / 2, fg, col::BG);
       }
-      navIcon(it[i].ico, x + (cw - 20) / 2, 54, on ? col::ACCENT : col::MUTED, on ? col::BG : col::CARD);
-      addHit({(int16_t)x, 43, (int16_t)cw, 44}, it[i].act, it[i].arg);
+      addHit({8, (int16_t)(y - 2), 138, 44}, it[i].act, it[i].arg);
     }
-    mask(g_, title, 10, 94, col::MUTED, col::BG);
-    return {8, 118, 304, 356};
+    return {172, 54, 298, 258};
   }
 
   // thẻ gồm nhiều hàng, ngăn bằng đường mảnh
@@ -77,10 +69,10 @@
     // V1.1: chỉ còn Màn hình, Ô hiển thị, Vòng tua, Kết nối
     static const uint8_t CATS[3] = {C_SCREEN, C_SLOTS, C_GAUGE};
     static const uint16_t TT[3] = {assets::L_CAT_SCREEN, assets::L_CAT_SLOTS, assets::L_CAT_GAUGE};
-    static const uint8_t IC[3] = {assets::I_EYE, assets::I_BARS, assets::I_SPEED};
+    static const uint8_t IC[3] = {assets::I_MONITOR, assets::I_GRID, assets::I_SPEED};
     NavItem it[5];
     for (int i = 0; i < 3; i++) it[i] = {IC[i], &draw::label(TT[i]), nullptr, A_CAT, CATS[i]};
-    it[3] = {assets::I_GEAR, &draw::label(assets::L_CAT_NET), nullptr, A_CAT, C_NET};
+    it[3] = {assets::I_LINK, &draw::label(assets::L_CAT_NET), nullptr, A_CAT, C_NET};
     it[4] = {assets::I_UPDATE, &draw::label(assets::L_CAT_UPD), nullptr, A_CAT, C_UPD};
     int si = 0;
     for (int i = 0; i < 3; i++) if (cat_ == CATS[i]) si = i;
@@ -208,9 +200,9 @@
           card(r);
           onCard(assets::L_UPD_AUTO, r.x + 14, r.y + 9, col::TEXT);
           onCard(assets::L_UPD_AUTO_H, r.x + 14, r.y + 34, col::DIM);
-          const Rect sw = {(int16_t)(r.x + r.w - 66), (int16_t)(r.y + 14), 58, 30};
-          g_->fillRoundRect(sw.x, sw.y, sw.w, sw.h, 15, u.autoOn ? col::ACCENT : col::TRACK);
-          g_->fillCircle(u.autoOn ? sw.x + sw.w - 15 : sw.x + 15, sw.y + 15, 11, u.autoOn ? col::ON_ACCENT : col::MUTED);
+          const Rect sw = {(int16_t)(r.x + r.w - 60), (int16_t)(r.y + 6), 48, 24};   // nằm ở dòng tên, không đè lên dòng gợi ý bên dưới
+          g_->fillSmoothRoundRect(sw.x, sw.y, sw.w, sw.h, 12, (uint32_t)(u.autoOn ? col::ACCENT : col::TRACK));
+          g_->fillSmoothCircle(u.autoOn ? sw.x + sw.w - 12 : sw.x + 12, sw.y + 12, 9, (uint32_t)(u.autoOn ? col::ON_ACCENT : col::MUTED));
           addHit(r, A_UPD, u.autoOn ? UQ_AUTO_OFF : UQ_AUTO_ON);
         }
         break;
@@ -221,38 +213,51 @@
   void setScreen(Area a) {
     using namespace draw;
     static const uint16_t ROTL[2] = {assets::L_ROT_0, assets::L_ROT_180};
-    int y = a.y;
-    card({(int16_t)a.x, (int16_t)y, (int16_t)a.w, 64});
-    onCard(assets::L_SET_BRIGHT, a.x + 12, y + 8, col::TEXT);
+    static const uint16_t TNL[2] = {assets::L_TINT_A, assets::L_TINT_B};
+    int y = a.y + 4;
+    // độ sáng: biểu tượng + tên, thanh trượt, giá trị % bên phải
+    iconAt(g_, assets::I_SUN, a.x + 2, y, col::TEXT, col::BG);
+    labelAt(g_, assets::L_SET_BRIGHT, a.x + 38, y + (24 - label(assets::L_SET_BRIGHT).h) / 2, col::TEXT, col::BG);
     {
       char s[8];
       snprintf(s, sizeof s, "%d", cfg.brightness);
-      numR(g_, assets::NUM_S, s, a.x + a.w - 26, y + 7, col::TEXT, col::CARD);
-      onCard(assets::L_UNIT_PCT, a.x + a.w - 23, y + 9, col::MUTED);
-      const int x0 = a.x + 24, x1 = a.x + a.w - 24, ty = y + 44;
-      g_->fillRoundRect(x0, ty - 4, x1 - x0, 8, 4, col::TRACK);
+      const int x0 = a.x + 6, x1 = a.x + a.w - 62, ty = y + 44;
+      g_->fillSmoothRoundRect(x0, ty - 4, x1 - x0, 9, 4, (uint32_t)col::TRACK);
       const int kx = x0 + (cfg.brightness - 10) * (x1 - x0) / 90;
-      g_->fillRoundRect(x0, ty - 4, kx - x0, 8, 4, col::ACCENT);
-      g_->fillCircle(kx, ty, 12, col::TEXT);
+      g_->fillSmoothRoundRect(x0, ty - 4, kx - x0 < 9 ? 9 : kx - x0, 9, 4, (uint32_t)col::ACCENT);
+      g_->fillSmoothCircle(kx, ty, 10, (uint32_t)col::TEXT);
       sliderX0_ = x0; sliderX1_ = x1;
-      addHit({(int16_t)a.x, (int16_t)(y + 26), (int16_t)a.w, 38}, A_BRIGHT);
+      addHit({(int16_t)(a.x - 4), (int16_t)(ty - 18), (int16_t)(x1 - a.x + 20), 36}, A_BRIGHT);
+      numR(g_, assets::NUM_S, s, a.x + a.w - 22, ty - assets::NUM_S.h / 2, col::TEXT, col::BG);
+      labelAt(g_, assets::L_UNIT_PCT, a.x + a.w - 19, ty - label(assets::L_UNIT_PCT).h / 2, col::MUTED, col::BG);
     }
+    // hai hàng chọn: xoay màn hình, màu giao diện
+    const struct { uint8_t ico; uint16_t name; const uint16_t* opt; int sel; Act act; } R[2] = {
+        {assets::I_ROTATE, assets::L_SET_ROT, ROTL, cfg.rot ? 1 : 0, A_ROT}, {assets::I_COUNT, assets::L_SET_TINT, TNL, cfg.light ? 1 : 0, A_THEME}};
     y += 70;
-    const int rh = portrait_ ? 48 : 44;
-    group(a.x, y, a.w, 1, rh);
-    const struct { uint16_t name; const uint16_t* opt; int sel; Act act; } R[1] = {
-        {assets::L_SET_ROT, ROTL, cfg.rot ? 1 : 0, A_ROT}};
-    for (int i = 0; i < 1; i++) {
-      rowName(R[i].name, a.x, y + i * rh, rh);
-      segmentedN({(int16_t)(a.x + a.w - 144), (int16_t)(y + i * rh + (rh - 30) / 2), 136, 30}, R[i].opt, 2, R[i].sel, R[i].act);
+    for (int i = 0; i < 2; i++) {
+      if (R[i].ico != assets::I_COUNT) {
+        iconAt(g_, R[i].ico, a.x + 2, y, col::TEXT, col::BG);
+      } else {   // màu giao diện: đĩa hai nửa ngọc / xanh
+        g_->setClipRect(a.x + 2, y, 12, 24);
+        g_->fillSmoothCircle(a.x + 14, y + 12, 10, (uint32_t)0x3DE3B8);
+        g_->setClipRect(a.x + 14, y, 12, 24);
+        g_->fillSmoothCircle(a.x + 14, y + 12, 10, (uint32_t)0x57C7F9);
+        g_->clearClipRect();
+      }
+      labelAt(g_, R[i].name, a.x + 38, y + (24 - label(R[i].name).h) / 2, col::TEXT, col::BG);
+      for (int k = 0; k < 2; k++)
+        optPill({(int16_t)(a.x + k * 138), (int16_t)(y + 30), 126, 34}, R[i].opt[k], R[i].sel == k, R[i].act, k);
+      y += 76;
     }
-    y += 1 * rh + 6;
-    bigButton({(int16_t)a.x, (int16_t)y, (int16_t)a.w, 36}, assets::L_SET_CALIB, col::ACCENT, A_CALIB);
-    y += 40;
-    if (!portrait_) {
-      labelAt(g_, assets::L_SET_ROTNOTE, a.x, y, col::DIM, col::BG);
-    } else {
-      labelAt(g_, assets::L_SET_ROTNOTE_P, a.x, y + 2, col::DIM, col::BG);
+    // hiệu chuẩn cảm ứng
+    {
+      const Rect r = {(int16_t)a.x, (int16_t)y, 264, 34};
+      card(r, col::BORDER, 14);
+      const int lw = label(assets::L_SET_CALIB).w + 32;
+      iconAt(g_, assets::I_TARGET, r.x + (r.w - lw) / 2, r.y + 5, col::TEXT, col::CARD);
+      labelAt(g_, assets::L_SET_CALIB, r.x + (r.w - lw) / 2 + 32, r.y + (r.h - label(assets::L_SET_CALIB).h) / 2, col::TEXT, col::CARD);
+      addHit(r, A_CALIB);
     }
   }
 
@@ -310,12 +315,12 @@
   void setSlots(Area a) {
     using namespace draw;
     labelC(g_, assets::L_SLOT_HINT, a.x + a.w / 2, a.y, col::MUTED, col::BG);
-    const int y = a.y + 20;
+    const int y = a.y + 18;
     if (!portrait_) {
       static const int8_t P[NSLOT][2] = {{0, 0}, {0, 1}, {2, 0}, {2, 1}, {0, 2}, {1, 2}, {2, 2}};
       for (int i = 0; i < NSLOT; i++)
-        slotCell(i, {(int16_t)(a.x + P[i][0] * 116), (int16_t)(y + P[i][1] * 82), 108, 76});
-      Rect c = {(int16_t)(a.x + 116), (int16_t)y, 108, 158};
+        slotCell(i, {(int16_t)(a.x + P[i][0] * 102), (int16_t)(y + P[i][1] * 78), 94, 72});
+      Rect c = {(int16_t)(a.x + 102), (int16_t)y, 94, 150};
       g_->drawRoundRect(c.x, c.y, c.w, c.h, 12, col::TRACK);
       iconAt(g_, assets::I_SPEED, c.x + (c.w - 20) / 2, c.y + 54, col::DIM, col::BG);
       mask(g_, home::V_GAUGE1, c.x + (c.w - home::V_GAUGE1.w) / 2, c.y + 82, col::DIM, col::BG);
@@ -446,7 +451,7 @@
   // hàng nút cuối trang: Hủy thay đổi · Áp dụng
   void netButtons(Area a) {
     using namespace draw;
-    const int y = a.y + (portrait_ ? 312 : 230);
+    const int y = a.y + (portrait_ ? 312 : 222);
     const bool dirty = netDirty(), ok = dirty && netValid();
     linkButton({(int16_t)a.x, (int16_t)y, 110, 34}, assets::L_NT_REVERT, A_N_REVERT, 0, col::BORDER, dirty);
     Rect r = {(int16_t)(a.x + 118), (int16_t)y, (int16_t)(a.w - 118), 34};
@@ -551,7 +556,7 @@
       asciiC(g_, assets::ASC_M, b, mid, nameY, col::TEXT, col::BG);
       labelC(g_, assets::L_NT_P_WARN_P, mid, nameY + 22, col::DIM, col::BG);
     }
-    Rect r = {(int16_t)a.x, (int16_t)(a.y + (portrait_ ? 312 : 230)), (int16_t)a.w, 34};
+    Rect r = {(int16_t)a.x, (int16_t)(a.y + (portrait_ ? 312 : 222)), (int16_t)a.w, 34};
     card(r, pairConfirm_ ? col::BAD : col::BORDER, 10);
     labelIn(g_, assets::L_NT_P_NEWKEY, r, pairConfirm_ ? col::BAD : col::TEXT, col::CARD);
     addHit(r, A_N_NEWKEY);

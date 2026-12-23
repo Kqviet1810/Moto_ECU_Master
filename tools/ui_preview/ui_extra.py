@@ -256,6 +256,9 @@ EXTRA_LABELS = [
     ("UPD_E_HASH", ["Tệp bị hỏng, thử tải lại"], 13, "s"),
     ("UPD_E_MEM",  ["Thiếu bộ nhớ, khởi động lại rồi thử"], 13, "s"),
     # tự kiểm tra và tải ngầm
+    ("SET_TINT",   ["Màu giao diện"], 14, "m"),
+    ("TINT_A",     ["Ngọc"], 13, "s"),
+    ("TINT_B",     ["Xanh"], 13, "s"),
     ("UPD_AUTO",   ["Tự kiểm tra bản mới"], 14, "s"),
     ("UPD_AUTO_H", ["Tải ngầm khi có WiFi, hỏi bạn trước khi cài"], 11, "m"),
     ("UPD_READY",  ["Đã tải xong, sẵn sàng cập nhật"], 14, "s"),
@@ -263,9 +266,21 @@ EXTRA_LABELS = [
     ("UPD_BG",     ["Đang tải ngầm bản mới"], 13, "s"),
     ("NTC_TEXT",   ["Đã tải xong bản cập nhật mới.", "Bạn muốn cập nhật ngay không?"], 13, "m"),
     ("NTC_GO",     ["Cập nhật"], 13, "s"),
+    # trang Kết nối ECU (bản có ảnh nền): tiêu đề lớn theo trạng thái + nhãn ba cột
+    ("LK_H_IDLE",  ["Chưa kết nối"], 17, "s"),
+    ("LK_H_PROBE", ["Đang kết nối ECU…"], 17, "s"),
+    ("LK_H_OK",    ["Đã kết nối thành công"], 17, "s"),
+    ("LK_H_LOST",  ["Mất kết nối, đang nối lại"], 17, "s"),
+    ("LK_H_FAIL",  ["Không kết nối được ECU"], 17, "s"),
+    ("LK_C_PROTO", ["Giao tiếp"], 11, "m"),
+    ("LK_C_SPEED", ["Tốc độ"], 11, "m"),
+    ("LK_C_TIME",  ["Thời gian"], 11, "m"),
+    ("LK_BACKOV",  ["Tổng quan"], 13, "s"),
 ]
 
-EXTRA_ICONS = ["bluetooth", "wifi", "usb", "qr", "plug", "moto", "chip", "info", "backspace", "shift", "eye", "check", "chev", "play", "update", "sdcard"]
+EXTRA_ICONS = ["bluetooth", "wifi", "usb", "qr", "plug", "moto", "chip", "info", "backspace", "shift", "eye", "check", "chev", "play", "update", "sdcard",
+               "monitor", "grid", "car", "timer", "link", "sun", "rotate", "target"]
+BIG_ICONS = {"monitor", "grid", "car", "timer", "link", "sun", "rotate", "target"}   # vẽ 24x24 (các icon còn lại 20x20)
 
 _S = 80            # ảnh vẽ 80x80 rồi thu về 20x20 (siêu lấy mẫu x4)
 _K = _S / 24.0     # lưới 24x24 như bộ icon cũ
@@ -377,14 +392,73 @@ def _draw(name, d):
             _line(d, [(t, 6.2), (t, 9.4)])
     elif name == "play":
         _line(d, [(8, 5), (19, 12), (8, 19)], closed=True)
+    elif name == "monitor":
+        _rrect(d, 2.8, 4, 21.2, 16.4, 1.8)
+        _line(d, [(8.6, 20.2), (15.4, 20.2)])
+        _line(d, [(12, 16.6), (12, 20.2)])
+    elif name == "grid":
+        for (x0, y0) in ((3.6, 3.6), (13.4, 3.6), (3.6, 13.4), (13.4, 13.4)):
+            d.rounded_rectangle([_p(x0, y0), _p(x0 + 7, y0 + 7)], radius=1.6 * _K, fill=255)
+    elif name == "car":
+        _line(d, [(3, 15.4), (3, 12), (5.6, 6.8), (18.4, 6.8), (21, 12), (21, 15.4)], closed=True)
+        _line(d, [(4.2, 11.8), (19.8, 11.8)])
+        _dot(d, 7.2, 15.4, 2.1)
+        _dot(d, 16.8, 15.4, 2.1)
+        _line(d, [(3.2, 18.6), (20.8, 18.6)])
+    elif name == "timer":
+        _circle(d, 12, 13.4, 7.6)
+        _line(d, [(12, 13.4), (12, 9.4)])
+        _line(d, [(9.4, 3.4), (14.6, 3.4)])
+        _line(d, [(12, 3.4), (12, 5.8)])
+        _line(d, [(18.4, 6.6), (19.8, 5.2)])
+    elif name == "sun":
+        import math
+        _circle(d, 12, 12, 4.4)
+        for k in range(8):
+            a = math.radians(k * 45)
+            _line(d, [(12 + 7.4 * math.cos(a), 12 + 7.4 * math.sin(a)), (12 + 10 * math.cos(a), 12 + 10 * math.sin(a))])
+    elif name == "rotate":
+        _arc(d, 12, 12, 7.6, 190, 330)
+        _line(d, [(18.8, 4.6), (18.6, 8.4), (14.8, 8.6)])
+        _arc(d, 12, 12, 7.6, 10, 150)
+        _line(d, [(5.2, 19.4), (5.4, 15.6), (9.2, 15.4)])
+    elif name == "target":
+        _circle(d, 12, 12, 7.6)
+        _dot(d, 12, 12, 1.9)
+        _line(d, [(12, 2.4), (12, 6.2)])
+        _line(d, [(12, 17.8), (12, 21.6)])
+        _line(d, [(2.4, 12), (6.2, 12)])
+        _line(d, [(17.8, 12), (21.6, 12)])
     else:
         raise KeyError(name)
+
+
+def _link_icon():
+    """Hai mắt xích: vẽ hai hình viên thuốc nằm ngang rồi xoay 45°."""
+    from PIL import ImageChops
+    im = Image.new("L", (_S, _S), 0)
+    for dx in (-3.6, 3.6):
+        t = Image.new("L", (_S, _S), 0)
+        td = ImageDraw.Draw(t)
+        cx, cy = 12 + dx * 0.0, 12
+        td.rounded_rectangle([_p(cx - 6.2, cy - 3.3), _p(cx + 6.2, cy + 3.3)], radius=3.3 * _K, outline=255, width=_W)
+        t = t.rotate(45, resample=Image.BICUBIC, center=_p(12, 12))
+        # dịch dọc theo trục mắt xích (hướng lên-phải)
+        import math
+        sx, sy = dx * math.cos(math.radians(45)) * _K, -dx * math.sin(math.radians(45)) * _K
+        t = ImageChops.offset(t, int(round(sx)), int(round(sy)))
+        im = ImageChops.lighter(im, t)
+    return im
 
 
 def make_extra_icons(size=20):
     out = {}
     for name in EXTRA_ICONS:
-        im = Image.new("L", (_S, _S), 0)
-        _draw(name, ImageDraw.Draw(im))
-        out[name] = im.resize((size, size), Image.LANCZOS)
+        if name == "link":
+            im = _link_icon()
+        else:
+            im = Image.new("L", (_S, _S), 0)
+            _draw(name, ImageDraw.Draw(im))
+        s = 24 if name in BIG_ICONS else size
+        out[name] = im.resize((s, s), Image.LANCZOS)
     return out

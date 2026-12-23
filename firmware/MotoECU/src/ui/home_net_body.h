@@ -45,8 +45,16 @@
     addHit(r, a, arg);
   }
   void card(Rect r, uint32_t edge = col::BORDER, int rad = 12) {
-    g_->fillRoundRect(r.x, r.y, r.w, r.h, rad, col::CARD);
-    g_->drawRoundRect(r.x, r.y, r.w, r.h, rad, edge);
+    g_->fillSmoothRoundRect(r.x, r.y, r.w, r.h, rad, (uint32_t)edge);
+    g_->fillSmoothRoundRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, rad - 1, (uint32_t)col::CARD);
+  }
+  // nút chọn một trong vài giá trị (trang Cài đặt): đang chọn = nền màu nhấn, còn lại = thẻ viền mảnh
+  void optPill(Rect r, uint16_t lbl, bool sel, Act a, int arg) {
+    using namespace draw;
+    if (sel) g_->fillSmoothRoundRect(r.x, r.y, r.w, r.h, 12, (uint32_t)col::ACCENT);
+    else card(r, col::BORDER, 12);
+    labelIn(g_, lbl, r, sel ? col::ON_ACCENT : col::TEXT, sel ? col::ACCENT : col::CARD);
+    addHit(r, a, arg);
   }
 
   void initDraft() {

@@ -14,6 +14,8 @@
 #include "brand_assets.h"
 #include "oc_assets.h"
 #include "home_assets.h"
+#include "home_teal_assets.h"
+#include "page_bg_assets.h"
 #include "inflate.h"
 #include "ecu_data.h"
 
@@ -38,19 +40,27 @@ inline uint32_t TEXT = 0xF4F6F8, MUTED = 0xB4BFCC, DIM = 0x7A8799;
 inline uint32_t ACCENT = 0x00C9FD, GOOD = 0x2FD68F, WARN = 0xFFB02E, BAD = 0xFF5C61;  // ACCENT: chỉ cho điều khiển
 inline uint32_t TRACK = 0x1C2531, RED_ZONE = 0x4A1F2B, SEG_ON = 0x19D2FF, SIL = 0x414B57;
 inline uint32_t ON_ACCENT = 0x00141F;   // màu chữ trên nút ACCENT
+inline uint32_t SEL0 = 0x16B481, SEL1 = 0x08724A;   // mục đang chọn ở cột bên: chuyển sắc trái → phải
+inline uint32_t OKC = 0x3EECB6;                     // chấm "đã kết nối" của trang Kết nối ECU (theo tông màu)
 inline bool isLight = false;
-inline void apply(bool light) {
-  isLight = light;
-  if (!light) {
-    BG = 0x07090D; CARD = 0x131A24; CARD_TOP = 0x1D2633; CARD_PRESS = 0x26323F; BORDER = 0x2A3544;
-    TEXT = 0xF4F6F8; MUTED = 0xB4BFCC; DIM = 0x7A8799;
-    ACCENT = 0x00C9FD; GOOD = 0x2FD68F; WARN = 0xFFB02E; BAD = 0xFF5C61;
-    TRACK = 0x1C2531; RED_ZONE = 0x4A1F2B; SEG_ON = 0x19D2FF; SIL = 0x414B57; ON_ACCENT = 0x00141F;
+inline uint8_t tint = 0;   // 0 = xanh ngọc (mặc định), 1 = xanh dương: chọn bộ ảnh/màu của trang chủ, Kết nối ECU, Cài đặt
+inline int8_t palFor = -1;   // tông màu mà bảng màu hiện tại đang theo (-1: chưa áp dụng)
+// Hai tông màu, đo từ ảnh thiết kế: nền gần đen ngả ngọc / ngả xanh, viền và nút cùng họ với ảnh nền trang.
+inline void applyTint(uint8_t t) {
+  tint = t ? 1 : 0;
+  palFor = (int8_t)tint;
+  isLight = false;
+  GOOD = 0x2FD68F; WARN = 0xFFB02E; BAD = 0xFF5C61; RED_ZONE = 0x4A1F2B;
+  if (!tint) {
+    BG = 0x020E0C; CARD = 0x0A1D1D; CARD_TOP = 0x12302F; CARD_PRESS = 0x1B4240; BORDER = 0x25625A;
+    TEXT = 0xF3F7F6; MUTED = 0xAEC6C2; DIM = 0x72908B;
+    ACCENT = 0x3DE3B8; TRACK = 0x254042; SEG_ON = 0x3DE3B8; SIL = 0x2A4A46; ON_ACCENT = 0x03211A;
+    SEL0 = 0x16B481; SEL1 = 0x08724A; OKC = 0x3EECB6;
   } else {
-    BG = 0xEEF2F6; CARD = 0xFFFFFF; CARD_TOP = 0xF6F9FC; CARD_PRESS = 0xDDE6EF; BORDER = 0xCCD6E1;
-    TEXT = 0x0B1220; MUTED = 0x435065; DIM = 0x6D7B8F;
-    ACCENT = 0x0089C9; GOOD = 0x0E9F6E; WARN = 0xC77700; BAD = 0xE03B43;
-    TRACK = 0xDCE4EE; RED_ZONE = 0xF7D5D8; SEG_ON = 0x0AA0E0; SIL = 0xB9C4D2; ON_ACCENT = 0xFFFFFF;
+    BG = 0x010B1B; CARD = 0x0A1A30; CARD_TOP = 0x142846; CARD_PRESS = 0x1E3A62; BORDER = 0x2D5688;
+    TEXT = 0xF2F6FC; MUTED = 0xADBFD8; DIM = 0x7088A6;
+    ACCENT = 0x57C7F9; TRACK = 0x2C3E5D; SEG_ON = 0x57C7F9; SIL = 0x2B4468; ON_ACCENT = 0x03162B;
+    SEL0 = 0x2E92DC; SEL1 = 0x104E86; OKC = 0x4FBCFE;
   }
 }
 }  // namespace col
@@ -82,7 +92,7 @@ struct Config {
   uint8_t consent;         // 0 chưa hỏi, 1 chỉ kết nối (không gửi gì), 2 đồng ý đóng góp dữ liệu ẩn danh
   uint8_t consentVer;      // phiên bản cam kết lúc chọn
   uint16_t termsMin, consentMin;   // đồng hồ máy (phút trong ngày) lúc đồng ý; thiết bị chưa có ngày thật
-  uint8_t light;           // 0 = giao diện tối, 1 = giao diện sáng
+  uint8_t light;           // tông màu trang chủ: 0 = xanh ngọc, 1 = xanh dương (tên cũ: giao diện sáng, đã bỏ)
   uint8_t showClock;       // 1 = hiện giờ ở thanh trên (giờ lấy từ mạng qua WiFi nhà; mặc định tắt)
   uint8_t port;            // 0 = màn hình ngang (mặc định), 1 = màn hình dọc (các trang có bản dọc; trang kỹ thuật tự chuyển sang ngang)
   uint8_t rot;             // 0 = thường, 1 = lật 180° (đổi chiều lắp màn hình; hiệu chuẩn cảm ứng riêng cho từng chiều)
@@ -209,6 +219,10 @@ inline uint16_t* pixBuf() {   // vùng đệm điểm ảnh dùng chung (8 KB): 
   return b;
 }
 
+// Trang có ảnh nền (Kết nối ECU, Cài đặt): bật thì mọi mặt nạ được pha thẳng lên điểm ảnh đang có trên bộ đệm (đọc lại bằng readRect)
+// thay vì lên màu phẳng bg, nên chữ/icon nằm đúng trên nền chuyển sắc mà không có viền hộp. Trang bật cờ này luôn vẽ lại toàn bộ.
+inline bool sceneOn = false;
+
 inline void mask(lgfx::LovyanGFX* g, const assets::Mask& m, int x, int y, uint32_t fg, uint32_t bg) {
   uint16_t* buf = pixBuf();
   uint8_t* unz = unzBuf();
@@ -223,10 +237,27 @@ inline void mask(lgfx::LovyanGFX* g, const assets::Mask& m, int x, int y, uint32
   }
   int rows = 4096 / m.w;
   if (rows < 1) rows = 1;
+  const bool scene = sceneOn && x >= 0 && y >= 0 && x + m.w <= SCR_W && y + m.h <= SCR_H;
+  const int fr = (fg >> 16) & 255, fgn = (fg >> 8) & 255, fb = fg & 255;
+  const uint16_t fg565 = to565(fg);
   for (int r0 = 0; r0 < m.h; r0 += rows) {
     int n = (m.h - r0 < rows) ? (m.h - r0) : rows;
     const uint8_t* src = alpha + (size_t)r0 * m.w;
-    for (int i = 0; i < n * m.w; i++) buf[i] = blend565(fg, bg, src[i]);
+    if (scene) {
+      g->readRect(x, y + r0, m.w, n, reinterpret_cast<lgfx::rgb565_t*>(buf));
+      for (int i = 0; i < n * m.w; i++) {
+        const int a = src[i];
+        if (a == 0) continue;
+        if (a == 255) { buf[i] = fg565; continue; }
+        const uint16_t p = buf[i];
+        const int pr = (p >> 11) & 31, pg = (p >> 5) & 63, pb = p & 31;
+        const int br = pr << 3 | pr >> 2, bgn = pg << 2 | pg >> 4, bb = pb << 3 | pb >> 2;
+        const int r = (fr * a + br * (255 - a) + 127) / 255, gg = (fgn * a + bgn * (255 - a) + 127) / 255, b = (fb * a + bb * (255 - a) + 127) / 255;
+        buf[i] = (uint16_t)(((r & 0xF8) << 8) | ((gg & 0xFC) << 3) | (b >> 3));
+      }
+    } else {
+      for (int i = 0; i < n * m.w; i++) buf[i] = blend565(fg, bg, src[i]);
+    }
     g->pushImage(x, y + r0, m.w, n, reinterpret_cast<const lgfx::rgb565_t*>(buf));  // rgb565 "thường" (không đảo byte)
   }
 }
@@ -349,7 +380,7 @@ inline void ascii(lgfx::LovyanGFX* g, const assets::AscFont& f, const char* s, i
     if (c < 0x20 || c > 0x7E) c = '?';
     const assets::Mask& m = f.g[c - 0x20];
     if (c != ' ') mask(g, m, x, y, fg, bg);
-    else g->fillRect(x, y, m.w, m.h, bg);
+    else if (!sceneOn) g->fillRect(x, y, m.w, m.h, bg);
     x += m.w;
   }
 }
@@ -429,7 +460,7 @@ class App {
     if (cfg.rot > 1) cfg.rot = 0;
     cfg.port = 0;   // V1.1: chỉ màn hình ngang
     if (cfg.showClock > 1) cfg.showClock = 0;
-    cfg.light = 0;                 // V1.1: chỉ giao diện tối
+    if (cfg.light > 1) cfg.light = 0;   // 'light' nay là tông màu trang chủ: 0 = xanh ngọc, 1 = xanh dương (vẫn chỉ giao diện tối)
     cfg.termsVer = TERMS_VER;      // V1.1: bỏ điều khoản và hỏi đồng ý
     cfg.consent = 1;               // chỉ kết nối, không gửi gì ra ngoài
     cfg.consentVer = CONSENT_VER;
@@ -611,13 +642,14 @@ class App {
   void render() {
     if (!g_) return;
     nd_ = 0;
-    if (col::isLight != (cfg.light != 0)) { col::apply(cfg.light != 0); needFull_ = true; }   // đổi giao diện sáng/tối
+    if (col::palFor != (cfg.light ? 1 : 0)) { col::applyTint(cfg.light); needFull_ = true; }   // đổi tông màu: bảng màu + ảnh nền các trang
     if (rebooting_) {   // đã bấm Áp dụng: màn hình đứng yên tới khi thiết bị khởi động lại
       if (needFull_) { needFull_ = false; drawReboot(); addDirty({0, 0, (int16_t)curW(), (int16_t)curH()}); }
       return;
     }
     if (needFull_) {
       needFull_ = false;
+      draw::sceneOn = false;   // trang nào có ảnh nền tự bật lại bằng sceneBg()
       switch (page_) {
         case P_DASH: drawDashboardAll(); break;
         case P_SET: drawSettings(); break;
@@ -653,6 +685,7 @@ class App {
       if (page_ == P_HOME || page_ == P_READ) live = (homeSig() != homeSig_);
       if (page_ == P_NET) live = (netSig() != netDrawnSig_) || (netTab_ == NT_STORE && stSig() != stDrawnSig_);
       if (live) {
+        draw::sceneOn = false;
         if (page_ == P_DETAIL) drawDetail();
         else if (page_ == P_LINK) drawLink();
         else if (page_ == P_HOME) drawHome();
@@ -707,6 +740,27 @@ private:
   uint8_t alMetric_ = M_ECT;
   bool needFull_ = true;
   bool portrait_ = false, orientApplied_ = false;
+  // ảnh nền trang (JPEG) giải mã một lần vào bộ đệm PSRAM, các lần vẽ sau chỉ chép lại (nhanh hơn giải mã JPEG nhiều lần)
+  lgfx::LGFX_Sprite scn_;
+  const uint8_t* scnKey_ = nullptr;
+  bool scnFail_ = false;
+  // Vẽ ảnh nền của trang: kind 0 = Kết nối ECU, 1 = Cài đặt / Thiết bị; theo tông màu hiện hành. Bật chế độ pha chữ lên nền.
+  void sceneBg(int kind) {
+    const pg::Bg& b = pg::BG[col::tint ? 1 : 0][kind ? 1 : 0];
+    draw::sceneOn = true;
+    if (!scnFail_) {
+      if (scnKey_ != b.jpg) {
+        if (!scn_.getBuffer()) {
+          scn_.setColorDepth(16);
+          scn_.setPsram(true);
+          if (!scn_.createSprite(SCR_W, SCR_H)) scnFail_ = true;
+        }
+        if (!scnFail_) { scn_.drawJpg(b.jpg, b.len, 0, 0); scnKey_ = b.jpg; }
+      }
+      if (!scnFail_) { scn_.pushSprite(g_, 0, 0); return; }
+    }
+    g_->drawJpg(b.jpg, b.len, 0, 0);
+  }
   uint32_t nowMs_ = 0, clockBase_ = 0, lastRenderMs_ = 0, lastSample_ = 0, cfgChangeMs_ = 0;
   uint32_t repeatAt_ = 0, msgUntil_ = 0;
   bool cfgDirty_ = false, brightDirty_ = false, wantCalib_ = false, demoDirty_ = false, rotDirty_ = false;

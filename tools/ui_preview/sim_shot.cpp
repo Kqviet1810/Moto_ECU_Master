@@ -102,6 +102,8 @@ int main(int argc, char** argv) {
   run(1100);
   check(page() == App::P_HOME, "het man chao -> man hinh chinh");
   check(cfg().termsVer == App::TERMS_VER && cfg().light == 0 && cfg().port == 0, "V1.1: khong dieu khoan, chi giao dien toi, chi man hinh ngang");
+  const int tint0 = getenv("SIM_TINT") ? atoi(getenv("SIM_TINT")) : 0;   // SIM_TINT=1: chạy cả kịch bản ở tông xanh dương (xem trang Kết nối, Cài đặt ở tông này)
+  if (tint0) cfg().light = (uint8_t)tint0;
   run(4000); save(out, "01_home");
   check(page() == App::P_HOME && !nudgeShown(), "man hinh chinh: khong hien thanh nhac WiFi");
   check(cfg().demo == 0 && sim_ecu_state() == E_IDLE, "khong tu do ECU, DEMO tat khi khoi dong");
@@ -136,7 +138,7 @@ int main(int argc, char** argv) {
   tap(140, 17);
   check(page() == App::P_LINK, "cham chip -> trang Ket noi");
   save(out, "08_link_connected");
-  tap(66, 294);
+  tap(160, 285);                         // Ngắt kết nối
   check(page() == App::P_HOME && sim_ecu_state() == E_IDLE, "Ngat ket noi -> ve man hinh chinh");
   check(sim_last_request() == App::LR_DISCONNECT, "gui yeu cau LR_DISCONNECT");
 
@@ -168,7 +170,7 @@ int main(int argc, char** argv) {
   check(page() == App::P_DASH, "Quay lai -> man hinh so lieu");
   tap(140, 17);
   check(page() == App::P_LINK, "cham chip -> trang Ket noi");
-  tap(180, 294);                         // Trang đầu
+  tap(320, 285);                         // Trang đầu
   check(page() == App::P_HOME && cfg().demo == 0, "Trang dau -> man hinh chinh, tat DEMO");
 
   // ---- thiết bị và kết nối: đổi cấu hình, nhập WiFi bằng bàn phím, áp dụng ----
@@ -224,6 +226,13 @@ int main(int argc, char** argv) {
   check(cfg().rot == 1 && S.app->takeRotChanged(), "chon Lat 180 -> cfg.rot=1 va bao doi chieu");
   tapAct(App::A_ROT, 0);
   check(cfg().rot == 0 && S.app->takeRotChanged(), "chon Thuong -> cfg.rot=0");
+  // tông màu trang chủ: xanh ngọc (mặc định) <-> xanh dương
+  tapAct(App::A_THEME, 1); run(200);
+  check(cfg().light == 1, "chon mau Xanh -> cfg.light=1"); save(out, "41_settings_blue");
+  tap(45, 17); run(500); save(out, "42_home_blue");
+  check(page() == App::P_HOME, "ve man hinh chinh voi tong xanh duong");
+  tap(455, 17); tapAct(App::A_THEME, tint0); run(200);
+  check(cfg().light == tint0 && page() == App::P_SET, "chon lai mau ban dau");
   tapAct(App::A_CAT, App::C_SLOTS); run(100);
   check(S.app->settingsCat() == App::C_SLOTS, "muc O hien thi"); save(out, "61_set_slots");
   tapAct(App::A_CAT, App::C_GAUGE); run(100);
@@ -260,8 +269,9 @@ int main(int argc, char** argv) {
     press(false); check(page() == App::P_DASH, "nut o trang Ket noi -> man so lieu");
     press(false);
     save(out, "140_link_over");
-    tap(181, 56); run(200); save(out, "141_link_tables");       // tab Chi tiết (13 ô)
-    tap(46, 56); run(200);
+    tap(240, 230); run(200); save(out, "141_link_tables");       // chạm ô ba thông số -> bảng chi tiết (13 ô)
+    check(page() == App::P_LINK && S.app->linkTab() == App::LT_TABLES, "cham o thong so -> bang chi tiet");
+    tap(240, 291); run(200);
     check(page() == App::P_LINK && S.app->linkTab() == App::LT_OVER, "tab Tong quan");
     // V1.1: trang ECU chỉ còn Tổng quan + Chi tiết; ô "Chẩn đoán lỗi" ở màn chính mở thẳng tab Chi tiết khi đã nối ECU
     press(true); check(page() == App::P_HOME, "giu nut -> man chinh");

@@ -6,7 +6,16 @@ Nhánh làm việc từ 20/12: **`V1.1`** (V1 đóng băng ở commit a0d8c17, t
 **MỚI (2026-12-22): đọc mục "Phiên 20–22/12 (V1.1)" ngay dưới đây TRƯỚC** (cập nhật phần mềm cho khách, bỏ LittleFS, dò ECU tự lặp, thương hiệu ỐC, điều tra đánh thức chập chờn).
 **(2026-12-19): đọc mục "Phiên 2026-12-19" ngay dưới đây TRƯỚC**, rồi mới tới 2026-12-18 (màn hình dọc, Cài đặt mới, flash 4 MB, đèn nền, giờ SNTP).
 
-## Phiên 20–22/12 (V1.1, mới nhất)
+## Phiên 23/12 — giao diện mới trên nhánh `home-teal` (MỚI NHẤT, đọc trước)
+**Công cụ, cách vẽ, web mô phỏng: đọc `docs/20_giao_dien_va_cong_cu.md`.** Công việc nằm trên nhánh **`home-teal`** (tách từ `setup-platformio`), **chưa gộp vào nhánh mặc định**, người dùng chưa duyệt hết.
+- Làm xong (xem được ở mô phỏng http://127.0.0.1:8090/ sau `build_sim.sh native` + `node tools/ui_preview/serve.mjs`): **Trang chủ, Kết nối ECU, Cài đặt, Thiết bị & kết nối** theo ảnh thiết kế + ảnh nền 480×320 do người dùng đưa; **hai tông màu** (Ngọc / Xanh) chọn ở Cài đặt → Màn hình → Màu giao diện (`cfg.light`); ô "Đọc ECU" trang chủ đã bỏ tô sáng theo yêu cầu.
+- Kiểm: mô phỏng `SIM CHECK OK (0 loi)` ở cả hai tông (`SIM_TINT=1`); build `esp32s3` (flash **98,6 %**, còn ~28 KB; RAM 37 %), `headless` và `hwtest` đạt; `make -C tools/pc_tests test` 374/375 (vẫn là ca cũ "CONFIDENT sai" 4/600).
+- **Chưa làm / chưa kiểm**: build `release` (lần chạy bị hỏng do lỡ chạy hai `pio` cùng lúc: chạy lại riêng một mình); **chưa chạy trên board thật** (tốc độ giải mã JPEG, kéo thanh độ sáng có giật không, màu thật); chưa cập nhật README; chưa áp phong cách mới cho trang Số liệu/Đọc ECU (chúng chỉ đổi màu theo tông).
+- Thay đổi hành vi cần biết: nhãn không dùng bị tự bỏ khi sinh `assets.h` (tiết kiệm ~54 KB); trang Cài đặt đổi tab/nút theo bố cục mới nên **kịch bản `sim_shot.cpp` bấm theo toạ độ mới**; thanh quay lại của trang Kết nối là logo ở góc trên trái.
+- Việc kế tiếp: (1) người dùng xem lại hai tông và góp ý; (2) `pio run -e release`; (3) nạp thử board, đo độ trễ; (4) khi duyệt thì gộp `home-teal` vào `setup-platformio` / nhánh mặc định; (5) cập nhật README.
+- Máy này còn một tệp rỗng `tmp_edit.py` ở thư mục gốc của Git Bash (tạo nhầm khi thử shell, ngoài repo, xóa tay được).
+
+## Phiên 20–22/12 (V1.1)
 Người dùng nói bằng **tiếng Việt, rất thẳng, ghét "màu mè"/neon, chỉ chấp nhận kết quả đã kiểm**: chụp ảnh mô phỏng xem TRƯỚC khi nạp giao diện; nạp mà chưa xem là lỗi nặng.
 Mọi thứ dưới đây **build được và qua test PC nhưng CHƯA chạy trên board thật** (board lúc cuối phiên không cắm USB, không trên WiFi).
 
