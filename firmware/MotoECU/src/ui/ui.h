@@ -502,6 +502,7 @@ class App {
   bool takeBrightnessChanged() { bool r = brightDirty_; brightDirty_ = false; return r; }
   bool takeRotChanged() { bool r = rotDirty_; rotDirty_ = false; return r; }   // đổi chiều màn hình: .ino đặt lại rotation + hiệu chuẩn
   int settingsCat() const { return cat_; }
+  int linkTab() const { return ltab_; }   // cho bộ kiểm tra mô phỏng
   // tâm của vùng bấm (hành động, tham số) đang có trên màn: để kịch bản mô phỏng bấm đúng nút mà không ghi cứng tọa độ
   bool hitPos(int act, int arg, int& x, int& y) const {
     for (int i = 0; i < nh_; i++)
