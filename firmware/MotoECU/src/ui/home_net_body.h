@@ -80,7 +80,7 @@
     h = h * 31u + cfg.hintModel;
     h = h * 31u + (uint32_t)(net_.present + net_.ble * 2 + net_.wifi * 4 + net_.usb * 16 + net_.wifiState * 64);
     h = h * 31u + (link_.present ? link_.state : 0) * 7u;
-    h = h * 31u + (nudgeVisible() ? 1u : 0u) + (sheetVisible() ? 2u : 0u);
+    h = h * 31u + (nudgeVisible() ? 1u : 0u) + (sheetVisible() ? 2u : 0u) + (noticeVisible() ? 4u : 0u);
     return h;
   }
   uint32_t netSig() const {
@@ -259,6 +259,19 @@
     labelAt(g_, assets::L_NG_TEXT, 46, 54, col::TEXT, col::CARD_TOP);
     pillBtn({292, 90, 92, 32}, assets::L_NG_CONNECT, col::ACCENT, col::ACCENT, col::ON_ACCENT, A_NUDGE_GO);
     pillBtn({392, 90, 72, 32}, assets::L_NG_LATER, col::CARD_TOP, col::BORDER, col::TEXT, A_NUDGE_LATER);
+  }
+  // thông báo bản cập nhật đã tải sẵn: thanh trên cùng màn hình chính, [Cập nhật] mở trang Cập nhật và cài ngay, [Để sau] ẩn thông báo
+  void drawNotice() {
+    using namespace draw;
+    Rect c = {8, 44, 464, 84};
+    g_->fillRoundRect(c.x, c.y, c.w, c.h, 13, col::CARD_TOP);
+    g_->drawRoundRect(c.x, c.y, c.w, c.h, 13, col::GOOD);
+    addHit(c, A_NONE);
+    iconAt(g_, assets::I_UPDATE, 16, 54, col::GOOD, col::CARD_TOP);
+    labelAt(g_, assets::L_NTC_TEXT, 46, 52, col::TEXT, col::CARD_TOP);
+    if (upd_.next[0]) ascii(g_, assets::ASC_M, upd_.next, c.x + c.w - 12 - 70, 54, col::GOOD, col::CARD_TOP);
+    pillBtn({292, 90, 92, 32}, assets::L_NTC_GO, col::ACCENT, col::ACCENT, col::ON_ACCENT, A_NTC_GO);
+    pillBtn({392, 90, 72, 32}, assets::L_NG_LATER, col::CARD_TOP, col::BORDER, col::TEXT, A_NTC_LATER);
   }
   // màn hình cam kết dữ liệu: MỘT câu cam kết; chi tiết 5 loại dữ liệu chỉ mở khi bấm. Ô tick mặc định không tick;
   // "Kết nối & đóng góp" chỉ bấm được khi đã tick.
@@ -482,6 +495,14 @@
         gotoPage(P_HOME);
         return true;
       case A_NUDGE_LATER: nudgeOff_ = true; needFull_ = true; return true;
+      case A_NTC_GO:
+        if (nupdq_ < 4) updq_[nupdq_++] = UQ_INSTALL;
+        navTo(P_SET); cat_ = C_UPD; needFull_ = true;
+        return true;
+      case A_NTC_LATER:
+        if (nupdq_ < 4) updq_[nupdq_++] = UQ_LATER;
+        needFull_ = true;
+        return true;
       case A_NUDGE_GO: consentTick_ = (cfg.consent == 2); consentMore_ = false; navTo(P_CONSENT); return true;
       case A_CONSENT_TICK: consentTick_ = !consentTick_; needFull_ = true; return true;
       case A_CONSENT_GO:

@@ -182,6 +182,9 @@ static bool logEnd(void*) {
   return true;
 }
 
+// Tải ngầm bản cập nhật chỉ khi ECU không được dùng (không dò, không kết nối, không chạy kiểm bench).
+static bool canBackgroundUpdate() { return !g_ecuWanted && !g_ecuHold && !g_benchBusy; }
+
 // Cập nhật phần mềm (Cài đặt → Cập nhật): trạng thái sang giao diện, yêu cầu từ giao diện sang bộ cập nhật.
 static void updateUiTick(uint32_t now) {
   for (uint8_t q = app->takeUpdReq(); q != ui::UQ_NONE; q = app->takeUpdReq()) moto::updatePost((moto::UpdReq)q);
@@ -194,6 +197,7 @@ static void updateUiTick(uint32_t now) {
   ui::UpdInfo ui_;
   ui_.present = true;
   ui_.state = st.state; ui_.src = st.src; ui_.err = st.err; ui_.pct = st.pct;
+  ui_.autoOn = st.autoOn; ui_.notice = st.notice;
   strlcpy(ui_.cur, st.cur, sizeof ui_.cur);
   strlcpy(ui_.next, st.next, sizeof ui_.next);
   app->feedUpd(ui_);
@@ -686,7 +690,7 @@ void setup() {
     moto::storageBegin(si);
   }
   {
-    moto::UpdHooks uh = {onOtaStart, sdBusEnter, sdBusLeave, kFwVersion};
+    moto::UpdHooks uh = {onOtaStart, sdBusEnter, sdBusLeave, kFwVersion, canBackgroundUpdate};
     moto::updateInit(uh);
   }
   g_stv.present = moto::storageStore() != nullptr;   // chưa đọc lần nào: giao diện hiện "đang đọc"

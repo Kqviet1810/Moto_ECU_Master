@@ -93,7 +93,7 @@ bool FwInstaller::feed(const uint8_t* d, size_t n) {
   return true;
 }
 
-bool FwInstaller::finish() {
+bool FwInstaller::finish(bool activate) {
   if (err_ != IE_NONE) return false;
   if (!hdrOk_ || !open_ || written_ != hdr_.imageSize) return fail(IE_SIZE);   // thiếu dữ liệu
   uint8_t dig[32];
@@ -102,9 +102,34 @@ bool FwInstaller::finish() {
   uint8_t diff = 0;
   for (int i = 0; i < 32; i++) diff |= (uint8_t)(dig[i] ^ hdr_.sha[i]);
   if (diff) { open_ = true; return fail(IE_HASH); }   // open_ để fail() hủy lượt ghi
+  const esp_partition_t* target = esp_ota_get_next_update_partition(nullptr);   // khe vừa ghi (trước khi Update.end đổi khe khởi động)
+  const esp_partition_t* running = esp_ota_get_running_partition();
   if (!Update.end(true)) { open_ = false; err_ = IE_FLASH; return false; }
   open_ = false;
+  if (target) strlcpy(stagedLabel_, target->label, sizeof stagedLabel_);
+  if (!activate) {
+    // Update.end đã đặt khe mới làm khe khởi động: đặt lại khe đang chạy. Mất điện đúng lúc này thì máy lên bản mới (đã kiểm đủ chữ ký + SHA-256).
+    if (running) esp_ota_set_boot_partition(running);
+    return true;
+  }
   devMarkUpdatePending();   // bản mới phải chạy ổn 30 s, nếu không máy tự quay về bản cũ
+  return true;
+}
+
+bool FwInstaller::stagedLooksValid(const char* label) {
+  if (!label || !label[0]) return false;
+  const esp_partition_t* p = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, label);
+  const esp_partition_t* run = esp_ota_get_running_partition();
+  if (!p || (run && p->address == run->address)) return false;
+  uint8_t b = 0;
+  return esp_partition_read(p, 0, &b, 1) == ESP_OK && b == 0xE9;   // ảnh ESP32 bắt đầu bằng 0xE9
+}
+
+bool FwInstaller::activateStaged(const char* label) {
+  if (!stagedLooksValid(label)) return false;
+  const esp_partition_t* p = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, label);
+  if (esp_ota_set_boot_partition(p) != ESP_OK) return false;
+  devMarkUpdatePending();
   return true;
 }
 

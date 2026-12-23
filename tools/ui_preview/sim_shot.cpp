@@ -270,6 +270,37 @@ int main(int argc, char** argv) {
     press(true); tap(341, 232); save(out, "145_settings");
     check(page() == App::P_SET, "giu nut -> man chinh -> o Cai dat");
   }
+  {   // ---- tự kiểm tra + tải ngầm: thông báo ở màn chính, trang Cập nhật ở các trạng thái mới ----
+    sim_init(g_now); S.app->sanitize();
+    S.app->afterReboot(); run(3300);
+    auto setUpd = [&](uint8_t st, uint8_t pct, uint8_t notice) {
+      S.upd.present = true; S.upd.state = st; S.upd.pct = pct; S.upd.notice = notice; S.upd.autoOn = 1;
+      strcpy(S.upd.cur, "1.1.0"); strcpy(S.upd.next, st == ui::UU_IDLE ? "" : "1.2.0");
+      run(300);
+    };
+    int hx, hy;
+    check(!S.app->hitPos(App::A_NTC_GO, 0, hx, hy), "chua co ban tai san -> khong co thong bao");
+    setUpd(ui::UU_READY, 100, 1); save(out, "150_home_notice");
+    check(S.app->hitPos(App::A_NTC_GO, 0, hx, hy) && S.app->hitPos(App::A_NTC_LATER, 0, hx, hy), "da tai xong -> man chinh hien thong bao co 2 nut");
+    tapAct(App::A_NTC_LATER);
+    check(S.app->takeUpdReq() == ui::UQ_LATER, "De sau -> gui UQ_LATER");
+    setUpd(ui::UU_READY, 100, 0);
+    check(!S.app->hitPos(App::A_NTC_GO, 0, hx, hy), "bam De sau -> thong bao bien mat");
+    setUpd(ui::UU_READY, 100, 1);
+    tapAct(App::A_NTC_GO);
+    check(page() == App::P_SET && S.app->settingsCat() == App::C_UPD && S.app->takeUpdReq() == ui::UQ_INSTALL, "Cap nhat tren thong bao -> trang Cap nhat + gui UQ_INSTALL");
+    save(out, "151_upd_ready");
+    check(S.app->hitPos(App::A_UPD, ui::UQ_INSTALL, hx, hy) && S.app->hitPos(App::A_UPD, ui::UQ_LATER, hx, hy), "trang Cap nhat (san sang): nut Cap nhat ngay + De sau");
+    setUpd(ui::UU_BGLOAD, 42, 0); save(out, "152_upd_bgload");
+    tapAct(App::A_UPD, ui::UQ_CANCEL);
+    check(S.app->takeUpdReq() == ui::UQ_CANCEL, "dang tai ngam -> nut Huy gui UQ_CANCEL");
+    setUpd(ui::UU_IDLE, 0, 0); save(out, "153_upd_idle_auto");
+    tapAct(App::A_UPD, ui::UQ_AUTO_OFF);
+    check(S.app->takeUpdReq() == ui::UQ_AUTO_OFF, "cong tac tu kiem tra: tat -> UQ_AUTO_OFF");
+    S.upd.autoOn = 0; run(300); save(out, "154_upd_idle_auto_off");
+    tapAct(App::A_UPD, ui::UQ_AUTO_ON);
+    check(S.app->takeUpdReq() == ui::UQ_AUTO_ON, "cong tac tu kiem tra: bat -> UQ_AUTO_ON");
+  }
   printf("%s (%d loi)\n", fails ? "SIM CHECK FAIL" : "SIM CHECK OK", fails);
   return fails ? 1 : 0;
 }

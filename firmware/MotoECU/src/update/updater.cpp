@@ -2,6 +2,7 @@
 #include "updater.h"
 #include <Arduino.h>
 #include <HTTPClient.h>
+#include <Preferences.h>
 #include <SD.h>
 #include <SPI.h>
 #include <WiFiClientSecure.h>
@@ -28,8 +29,31 @@ static TaskHandle_t g_task = nullptr;
 static bool g_hooked = false;
 static uint32_t g_doneAt = 0, g_sdPos = 0;
 static uint32_t g_sdTotal = 0;
+// ---- tự kiểm tra + tải ngầm ----
+static const uint32_t kBgFirstMs = 90UL * 1000;             // lần đầu sau khi bật máy
+static const uint32_t kBgEveryMs = 6UL * 3600 * 1000;       // hỏi lại mỗi 6 giờ
+static const uint32_t kBgRetryMs = 30UL * 60 * 1000;        // lỗi mạng giữa chừng: thử lại sau 30 phút
+static const uint32_t kBgCancelMs = 24UL * 3600 * 1000;     // người dùng bấm Hủy: để yên 24 giờ
+static bool g_auto = true, g_bg = false, g_notice = false;
+static uint32_t g_bgNextAt = 0, g_gateAt = 0, g_stagedVer = 0;
+static char g_stagedLabel[17];
+static void prefSave(const char* key, uint32_t v) { Preferences p; if (p.begin("upd", false)) { p.putUInt(key, v); p.end(); } }
+static void stagedClear() {
+  g_stagedVer = 0; g_stagedLabel[0] = 0;
+  Preferences p;
+  if (p.begin("upd", false)) { p.putUInt("stg", 0); p.putString("stl", ""); p.end(); }
+}
 
 static void setErr(UpdErr e) { g_err = e; g_state = US_ERROR; }
+// lỗi trong luồng WiFi: tải ngầm thì im lặng (về IDLE, thử lại sau), người dùng bấm tay thì báo lỗi
+static void tfail(UpdErr e, uint32_t retryMs = kBgRetryMs) {
+  if (g_bg) {
+    console().printf("[UPD] tai ngam loi %d, thu lai sau\n", (int)e);
+    g_pct = 0; g_state = US_IDLE; g_bgNextAt = millis() + retryMs;
+  } else {
+    setErr(e);
+  }
+}
 static UpdErr fromInst(FwInstaller::Err e) {
   switch (e) {
     case FwInstaller::IE_FORMAT: return UE_FORMAT;
@@ -52,6 +76,21 @@ void updateInit(const UpdHooks& h) {
   g_curVer = fwpkg::parseVersion(h.fw);
   fwpkg::versionStr(g_curVer, g_cur, sizeof g_cur);
   g_next[0] = 0;
+  Preferences p;
+  if (p.begin("upd", false)) {
+    g_auto = p.getUInt("auto", 1) != 0;
+    g_stagedVer = p.getUInt("stg", 0);
+    p.getString("stl", g_stagedLabel, sizeof g_stagedLabel);
+    p.end();
+  }
+  // bản đã tải sẵn từ lần bật trước: còn nằm ở khe kia và mới hơn bản đang chạy thì báo lại
+  if (g_stagedVer > g_curVer && FwInstaller::stagedLooksValid(g_stagedLabel)) {
+    fwpkg::versionStr(g_stagedVer, g_next, sizeof g_next);
+    g_src = USRC_WIFI; g_notice = true; g_state = US_READY;
+  } else if (g_stagedVer) {
+    stagedClear();
+  }
+  g_bgNextAt = millis() + kBgFirstMs;
 }
 
 void updatePost(UpdReq r) { g_req = r; }
@@ -62,6 +101,8 @@ void updateGet(UpdStatus& s) {
   s.src = g_src;
   s.err = g_err;
   s.pct = g_pct;
+  s.autoOn = g_auto;
+  s.notice = g_notice && g_state == US_READY;
   strlcpy(s.cur, g_cur, sizeof s.cur);
   strlcpy(s.next, g_next, sizeof s.next);
 }
@@ -82,51 +123,68 @@ static bool httpOpen(HTTPClient& http, WiFiClientSecure& cli, const char* url) {
   return http.begin(cli, url);
 }
 
+static void wifiInstall();
 static void wifiCheck() {
-  if (!wifiUp()) { setErr(UE_NO_WIFI); return; }
-  if (ESP.getMaxAllocHeap() < 48 * 1024) { setErr(UE_MEM); return; }
+  if (!wifiUp()) { tfail(UE_NO_WIFI); return; }
+  if (ESP.getMaxAllocHeap() < 48 * 1024) { tfail(UE_MEM); return; }
   WiFiClientSecure cli;
   HTTPClient http;
   char url[160];
   snprintf(url, sizeof url, "%slatest.json", kBase);
-  if (!httpOpen(http, cli, url)) { setErr(UE_NET); return; }
+  if (!httpOpen(http, cli, url)) { tfail(UE_NET); return; }
   int code = http.GET();
-  if (code != 200) { console().printf("[UPD] latest.json: HTTP %d\n", code); http.end(); setErr(UE_NET); return; }
+  if (code != 200) { console().printf("[UPD] latest.json: HTTP %d\n", code); http.end(); tfail(UE_NET); return; }
   String body = http.getString();
   http.end();
-  if (body.length() == 0 || body.length() > 2048) { setErr(UE_NET); return; }
+  if (body.length() == 0 || body.length() > 2048) { tfail(UE_NET); return; }
   char ver[16], file[56];
   if (!fwpkg::jsonGet(body.c_str(), "version", ver, sizeof ver) || !fwpkg::jsonGet(body.c_str(), "file", file, sizeof file) ||
       !fwpkg::safeFileName(file)) {
-    setErr(UE_FORMAT);
+    tfail(UE_FORMAT);
     return;
   }
   g_nextVer = fwpkg::parseVersion(ver);
-  if (g_nextVer == 0) { setErr(UE_FORMAT); return; }
+  if (g_nextVer == 0) { tfail(UE_FORMAT); return; }
   fwpkg::versionStr(g_nextVer, g_next, sizeof g_next);
   strlcpy(g_file, file, sizeof g_file);
   console().printf("[UPD] may chu bao ban %s (dang chay %s)\n", g_next, g_cur);
+  if (g_bg) {   // tải ngầm: đã mới nhất thì im lặng; có bản mới thì tải luôn
+    if (g_nextVer > g_curVer) { g_pct = 0; wifiInstall(); }
+    else { g_next[0] = 0; g_pct = 0; g_state = US_IDLE; g_bgNextAt = millis() + kBgEveryMs; }
+    return;
+  }
   g_state = g_nextVer > g_curVer ? US_AVAILABLE : US_UPTODATE;
 }
 
 static void wifiInstall() {
-  if (!wifiUp()) { setErr(UE_NO_WIFI); return; }
-  if (ESP.getMaxAllocHeap() < 48 * 1024) { setErr(UE_MEM); return; }
+  if (!wifiUp()) { tfail(UE_NO_WIFI); return; }
+  if (ESP.getMaxAllocHeap() < 48 * 1024) { tfail(UE_MEM); return; }
   WiFiClientSecure cli;
   HTTPClient http;
   char url[200];
   snprintf(url, sizeof url, "%s%s", kBase, g_file);
-  if (!httpOpen(http, cli, url)) { setErr(UE_NET); return; }
+  if (!httpOpen(http, cli, url)) { tfail(UE_NET); return; }
   int code = http.GET();
-  if (code != 200) { console().printf("[UPD] tai goi: HTTP %d\n", code); http.end(); setErr(UE_NET); return; }
+  if (code != 200) { console().printf("[UPD] tai goi: HTTP %d\n", code); http.end(); tfail(UE_NET); return; }
   const int len = http.getSize();
+  if (g_bg) stagedClear();   // khe kia sắp bị ghi đè: bản tải sẵn cũ (nếu có) không còn dùng được
   g_inst.begin(g_curVer, false);
-  beforeFlashOnce();
+  if (!g_bg) beforeFlashOnce();   // tải ngầm chỉ chạy khi ECU không kết nối, không cần ngắt
   static uint8_t buf[2048];
   WiFiClient* st = http.getStreamPtr();
   uint32_t got = 0, lastData = millis();
   bool ok = true;
   while (ok) {
+    if (g_bg) {   // dừng êm: người dùng Hủy, ECU bắt đầu kết nối, hoặc mất WiFi
+      const bool cancel = g_req == UR_CANCEL;
+      if (cancel || (g_h.canBackground && !g_h.canBackground()) || !wifiUp()) {
+        g_inst.abort(); http.end();
+        if (cancel) g_req = UR_NONE;
+        g_pct = 0; g_state = US_IDLE; g_bgNextAt = millis() + (cancel ? kBgCancelMs : kBgRetryMs);
+        console().println("[UPD] dung tai ngam");
+        return;
+      }
+    }
     if (g_req == UR_CANCEL) { g_inst.abort(); http.end(); g_req = UR_NONE; g_state = US_IDLE; g_pct = 0; return; }
     size_t av = st->available();
     if (av) {
@@ -139,15 +197,24 @@ static void wifiInstall() {
       if (ok && g_inst.headerOk() && g_inst.written() == g_inst.imageSize()) break;   // đủ ảnh
     } else {
       if (!st->connected() && !st->available()) break;
-      if (millis() - lastData > 15000) { http.end(); g_inst.abort(); setErr(UE_NET); return; }
+      if (millis() - lastData > 15000) { http.end(); g_inst.abort(); tfail(UE_NET); return; }
       vTaskDelay(pdMS_TO_TICKS(5));
     }
   }
   http.end();
   (void)len; (void)got;
-  if (!ok) { setErr(fromInst(g_inst.err())); return; }
-  if (!g_inst.finish()) { setErr(fromInst(g_inst.err())); return; }
+  if (!ok) { tfail(fromInst(g_inst.err())); return; }
+  if (!g_inst.finish(!g_bg)) { tfail(fromInst(g_inst.err())); return; }
   g_pct = 100;
+  if (g_bg) {   // đã ghi và kiểm đủ vào khe kia, CHƯA chuyển khe khởi động: chờ người dùng bấm Cập nhật
+    strlcpy(g_stagedLabel, g_inst.stagedLabel(), sizeof g_stagedLabel);
+    g_stagedVer = g_nextVer;
+    { Preferences p; if (p.begin("upd", false)) { p.putUInt("stg", g_stagedVer); p.putString("stl", g_stagedLabel); p.end(); } }
+    g_notice = true;
+    console().printf("[UPD] da tai xong ban %s (khe %s), cho nguoi dung dong y\n", g_next, g_stagedLabel);
+    g_state = US_READY;
+    return;
+  }
   g_doneAt = millis();
   g_state = US_DONE;
 }
@@ -156,13 +223,18 @@ static void wifiTask(void* arg) {
   const uint8_t what = (uint8_t)(uintptr_t)arg;
   if (what == UR_CHECK_WIFI) wifiCheck();
   else wifiInstall();
+  g_bg = false;
   g_task = nullptr;
   vTaskDelete(nullptr);
 }
 
-static void startTask(UpdReq what) {
+static void startTask(UpdReq what, bool bg = false) {
   if (g_task) return;
-  if (xTaskCreate(wifiTask, "upd", 12288, (void*)(uintptr_t)what, 1, &g_task) != pdPASS) { g_task = nullptr; setErr(UE_MEM); }
+  g_bg = bg;
+  if (xTaskCreate(wifiTask, "upd", 12288, (void*)(uintptr_t)what, 1, &g_task) != pdPASS) {
+    g_task = nullptr; g_bg = false;
+    if (bg) { g_state = US_IDLE; g_bgNextAt = millis() + kBgRetryMs; } else setErr(UE_MEM);
+  }
 }
 
 // ------------------------------------------------------------------ thẻ SD (từng bước trong loop) ----------
@@ -250,12 +322,12 @@ void updateTick(uint32_t now) {
     g_req = UR_NONE;
     switch (r) {
       case UR_CHECK_WIFI:
-        if (g_state == US_INSTALLING || g_task) break;
+        if (g_state == US_INSTALLING || g_state == US_READY || g_task) break;
         g_src = USRC_WIFI; g_err = UE_NONE; g_pct = 0; g_next[0] = 0; g_state = US_CHECKING;
         startTask(UR_CHECK_WIFI);
         break;
       case UR_SCAN_SD:
-        if (g_state == US_INSTALLING || g_task) break;
+        if (g_state == US_INSTALLING || g_state == US_READY || g_task) break;
         g_src = USRC_SD; g_err = UE_NONE; g_pct = 0; g_next[0] = 0; g_state = US_CHECKING;
         {
           UpdErr e = sdScan();
@@ -264,6 +336,15 @@ void updateTick(uint32_t now) {
         }
         break;
       case UR_INSTALL:
+        if (g_state == US_READY) {   // đã tải sẵn: chỉ còn chuyển khe khởi động rồi khởi động lại
+          beforeFlashOnce();
+          if (FwInstaller::activateStaged(g_stagedLabel)) {
+            stagedClear(); g_pct = 100; g_doneAt = now; g_notice = false; g_state = US_DONE;
+          } else {   // khe không còn hợp lệ: bỏ, lần kiểm tra sau sẽ tải lại
+            stagedClear(); g_notice = false; g_next[0] = 0; g_state = US_IDLE; g_bgNextAt = now + 5000;
+          }
+          break;
+        }
         if (g_state != US_AVAILABLE) break;
         g_pct = 0;
         g_err = UE_NONE;
@@ -275,8 +356,15 @@ void updateTick(uint32_t now) {
           beforeFlashOnce();
         }
         break;
+      case UR_LATER: g_notice = false; break;
+      case UR_AUTO_ON:
+      case UR_AUTO_OFF:
+        g_auto = (r == UR_AUTO_ON);
+        prefSave("auto", g_auto ? 1 : 0);
+        if (g_auto) g_bgNextAt = now + 5000;   // vừa bật: kiểm tra sớm
+        break;
       case UR_CLOSE:
-        if (g_state != US_INSTALLING && g_state != US_DONE && !g_task) { g_state = US_IDLE; g_src = USRC_NONE; g_err = UE_NONE; g_pct = 0; }
+        if (g_state != US_INSTALLING && g_state != US_DONE && g_state != US_READY && !g_task) { g_state = US_IDLE; g_src = USRC_NONE; g_err = UE_NONE; g_pct = 0; }
         break;
       default: break;
     }
@@ -289,6 +377,14 @@ void updateTick(uint32_t now) {
     if (!sdStep() && g_state == US_INSTALLING) {
       if (g_inst.finish()) { g_pct = 100; g_doneAt = now; g_state = US_DONE; }
       else setErr(fromInst(g_inst.err()));
+    }
+  }
+  // tự kiểm tra: đang rảnh (IDLE), có WiFi nhà, ECU không kết nối, đủ bộ nhớ cho TLS → tải ngầm
+  if (g_auto && g_state == US_IDLE && !g_task && (int32_t)(now - g_bgNextAt) >= 0 && (int32_t)(now - g_gateAt) >= 0) {
+    g_gateAt = now + 5000;
+    if (wifiUp() && (!g_h.canBackground || g_h.canBackground()) && ESP.getMaxAllocHeap() >= 48 * 1024) {
+      g_src = USRC_WIFI; g_err = UE_NONE; g_pct = 0; g_next[0] = 0; g_state = US_BGLOAD;
+      startTask(UR_CHECK_WIFI, true);
     }
   }
   if (g_state == US_DONE && now - g_doneAt > 2500) {

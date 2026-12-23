@@ -113,11 +113,13 @@ struct NetInfo {
 };
 
 // ---- Cập nhật phần mềm: bản chụp trạng thái (số trùng moto::UpdState/UpdSrc/UpdErr trong update/updater.h) ----
-enum UpdUiState : uint8_t { UU_IDLE, UU_CHECKING, UU_UPTODATE, UU_AVAILABLE, UU_INSTALLING, UU_DONE, UU_ERROR };
-enum UpdUiReq : uint8_t { UQ_NONE, UQ_CHECK_WIFI, UQ_SCAN_SD, UQ_INSTALL, UQ_CANCEL, UQ_CLOSE };   // trùng moto::UpdReq
+enum UpdUiState : uint8_t { UU_IDLE, UU_CHECKING, UU_UPTODATE, UU_AVAILABLE, UU_INSTALLING, UU_DONE, UU_ERROR, UU_READY, UU_BGLOAD };   // READY: đã tải ngầm xong, chờ người dùng bấm; BGLOAD: đang tải ngầm
+enum UpdUiReq : uint8_t { UQ_NONE, UQ_CHECK_WIFI, UQ_SCAN_SD, UQ_INSTALL, UQ_CANCEL, UQ_CLOSE, UQ_AUTO_ON, UQ_AUTO_OFF, UQ_LATER };   // trùng moto::UpdReq
 struct UpdInfo {
   bool present;
   uint8_t state, src, err, pct;
+  uint8_t autoOn;   // công tắc "Tự kiểm tra bản mới"
+  uint8_t notice;   // 1 = còn thông báo "đã tải xong" chưa bấm Để sau
   char cur[12], next[12];
   UpdInfo() { clear(); }
   void clear() { memset(this, 0, sizeof(*this)); }

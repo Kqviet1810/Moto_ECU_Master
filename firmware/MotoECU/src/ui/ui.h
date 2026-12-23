@@ -687,7 +687,7 @@ public:
     A_ST_OPEN, A_ST_BACK, A_ST_PG, A_ST_PIN, A_ST_DEL, A_ST_DELVEH, A_ST_FMT, A_ST_SIM, A_ST_YES, A_ST_NO,
     A_TERMS_OPEN, A_TERMS_PG, A_TERMS_OK, A_NUDGE_GO, A_NUDGE_LATER, A_CONSENT_TICK, A_CONSENT_GO, A_CONSENT_LATER,
     A_THEME, A_RESET_ASK, A_RESET_YES, A_RESET_NO, A_SHEET_READ, A_CONSENT_MORE, A_CONSENT_MORE_OK,
-    A_ROT, A_PORT, A_M_READ, A_M_DTC, A_M_LIVE, A_HOMEGO, A_DTC_INFO, A_DTC_CLOSE, A_UPD
+    A_ROT, A_PORT, A_M_READ, A_M_DTC, A_M_LIVE, A_HOMEGO, A_DTC_INFO, A_DTC_CLOSE, A_UPD, A_NTC_GO, A_NTC_LATER
   };
 private:
   struct Hit {
@@ -722,6 +722,8 @@ private:
     return !(link_.present && (link_.state == LS_CONNECTED || link_.state == LS_PROBING));
   }
   bool nudgeVisible() const { return nudgeLatch_; }
+  // thông báo "đã tải xong bản mới": chỉ ở màn hình chính, hiện ngay (không đợi nhàn rỗi), mất khi bấm Để sau
+  bool noticeVisible() const { return upd_.present && upd_.state == UU_READY && upd_.notice && page_ == P_HOME && !sheetVisible(); }
   bool sheetVisible() const { return sheetLatch_; }
   bool nudgeLatch_ = false;
   int pressSlot_ = -1;
@@ -884,7 +886,8 @@ private:
   uint32_t updDrawnSig_ = 0;
   uint32_t updSig() const {
     return ((uint32_t)upd_.state) | ((uint32_t)upd_.err << 4) | ((uint32_t)upd_.pct << 8) | ((uint32_t)upd_.src << 16) |
-           (net_.wifiState == NWS_OK ? 1u << 20 : 0u) | (upd_.next[0] ? 1u << 21 : 0u) | (upd_.cur[0] ? 1u << 22 : 0u);
+           (net_.wifiState == NWS_OK ? 1u << 20 : 0u) | (upd_.next[0] ? 1u << 21 : 0u) | (upd_.cur[0] ? 1u << 22 : 0u) |
+           (upd_.autoOn ? 1u << 23 : 0u) | (upd_.notice ? 1u << 24 : 0u);
   }
   uint32_t clkSigDrawn_ = 0;
   uint32_t clkSig() const { return (net_.wifiState == NWS_OK ? 1u : 0u) + (wallMin_ >= 0 ? 2u : 0u) + (cfg.showClock ? 4u : 0u); }

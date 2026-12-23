@@ -13,7 +13,9 @@ enum UpdState : uint8_t {
   US_AVAILABLE,    // có bản mới, chờ người dùng đồng ý
   US_INSTALLING,   // đang tải/ghi (không được tắt nguồn)
   US_DONE,         // đã ghi xong, sắp khởi động lại
-  US_ERROR
+  US_ERROR,
+  US_READY,        // đã tải ngầm xong và kiểm đủ, nằm sẵn ở khe còn lại, chờ người dùng bấm Cập nhật
+  US_BGLOAD        // đang tải ngầm (không chặn gì; Hủy hoặc ECU kết nối thì dừng)
 };
 enum UpdSrc : uint8_t { USRC_NONE = 0, USRC_WIFI, USRC_SD };
 enum UpdErr : uint8_t {
@@ -30,11 +32,13 @@ enum UpdErr : uint8_t {
   UE_HASH,       // tệp hỏng
   UE_MEM         // không đủ bộ nhớ cho kết nối bảo mật
 };
-enum UpdReq : uint8_t { UR_NONE = 0, UR_CHECK_WIFI, UR_SCAN_SD, UR_INSTALL, UR_CANCEL, UR_CLOSE };
+enum UpdReq : uint8_t { UR_NONE = 0, UR_CHECK_WIFI, UR_SCAN_SD, UR_INSTALL, UR_CANCEL, UR_CLOSE, UR_AUTO_ON, UR_AUTO_OFF, UR_LATER };
 
 struct UpdStatus {
   uint8_t state, src, err;
-  uint8_t pct;            // 0..100 khi đang cài
+  uint8_t pct;            // 0..100 khi đang cài / tải ngầm
+  uint8_t autoOn;         // tự kiểm tra bản mới + tải ngầm (lưu trong NVS, mặc định bật)
+  uint8_t notice;         // 1 = đã tải sẵn và chưa bấm Để sau
   char cur[12], next[12]; // "1.1.0"; next rỗng nếu chưa biết
 };
 
@@ -43,6 +47,7 @@ struct UpdHooks {
   void (*sdBusEnter)();    // mượn bus SPI từ màn hình (chung với thẻ SD); trả bằng sdBusLeave
   void (*sdBusLeave)();
   const char* fw;          // kFwVersion
+  bool (*canBackground)(); // false khi đang đọc ECU: không được tải ngầm, đang tải thì dừng (nullptr = luôn được)
 };
 
 void updateInit(const UpdHooks& h);

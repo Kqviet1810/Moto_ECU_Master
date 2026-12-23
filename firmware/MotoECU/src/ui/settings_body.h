@@ -140,9 +140,9 @@
     card({(int16_t)a.x, (int16_t)y, (int16_t)a.w, 56});
     onCard(assets::L_UPD_CUR, a.x + 12, y + 8, col::MUTED);
     ascii(g_, assets::ASC_M, u.cur[0] ? u.cur : "-", a.x + 12, y + 30, col::TEXT, col::CARD);
-    if (u.next[0] && u.state != UU_IDLE && u.state != UU_CHECKING) {
+    if (u.next[0] && u.state != UU_IDLE && u.state != UU_CHECKING && u.state != UU_BGLOAD) {
       onCard(assets::L_UPD_NEW, a.x + a.w / 2 + 12, y + 8, col::MUTED);
-      ascii(g_, assets::ASC_M, u.next, a.x + a.w / 2 + 12, y + 30, u.state == UU_AVAILABLE ? col::GOOD : col::MUTED, col::CARD);
+      ascii(g_, assets::ASC_M, u.next, a.x + a.w / 2 + 12, y + 30, (u.state == UU_AVAILABLE || u.state == UU_READY) ? col::GOOD : col::MUTED, col::CARD);
     }
     y += 64;
     const int bw = a.w;
@@ -161,6 +161,25 @@
         updButton({(int16_t)a.x, (int16_t)(y + 92), (int16_t)bw, 46}, assets::L_UPD_GO, true, UQ_INSTALL);
         updButton({(int16_t)a.x, (int16_t)(y + 146), (int16_t)bw, 40}, assets::L_UPD_CANCEL, false, UQ_CANCEL);
         break;
+      case UU_READY:
+        iconAt(g_, assets::I_CHECK, a.x + a.w / 2 - 10, y + 6, col::GOOD, col::BG);
+        labelC(g_, assets::L_UPD_READY, a.x + a.w / 2, y + 38, col::GOOD, col::BG);
+        labelC(g_, assets::L_UPD_READY_H, a.x + a.w / 2, y + 64, col::DIM, col::BG);
+        updButton({(int16_t)a.x, (int16_t)(y + 92), (int16_t)bw, 46}, assets::L_UPD_GO, true, UQ_INSTALL);
+        updButton({(int16_t)a.x, (int16_t)(y + 146), (int16_t)bw, 40}, assets::L_NG_LATER, false, UQ_LATER);
+        break;
+      case UU_BGLOAD: {
+        labelC(g_, assets::L_UPD_BG, a.x + a.w / 2, y + 22, col::TEXT, col::BG);
+        const int bx = a.x + 8, bwid = a.w - 16, by = y + 62;
+        g_->fillRoundRect(bx, by, bwid, 12, 6, col::TRACK);
+        const int fw = bwid * u.pct / 100;
+        if (fw > 0) g_->fillRoundRect(bx, by, fw < 12 ? 12 : fw, 12, 6, col::ACCENT);
+        char t[8];
+        snprintf(t, sizeof t, "%d%%", u.pct);
+        asciiC(g_, assets::ASC_M, t, a.x + a.w / 2, by + 24, col::TEXT, col::BG);
+        updButton({(int16_t)a.x, (int16_t)(y + 168), (int16_t)bw, 36}, assets::L_UPD_CANCEL, false, UQ_CANCEL);
+        break;
+      }
       case UU_INSTALLING:
       case UU_DONE: {
         const bool done = u.state == UU_DONE;
@@ -184,6 +203,16 @@
       default:   // chưa làm gì: hai nguồn cập nhật
         updChoice({(int16_t)a.x, (int16_t)y, (int16_t)bw, 58}, assets::I_WIFI, assets::L_UPD_B_WIFI, assets::L_UPD_H_WIFI, UQ_CHECK_WIFI);
         updChoice({(int16_t)a.x, (int16_t)(y + 66), (int16_t)bw, 58}, assets::I_SDCARD, assets::L_UPD_B_SD, assets::L_UPD_H_SD, UQ_SCAN_SD);
+        {   // công tắc tự kiểm tra + tải ngầm
+          const Rect r = {(int16_t)a.x, (int16_t)(y + 132), (int16_t)bw, 58};
+          card(r);
+          onCard(assets::L_UPD_AUTO, r.x + 14, r.y + 9, col::TEXT);
+          onCard(assets::L_UPD_AUTO_H, r.x + 14, r.y + 34, col::DIM);
+          const Rect sw = {(int16_t)(r.x + r.w - 66), (int16_t)(r.y + 14), 58, 30};
+          g_->fillRoundRect(sw.x, sw.y, sw.w, sw.h, 15, u.autoOn ? col::ACCENT : col::TRACK);
+          g_->fillCircle(u.autoOn ? sw.x + sw.w - 15 : sw.x + 15, sw.y + 15, 11, u.autoOn ? col::ON_ACCENT : col::MUTED);
+          addHit(r, A_UPD, u.autoOn ? UQ_AUTO_OFF : UQ_AUTO_ON);
+        }
         break;
     }
   }

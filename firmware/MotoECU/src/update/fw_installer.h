@@ -25,7 +25,13 @@ class FwInstaller {
   static Err inspect(const uint8_t* hdr128, uint32_t curVersion, bool allowSame, fwpkg::Header& out);
   void begin(uint32_t curVersion, bool allowSame = false);
   bool feed(const uint8_t* d, size_t n);   // false = lỗi, xem err(); đã tự hủy lượt ghi
-  bool finish();                           // true = đã ghi xong và chuyển khe khởi động; gọi esp_restart() sau đó
+  // true = đã ghi xong và kiểm đủ. activate=true: chuyển khe khởi động (gọi esp_restart() sau đó).
+  // activate=false (tải ngầm): ghi và kiểm xong nhưng KHÔNG chuyển khe; bản đang chạy vẫn là bản khởi động. Nhãn khe: stagedLabel().
+  bool finish(bool activate = true);
+  const char* stagedLabel() const { return stagedLabel_; }
+  // Chuyển khe khởi động sang khe đã tải sẵn (người dùng bấm Cập nhật). false = khe không hợp lệ.
+  static bool activateStaged(const char* label);
+  static bool stagedLooksValid(const char* label);
   void abort();
 
   Err err() const { return err_; }
@@ -44,6 +50,7 @@ class FwInstaller {
   bool hdrOk_ = false, open_ = false, allowSame_ = false;
   uint32_t cur_ = 0, written_ = 0;
   Err err_ = IE_NONE;
+  char stagedLabel_[17] = {0};
   alignas(8) uint8_t shaCtx_[128];   // mbedtls_sha256_context (không lộ header mbedtls ra ngoài)
 };
 

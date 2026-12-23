@@ -99,6 +99,7 @@
     addHit(grow(gearRect(), 8, 6), A_SETTINGS);
     addHit(chipHit(), A_LINK);
     if (nudgeVisible()) { if (portrait_) drawNudgeP(); else drawNudge(); }
+    if (noticeVisible() && !portrait_) drawNotice();
     if (sheetVisible()) { if (portrait_) drawTermsSheetP(); else drawTermsSheet(); }
   }
 
@@ -164,6 +165,7 @@
       case P_HOME:
         if (sheetVisible()) doAct(A_SHEET_READ, 0, now);
         else if (nudgeVisible()) doAct(A_NUDGE_LATER, 0, now);
+        else if (noticeVisible()) doAct(A_NTC_LATER, 0, now);
         else doAct(A_M_READ, 0, now);
         break;
       case P_READ: doAct(A_START, 0, now); break;

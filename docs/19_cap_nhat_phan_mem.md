@@ -11,6 +11,15 @@ Khách tự cập nhật ngay trên màn hình: **Cài đặt → Cập nhật**
 Đang ghi thì màn hình khóa nút Quay lại / đổi mục; có nút Hủy. Xong thì tự khởi động lại.
 ECU được ngắt trước khi ghi (cùng hàm `onOtaStart` với DevLink).
 
+## 1b. Tự kiểm tra và tải ngầm (2026-12-23)
+GitHub không gọi được vào máy (máy nằm sau WiFi nhà), nên **máy tự hỏi GitHub**:
+1. Bật sẵn (công tắc "Tự kiểm tra bản mới" ở Cài đặt → Cập nhật, lưu trong NVS, namespace `upd`). Lần đầu 90 giây sau khi bật máy, rồi mỗi 6 giờ.
+2. Điều kiện: đã vào WiFi nhà, ECU không được dùng (`canBackgroundUpdate()` trong .ino: không dò/không kết nối/không bench), còn ≥ 48 KB khối trống.
+3. Có bản mới thì tải luôn, ghi vào **khe còn lại**, kiểm chữ ký + SHA-256 như bình thường, nhưng **không chuyển khe khởi động** (`FwInstaller::finish(false)` đặt lại khe đang chạy). Lúc này trạng thái `US_READY`; nhãn khe và số bản lưu NVS (`stg`, `stl`) để sau khi tắt máy bật lại vẫn báo.
+4. Màn hình chính hiện thông báo "Đã tải xong bản cập nhật mới" với [Cập nhật] / [Để sau]. [Cập nhật] mở trang Cập nhật và gọi `FwInstaller::activateStaged()` (đặt khe khởi động + đánh dấu chờ xác nhận 30 giây như cài thường), rồi tự khởi động lại.
+5. Đang tải ngầm mà ECU bắt đầu kết nối, mất WiFi, hoặc người dùng bấm Hủy thì dừng êm và hủy phần đã tải; Hủy tay thì để yên 24 giờ. Lỗi mạng: im lặng, thử lại sau 30 phút. **Không bao giờ tự cài hay tự khởi động lại.**
+Tắt công tắc thì máy không hỏi GitHub nữa (vẫn cập nhật tay được). Kiểm tra giao diện: `tools/ui_preview/sim_shot.cpp` (ảnh `150_…`–`154_…`). **Chưa chạy trên board thật.**
+
 ## 2. Cơ chế an toàn
 * **Gói `.ocfw`** = đầu 128 byte + ảnh ứng dụng ESP32 (định dạng ở đầu `tools/release/sign_fw.py` và `src/update/fw_package.h`).
 * **Chữ ký ECDSA P-256 / SHA-256** phủ 64 byte đầu (đã gồm SHA-256 của ảnh). Khóa công khai nằm trong firmware (`src/update/update_pubkey.h`); máy kiểm chữ ký **trước khi tin bất cứ trường nào** của đầu gói.
@@ -51,3 +60,4 @@ Muốn đổi bảng phân vùng lần nữa cũng phải nạp cáp lại, nên
 3. Thử xấu: tệp bị sửa 1 byte (phải báo hỏng/sai chữ ký), tệp cùng số bản (báo không mới hơn), rút thẻ giữa chừng, rút nguồn giữa chừng (máy vẫn lên bản cũ), tệp của chip khác.
 4. WiFi: tạo release thử, kiểm tra, cài; thử khi mất mạng giữa chừng.
 5. Bản mới cố tình hỏng khi khởi động: phải quay về bản cũ sau 3 lần.
+6. Tải ngầm: đặt release mới, đợi máy tự tải (xem log `[UPD]`), kiểm tra thông báo; tắt máy giữa lúc tải xong và chưa bấm: bật lại vẫn báo, vẫn chạy bản cũ; bấm [Cập nhật] → lên bản mới; kết nối ECU giữa lúc tải: phải dừng.

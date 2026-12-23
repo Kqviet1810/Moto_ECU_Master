@@ -255,6 +255,14 @@ EXTRA_LABELS = [
     ("UPD_E_FLASH", ["Lỗi ghi bộ nhớ máy"], 13, "s"),
     ("UPD_E_HASH", ["Tệp bị hỏng, thử tải lại"], 13, "s"),
     ("UPD_E_MEM",  ["Thiếu bộ nhớ, khởi động lại rồi thử"], 13, "s"),
+    # tự kiểm tra và tải ngầm
+    ("UPD_AUTO",   ["Tự kiểm tra bản mới"], 14, "s"),
+    ("UPD_AUTO_H", ["Tải ngầm khi có WiFi, hỏi bạn trước khi cài"], 11, "m"),
+    ("UPD_READY",  ["Đã tải xong, sẵn sàng cập nhật"], 14, "s"),
+    ("UPD_READY_H", ["Đã kiểm tra chữ ký. Cập nhật mất khoảng 10 giây."], 11, "m"),
+    ("UPD_BG",     ["Đang tải ngầm bản mới"], 13, "s"),
+    ("NTC_TEXT",   ["Đã tải xong bản cập nhật mới.", "Bạn muốn cập nhật ngay không?"], 13, "m"),
+    ("NTC_GO",     ["Cập nhật"], 13, "s"),
 ]
 
 EXTRA_ICONS = ["bluetooth", "wifi", "usb", "qr", "plug", "moto", "chip", "info", "backspace", "shift", "eye", "check", "chev", "play", "update", "sdcard"]
