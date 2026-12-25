@@ -107,6 +107,21 @@ LayoutScore scoreOne(const DecodeLayout* L, const FrameSet& fs) {
     if (rel) { r.score -= 15; r.violations++; }
   }
 
+  // Quan hệ vật lý: tốc độ xe bị chặn bởi vòng tua (hộp số/CVT không thể vượt ~50 km/h cho mỗi 1000 vòng/phút).
+  // Máy chết hẳn (rpm<300) mà xe >30 km/h cũng vô lý khi ECU còn trả dữ liệu. Byte ngẫu nhiên hay lọt luật dải
+  // từng tín hiệu riêng lẻ nhưng hiếm khi thoả quan hệ chéo này.
+  {
+    bool bad = false;
+    for (uint8_t i = 0; i < nd; i++) {
+      const SignalValue& rp = ds[i].s[SGN_RPM];
+      const SignalValue& sp = ds[i].s[SGN_SPEED];
+      if (!rp.valid || !sp.valid) continue;
+      if (rp.v < 300.0f) { if (sp.v > 30.0f) bad = true; }
+      else if (sp.v > rp.v * 0.05f + 10.0f) bad = true;
+    }
+    if (bad) { r.score -= 20; r.violations++; }
+  }
+
   // Ổn định theo thời gian (khung cách nhau ~100 ms): ắc quy không thể nhảy loạn; nhiệt độ không đổi 5 °C trong 0,1 s.
   if (nd >= 3) {
     float vmin = 1e9f, vmax = -1e9f;
