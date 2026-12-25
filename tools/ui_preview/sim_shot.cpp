@@ -103,6 +103,10 @@ int main(int argc, char** argv) {
   check(page() == App::P_HOME, "het man chao -> man hinh chinh");
   check(cfg().termsVer == App::TERMS_VER && cfg().light == 0 && cfg().port == 0, "V1.1: khong dieu khoan, chi giao dien toi, chi man hinh ngang");
   const int tint0 = getenv("SIM_TINT") ? atoi(getenv("SIM_TINT")) : 0;   // SIM_TINT=1: chạy cả kịch bản ở tông xanh dương (xem trang Kết nối, Cài đặt ở tông này)
+  // hiệu ứng nhấn: giữ ô "Chẩn đoán lỗi" rồi trượt tay ra ngoài (không mở trang)
+  sim_touch(1, 183, 243); run(200); save(out, "01b_home_press");
+  sim_touch(1, 5, 150); run(100); sim_touch(0, 5, 150); run(200);
+  check(page() == App::P_HOME, "tha tay ngoai o -> o lai man hinh chinh");
   if (tint0) cfg().light = (uint8_t)tint0;
   run(4000); save(out, "01_home");
   check(page() == App::P_HOME && !nudgeShown(), "man hinh chinh: khong hien thanh nhac WiFi");
@@ -155,7 +159,7 @@ int main(int argc, char** argv) {
   tap(45, 17);
 
   // ---- xem thử DEMO (V1.1: không còn nút Dùng thử trên màn hình; mô phỏng bật thẳng cờ DEMO) ----
-  cfg().demo = 1; tap(240, 232);
+  cfg().demo = 1; tap(297, 243);
   check(page() == App::P_DASH && cfg().demo == 1, "DEMO -> o Du lieu thoi gian thuc -> man hinh so lieu");
   run(2000); save(out, "10_dash_demo");
 
@@ -174,7 +178,7 @@ int main(int argc, char** argv) {
   check(page() == App::P_HOME && cfg().demo == 0, "Trang dau -> man hinh chinh, tat DEMO");
 
   // ---- thiết bị và kết nối: đổi cấu hình, nhập WiFi bằng bàn phím, áp dụng ----
-  tap(422, 232);                         // ô Thiết bị & kết nối
+  tap(412, 17);                         // ô Thiết bị & kết nối
   check(page() == App::P_NET, "o Thiet bi & ket noi -> trang Thiet bi va ket noi");
   tapAct(App::A_NTAB, App::NT_LINKS); save(out, "13_net_links");
   tapAct(App::A_N_BLE, 1);
@@ -207,7 +211,7 @@ int main(int argc, char** argv) {
   save(out, "19_home_after");
 
   // WiFi tự phát: áp dụng ngay, có mã QR vào WiFi
-  tap(422, 232); tapAct(App::A_NTAB, App::NT_LINKS); tapAct(App::A_N_WIFI, 1); tapAct(App::A_N_APPLY); run(1000);
+  tap(412, 17); tapAct(App::A_NTAB, App::NT_LINKS); tapAct(App::A_N_WIFI, 1); tapAct(App::A_N_APPLY); run(1000);
   check(page() == App::P_NET && S.net.wifi == ui::NWM_AP && S.net.wifiQr[0], "WiFi tu phat -> ap dung ngay, co ma QR vao WiFi");
   save(out, "22_wifi_ap");
   // Bluetooth cũng áp dụng ngay (ngừng quảng bá + ngắt máy đang nối), không khởi động lại
@@ -219,7 +223,7 @@ int main(int argc, char** argv) {
   tap(45, 17);
 
   // ---- Cài đặt → Màn hình: xoay 180° ----
-  tap(455, 17);
+  tap(411, 243);
   check(page() == App::P_SET && S.app->settingsCat() == App::C_SCREEN, "Cai dat mo ra muc Man hinh");
   save(out, "40_settings_screen");
   tapAct(App::A_ROT, 1);
@@ -231,7 +235,7 @@ int main(int argc, char** argv) {
   check(cfg().light == 1, "chon mau Xanh -> cfg.light=1"); save(out, "41_settings_blue");
   tap(45, 17); run(500); save(out, "42_home_blue");
   check(page() == App::P_HOME, "ve man hinh chinh voi tong xanh duong");
-  tap(455, 17); tapAct(App::A_THEME, tint0); run(200);
+  tap(411, 243); tapAct(App::A_THEME, tint0); run(200);
   check(cfg().light == tint0 && page() == App::P_SET, "chon lai mau ban dau");
   tapAct(App::A_CAT, App::C_SLOTS); run(100);
   check(S.app->settingsCat() == App::C_SLOTS, "muc O hien thi"); save(out, "61_set_slots");
@@ -242,7 +246,7 @@ int main(int argc, char** argv) {
   tapAct(App::A_CAT, App::C_SCREEN); run(100);
   tap(45, 17);
   // chi tiết thông số (từ số liệu DEMO)
-  cfg().demo = 1; tap(240, 232); run(600); save(out, "70_dash_demo");
+  cfg().demo = 1; tap(297, 243); run(600); save(out, "70_dash_demo");
   tap(60, 100); run(600); save(out, "71_detail");
   check(page() == App::P_DETAIL, "cham o so lieu -> trang chi tiet");
   tap(240, 160); run(300);
@@ -275,9 +279,9 @@ int main(int argc, char** argv) {
     check(page() == App::P_LINK && S.app->linkTab() == App::LT_OVER, "tab Tong quan");
     // V1.1: trang ECU chỉ còn Tổng quan + Chi tiết; ô "Chẩn đoán lỗi" ở màn chính mở thẳng tab Chi tiết khi đã nối ECU
     press(true); check(page() == App::P_HOME, "giu nut -> man chinh");
-    tap(148, 232); run(500); save(out, "142_home_diag_tile");
+    tap(183, 243); run(500); save(out, "142_home_diag_tile");
     check(page() == App::P_LINK && S.app->linkTab() == App::LT_TABLES, "o Chan doan loi (da noi ECU) -> trang Ket noi ECU, tab Chi tiet");
-    press(true); tap(341, 232); save(out, "145_settings");
+    press(true); tap(411, 243); save(out, "145_settings");
     check(page() == App::P_SET, "giu nut -> man chinh -> o Cai dat");
   }
   {   // ---- tự kiểm tra + tải ngầm: thông báo ở màn chính, trang Cập nhật ở các trạng thái mới ----

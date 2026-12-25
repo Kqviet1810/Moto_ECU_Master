@@ -72,122 +72,73 @@
       g_->drawFastHLine(cx + gap, y + 7, len, (uint32_t)col::BORDER);
     }
   }
-  // ---- trang chủ 2 tông màu (ht::TH[0] xanh ngọc, ht::TH[1] xanh dương; home_teal_assets.h do gen_home_teal.py sinh) ----
-  // Ảnh nền JPEG đúng 480x240 do nhà thiết kế đưa (vẽ thẳng ra màn, không thu nhỏ, không ghép lớp). Code chỉ vẽ phần động:
-  // chấm trạng thái, chữ trạng thái, bánh răng và 5 ô (màu ô là bảng theo hàng đo từ thiết kế).
-  const ht::Theme& th() const { return ht::TH[col::tint ? 1 : 0]; }
-  // tô hình chữ nhật bo góc với màu từng hàng lấy từ bảng prof[h]
-  void tealGrad(int x, int y, int w, int h, int r, const uint32_t* prof, bool press = false) {
-    for (int row = 0; row < h; row++) {
-      int inset = 0;
-      const int d = row < r ? r - row : (row >= h - r ? row - (h - r) + 1 : 0);
-      if (d > 0) inset = (int)(r - sqrtf((float)(r * r - (d - 0.5f) * (d - 0.5f))) + 0.5f);
-      uint32_t c = prof[row];
-      if (press) c = draw::mix888(0xFFFFFFu, c, 0.12f);
-      g_->drawFastHLine(x + inset, y + row, w - 2 * inset, c);
-    }
-  }
-  // màu nền ô chính tại điểm (px,py) trong ô (rộng w, cao h): lưới 12 x 13 màu, nội suy song tuyến
-  uint32_t tealGridAt(int px, int py, int w, int h) {
-    using namespace draw;
-    const int GX = 12, GY = 13;
-    const uint32_t* G = th().grid;
-    const float fy = py / (float)(h - 1) * (GY - 1), fx = px / (float)(w - 1) * (GX - 1);
-    int j = (int)fy, i = (int)fx;
-    if (j < 0) j = 0; if (j > GY - 2) j = GY - 2; if (i < 0) i = 0; if (i > GX - 2) i = GX - 2;
-    float ty = fy - j, tx = fx - i;
-    ty = ty < 0 ? 0 : (ty > 1 ? 1 : ty); tx = tx < 0 ? 0 : (tx > 1 ? 1 : tx);
-    const uint32_t a = mix888(G[j * GX + i + 1], G[j * GX + i], tx);
-    const uint32_t b = mix888(G[(j + 1) * GX + i + 1], G[(j + 1) * GX + i], tx);
-    return mix888(b, a, ty);
-  }
-  void tealGrid(int x, int y, int w, int h, int r, bool press) {
-    using namespace draw;
-    for (int row = 0; row < h; row++) {
-      int inset = 0;
-      const int d = row < r ? r - row : (row >= h - r ? row - (h - r) + 1 : 0);
-      if (d > 0) inset = (int)(r - sqrtf((float)(r * r - (d - 0.5f) * (d - 0.5f))) + 0.5f);
-      for (int px = inset; px < w - inset; px += 4) {
-        const int n = (w - inset - px < 4) ? (w - inset - px) : 4;
-        uint32_t c = tealGridAt(px + n / 2, row, w, h);
-        if (press) c = mix888(0xFFFFFFu, c, 0.12f);
-        g_->drawFastHLine(x + px, y + row, n, c);
+
+  // ---- trang chủ kiểu sáng (Apple): ảnh nền JPEG đã có logo, bóng xe, bốn ô (cả chữ, biểu tượng) và chữ chân trang (home_light_assets.h,
+  // do gen_home_light.py sinh). Code chỉ vẽ phần động (viên thuốc trạng thái, WiFi, Bluetooth, giờ) và lớp phủ khi nhấn ô. ----
+  // Phủ màu c (độ mờ alpha 0..255) lên hình chữ nhật bo góc rad, pha thẳng lên điểm ảnh đang có; ringA: cộng thêm độ mờ ở viền mảnh sát mép.
+  void tintRound(Rect r, int rad, uint32_t c, int alpha, int ringA) {
+    uint16_t* buf = draw::pixBuf();
+    const int cr = (c >> 16) & 255, cg = (c >> 8) & 255, cb = c & 255;
+    for (int y = 0; y < r.h; y++) {
+      g_->readRect(r.x, r.y + y, r.w, 1, reinterpret_cast<lgfx::rgb565_t*>(buf));
+      for (int x = 0; x < r.w; x++) {
+        const float dx = x < rad ? rad - x - 0.5f : (x >= r.w - rad ? x - (r.w - rad) + 0.5f : 0.f);
+        const float dy = y < rad ? rad - y - 0.5f : (y >= r.h - rad ? y - (r.h - rad) + 0.5f : 0.f);
+        float edge, cov = 1.f;
+        if (dx > 0 && dy > 0) {   // góc bo: khoảng cách tới cung tròn
+          edge = rad - sqrtf(dx * dx + dy * dy);
+          cov = edge + 0.5f;
+          if (cov <= 0) continue;
+          if (cov > 1) cov = 1;
+        } else {
+          const int ex = x < r.w - 1 - x ? x : r.w - 1 - x, ey = y < r.h - 1 - y ? y : r.h - 1 - y;
+          edge = (float)(ex < ey ? ex : ey);
+        }
+        const float a = (alpha + (edge < 1.5f ? ringA : 0)) * cov / 255.f;
+        const uint16_t p = buf[x];
+        const int pr = (p >> 11) & 31, pg = (p >> 5) & 63, pb = p & 31;
+        const int R = pr << 3 | pr >> 2, G = pg << 2 | pg >> 4, B = pb << 3 | pb >> 2;
+        const int r2 = (int)(R + (cr - R) * a + 0.5f), g2 = (int)(G + (cg - G) * a + 0.5f), b2 = (int)(B + (cb - B) * a + 0.5f);
+        buf[x] = (uint16_t)(((r2 & 0xF8) << 8) | ((g2 & 0xFC) << 3) | (b2 >> 3));
       }
+      g_->pushImage(r.x, r.y + y, r.w, 1, reinterpret_cast<const lgfx::rgb565_t*>(buf));
     }
   }
-  void tealTile(Rect r, int i) {
-    static const Act ACT[5] = {A_M_READ, A_M_DTC, A_M_LIVE, A_SETTINGS, A_NET_OPEN};
-    const bool down = (pressSlot_ == i), lit = false;   // không tô sáng ô nào, 5 ô đồng bộ
-    const ht::Theme& T = th();
-    tealGrad(r.x, r.y, r.w, r.h, 12, lit ? T.bordL : T.bordN, down);
-    if (lit) tealGrid(r.x + 1, r.y + 1, r.w - 2, r.h - 2, 11, down); else tealGrad(r.x + 1, r.y + 1, r.w - 2, r.h - 2, 11, T.fillN, down);
-    if (lit) g_->fillSmoothRoundRect(r.x + r.w / 2 - 17, r.y + r.h - 11, 34, 4, 2, T.misc[1]);
-    addHit(r, ACT[i], i == 4 ? NT_INFO : 0);
-  }
-  // chữ/biểu tượng (mặt nạ trắng) trên ô thường: pha với đúng màu nền của từng hàng
-  void tealItemG(const ht::Item& it, const uint32_t* prof, int ty, bool press) {
+  void drawHomeLight() {
     using namespace draw;
-    uint16_t* buf = pixBuf();
-    for (int r = 0; r < it.m.h; r++) {
-      int k = it.y + r - ty;
-      k = k < 0 ? 0 : (k > 91 ? 91 : k);
-      uint32_t bg = prof[k];
-      if (press) bg = mix888(0xFFFFFFu, bg, 0.12f);
-      for (int i = 0; i < it.m.w; i++) buf[i] = blend565(0xFFFFFF, bg, it.m.a[r * it.m.w + i]);
-      g_->pushImage(it.x, it.y + r, it.m.w, 1, reinterpret_cast<const lgfx::rgb565_t*>(buf));
-    }
-  }
-  // chữ/biểu tượng trên ô chính (nền hai chiều): pha theo từng điểm
-  void tealItemLit(const ht::Item& it, bool press) {
-    using namespace draw;
-    uint16_t* buf = pixBuf();
-    for (int r = 0; r < it.m.h; r++) {
-      for (int i = 0; i < it.m.w; i++) {
-        uint32_t bg = tealGridAt(it.x + i - 11, it.y + r - 204, 89, 92);
-        if (press) bg = mix888(0xFFFFFFu, bg, 0.12f);
-        buf[i] = blend565(0xFFFFFF, bg, it.m.a[r * it.m.w + i]);
-      }
-      g_->pushImage(it.x, it.y + r, it.m.w, 1, reinterpret_cast<const lgfx::rgb565_t*>(buf));
-    }
-  }
-  void tealItem(const ht::Item& it, uint32_t fg, uint32_t bg) { draw::mask(g_, it.m, it.x, it.y, fg, bg); }
-  // ảnh nền JPEG 480 x 240 đúng như thiết kế (núi, đường, logo ỐC, khẩu hiệu, khung viên thuốc + chữ OC); dưới đó là nền phẳng
-  void tealScene() { g_->drawJpg(th().jpg, th().jpgLen, 0, 0); }
-  void drawHomeTeal() {
-    using namespace draw;
-    const ht::Theme& T = th();
     nh_ = 0;
-    g_->fillScreen(T.misc[3]);
-    tealScene();
-    if (pressSlot_ == -3) g_->drawRoundRect(10, 8, 460, 33, 16, T.misc[1]);      // bấm vào viên thuốc: viền nhấn
+    sceneJpg(hl::JPG, hl::JPG_LEN);
+    const uint32_t INK = 0x1F2A44, SOFT = 0xB7BFCD;
+    // viên thuốc trạng thái: rộng theo chữ
     {
+      static const uint16_t L[7] = {assets::L_ST_LOST, assets::L_ST_OK, assets::L_ST_DEMO, assets::L_ST_WARN, assets::L_ST_ALARM, assets::L_ST_PROBE, assets::L_ST_CAND};
+      static const uint32_t DOT[7] = {0x9AA3B2, 0x22C55E, 0xF59E0B, 0xF59E0B, 0xEF4444, 0xF59E0B, 0xF59E0B};
       const uint8_t st = chipState();
-      const uint32_t dot[7] = {T.misc[0], T.misc[0], 0xF5B83Du, 0xF5B83Du, 0xF0533Du, 0xF5B83Du, 0xF5B83Du};
-      g_->fillSmoothCircle(32, 24, 4, dot[st]);
-      if (st == 0) tealItem(ht::T_NOECU, 0xFFFFFFu, T.misc[2]);
-      else {
-        static const uint16_t L[7] = {assets::L_ST_LOST, assets::L_ST_OK, assets::L_ST_DEMO, assets::L_ST_WARN, assets::L_ST_ALARM, assets::L_ST_PROBE, assets::L_ST_CAND};
-        const assets::Mask& m = label(L[st]);
-        mask(g_, m, 50, 24 - m.h / 2, 0xFFFFFFu, T.misc[2]);
-      }
+      const assets::Mask& m = label(L[st]);
+      g_->fillSmoothRoundRect(14, 6, 24 + m.w + 12, 21, 10, (uint32_t)0xF4F7FA);
+      g_->fillSmoothCircle(26, 16, 4, (uint32_t)DOT[st]);
+      mask(g_, m, 38, 6 + (21 - m.h) / 2, INK, 0xF4F7FA);
+      addHit({10, 3, (int16_t)(24 + m.w + 20), 28}, A_LINK);
     }
-    tealItem(ht::I_GEAR, (pressSlot_ == -2) ? T.misc[1] : 0xFFFFFFu, T.misc[4]);
-    addHit({10, 8, 150, 33}, A_LINK);
-    addHit({418, 6, 60, 36}, A_SETTINGS);
-    // năm ô, độ rộng khác nhau như thiết kế
-    static const int16_t X[5] = {10, 106, 198, 288, 381}, W[5] = {91, 87, 85, 89, 89};
-    for (int i = 0; i < 5; i++) tealTile({X[i], 203, W[i], 94}, i);
-    static const ht::Item* const IT[5][2] = {{&ht::I_CHIP, &ht::T_READ}, {&ht::I_WARN, &ht::T_DTC}, {&ht::I_BARS, &ht::T_LIVE}, {&ht::I_SET, &ht::T_SET}, {&ht::I_NET, &ht::T_NET}};
-    for (int i = 0; i < 5; i++) {
-      const bool dn = (pressSlot_ == i);
-      for (int k = 0; k < 2; k++)
-        tealItemG(*IT[i][k], T.fillN, 204, dn);
+    const bool wf = net_.present && (net_.wifiState == NWS_OK || net_.wifiState == NWS_AP);
+    iconAt(g_, assets::I_WIFI, 368, 6, wf ? INK : SOFT, 0xFFFFFF);
+    iconAt(g_, assets::I_BLUETOOTH, 400, 6, (net_.present && net_.ble) ? INK : SOFT, 0xFFFFFF);
+    addHit({358, 2, 38, 30}, A_NET_OPEN, NT_WIFI);
+    addHit({396, 2, 34, 30}, A_NET_OPEN, NT_LINKS);
+    drawClockR(466, 7, INK);
+    // bốn ô: vùng chạm khớp ô trong ảnh; nhấn giữ thì phủ lớp màu xanh nhạt + viền mảnh
+    static const int16_t X[4] = {17, 131, 245, 359};
+    static const Act ACT[4] = {A_M_READ, A_M_DTC, A_M_LIVE, A_SETTINGS};
+    for (int i = 0; i < 4; i++) {
+      const Rect r = {X[i], 205, 104, 77};
+      addHit(r, ACT[i]);
+      if (pressSlot_ == i) tintRound(r, 16, 0x2A5FD0, 30, 70);
     }
     if (nudgeVisible()) drawNudge();
     if (noticeVisible()) drawNotice();
     if (sheetVisible()) drawTermsSheet();
   }
-  void drawHome() { drawHomeTeal(); }
+  void drawHome() { drawHomeLight(); }
 
   // trang "Đọc ECU": ba bước chuẩn bị và nút bắt đầu; dòng xe do máy tự nhận diện
   void drawRead() {

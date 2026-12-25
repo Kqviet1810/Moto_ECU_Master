@@ -14,7 +14,7 @@
 #include "brand_assets.h"
 #include "oc_assets.h"
 #include "home_assets.h"
-#include "home_teal_assets.h"
+#include "home_light_assets.h"
 #include "page_bg_assets.h"
 #include "inflate.h"
 #include "ecu_data.h"
@@ -747,6 +747,10 @@ private:
   // Vẽ ảnh nền của trang: kind 0 = Kết nối ECU, 1 = Cài đặt / Thiết bị; theo tông màu hiện hành. Bật chế độ pha chữ lên nền.
   void sceneBg(int kind) {
     const pg::Bg& b = pg::BG[col::tint ? 1 : 0][kind ? 1 : 0];
+    sceneJpg(b.jpg, b.len);
+  }
+  void sceneJpg(const uint8_t* jpg, uint32_t len) {
+    struct { const uint8_t* jpg; uint32_t len; } b = {jpg, len};
     draw::sceneOn = true;
     if (!scnFail_) {
       if (scnKey_ != b.jpg) {
