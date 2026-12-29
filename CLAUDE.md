@@ -16,3 +16,5 @@ Luôn giữ:
 - Chỉ đọc ECU: không thêm lệnh ghi/xóa; mọi đường liên lạc đi qua `EcuService` / `SafetyPolicy`.
 - Repo công khai: không đưa mật khẩu, mã bí mật hay dữ liệu cá nhân vào commit.
 - Không lách Smart App Control; build/nạp trong WSL (`docs/SETUP.md`) hoặc qua DevLink (`docs/13_devlink.md`).
+
+App điện thoại (Flutter, `app/`) + dẫn đường: bàn giao và cách dựng máy mới ở `docs/23_ban_giao_may_khac.md`; kế hoạch `docs/21_ke_hoach_dan_duong.md`; dàn ý giao diện `docs/22_dan_y_giao_dien_app.md`. Công cụ dựng: `tools/setup/` (`setup_app_tools_wsl.sh`, `app_env.sh`, `app_check.sh`, `emulator_start.sh`).

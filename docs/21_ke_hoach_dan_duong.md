@@ -187,3 +187,12 @@ Bạn đã chọn hướng làm **một app riêng** cho dự án, kiểu Chrono
 
 ### 11.4 Môi trường dựng (đã có, trong WSL Ubuntu-24.04, không cài gì trên Windows)
 JDK 17, Flutter 3.50.4 (Dart 3.14.4), Android SDK 36 + build-tools 36.0.0, NDK r28c. **Chưa có:** Android Studio (cố ý, dùng VS Code + dòng lệnh), công cụ iOS (cần macOS), `adb` bên Windows để nạp vào máy thật, mô phỏng Android.
+
+### 11.5 Trạng thái bản đồ trong app (2026-12-29)
+Đã làm (trong `app/lib/map/`, `app/lib/pages/map_page.dart`): bản đồ OSM (flutter_map), vị trí hiện tại, tìm địa điểm (Nominatim), chọn đích (tìm kiếm hoặc giữ lâu trên bản đồ), tính tuyến (OSRM), vẽ tuyến + danh sách ngã rẽ, **đơn giản hóa tuyến (Douglas-Peucker, 8 m) và nén gói R1** (delta 16 bit, danh sách ngã rẽ, CRC16; tuyến thử ~10 km → dưới 3 KB; tuyến 2,3 km ở Hà Nội → 293 byte). Có 8 test (đọc OSRM, đơn giản hóa, khứ hồi mã hóa, sai CRC, tên UTF-8, dịch vụ giả lập). Chạy thử trên emulator Android 14 với GPS giả.
+
+**Chưa làm / hạn chế (đọc trước khi tin):**
+- Nút "Đẩy sang thiết bị" chưa hoạt động: firmware chưa có nhận tuyến, GPS, bám tuyến (giai đoạn 1 ở mục 7). Định dạng gói R1 mới có phía app; **phía firmware chưa có bộ giải mã**.
+- **Ba dịch vụ công cộng chỉ dùng để phát triển, KHÔNG dùng khi phát hành:** ô bản đồ `tile.openstreetmap.org` (chính sách ô của OSM cấm dùng thương mại/nặng), Nominatim (~1 yêu cầu/giây, bắt buộc User-Agent), OSRM demo (không bảo đảm). Bản phát hành cần nhà cung cấp ô có hợp đồng và máy chủ định tuyến/tìm kiếm riêng (Valhalla/GraphHopper/ORS).
+- Chưa có: dẫn đường từng bước trong app, tính lại tuyến khi lệch, điểm đã lưu, tìm theo gần vị trí tốt hơn, bản đồ tối, khóa API Google tùy chọn.
+- Chưa thử trên điện thoại thật; GPS emulator là giả.

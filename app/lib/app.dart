@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'ble/vehicle_controller.dart';
+import 'pages/map_page.dart';
 import 'pages/more_page.dart';
 import 'pages/placeholder_page.dart';
 import 'pages/vehicle_page.dart';
@@ -30,6 +31,7 @@ class AppShell extends StatefulWidget {
 class _AppShellState extends State<AppShell> {
   int _tab = 0;
   final _ctl = VehicleController();
+  final _built = [true, false, false, false];
 
   @override
   void dispose() {
@@ -37,9 +39,9 @@ class _AppShellState extends State<AppShell> {
     super.dispose();
   }
 
-  late final _pages = <Widget>[
+  late final _pages = <Widget?>[
     VehiclePage(ctl: _ctl),
-    const PlaceholderPage(title: 'Bản đồ', note: 'Chọn điểm đến và dẫn đường: làm ở bước 5.', icon: Icons.map_outlined),
+    null, // Bản đồ: dựng khi mở tab lần đầu (để không xin quyền vị trí ngay lúc mở app)
     const PlaceholderPage(title: 'Mã lỗi', note: 'Mã lỗi (chỉ đọc): làm ở bước 3.', icon: Icons.warning_amber_outlined),
     const MorePage(),
   ];
@@ -57,9 +59,9 @@ class _AppShellState extends State<AppShell> {
           bottom: false,
           child: Column(children: [
             ListenableBuilder(listenable: _ctl, builder: (_, _) => TopBar(status: _ctl.status)),
-            Expanded(child: IndexedStack(index: _tab, children: _pages)),
+            Expanded(child: IndexedStack(index: _tab, children: [for (var i = 0; i < _pages.length; i++) _built[i] ? (_pages[i] ?? const MapPage()) : const SizedBox.shrink()])),
           ]),
         ),
-        bottomNavigationBar: PillTabs(tabs: _tabs, index: _tab, onChanged: (i) => setState(() => _tab = i)),
+        bottomNavigationBar: PillTabs(tabs: _tabs, index: _tab, onChanged: (i) => setState(() { _tab = i; _built[i] = true; })),
       );
 }
