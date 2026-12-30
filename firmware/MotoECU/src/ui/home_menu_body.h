@@ -36,7 +36,7 @@
       }
     }
   }
-  void homeTile(Rect r, int i) {
+  void homeTile(Rect r, int i, bool hit = true) {
     using namespace draw;
     static const assets::Mask* const ICO[5] = {&home::IC_ECU, &home::IC_DTC, &home::IC_LIVE, &home::IC_SET, &home::IC_DEV};
     static const assets::Mask* const TXT[5] = {&home::T_READ, &home::T_DTC, nullptr, &home::T_SET, nullptr};
@@ -60,8 +60,29 @@
       mask(g_, *TXT[i], cx - TXT[i]->w / 2, ty + 7, col::TEXT, fill);
     }
     g_->fillSmoothRoundRect(cx - 19, r.y + r.h - 11, 38, 4, 2, (uint32_t)(lit ? col::ACCENT : col::BORDER));
-    addHit(r, ACT[i], i == 4 ? NT_INFO : 0);
+    if (hit) addHit(r, ACT[i], i == 4 ? NT_INFO : 0);
   }
+  // vị trí 4 ô ở màn hình chính (ngang: một hàng; dọc: lưới 2x2)
+  Rect homeTileRect(int i) const {
+    if (portrait_) return {(int16_t)(12 + (i % 2) * 150), (int16_t)(208 + (i / 2) * 124), 146, 116};
+    return {(int16_t)(14 + i * 116), 166, 108, 134};
+  }
+  // chỉ vẽ lại bốn ô (khi nhấn/nhả/kéo ra ngoài): không giải nén lại logo, đầu xe, và chỉ đẩy vùng hàng ô ra panel
+  void drawHomeTiles() {
+    using namespace draw;
+    for (int i = 0; i < 4; i++) {
+      const Rect r = homeTileRect(i);
+      const Rect z = {(int16_t)(r.x - 4), (int16_t)(r.y - 4), (int16_t)(r.w + 8), (int16_t)(r.h + 8)};   // gồm cả quầng sáng quanh ô chính
+      g_->fillRect(z.x, z.y, z.w, z.h, (uint32_t)col::BG);
+      homeTile(r, i, false);
+      addDirty(z);
+    }
+  }
+  // nhấn/nhả ô: vẽ lại bốn ô; nếu đang có hộp nhắc nổi lên trên màn hình thì vẽ lại cả trang cho đúng lớp
+  void homeTilesChanged() {
+    if (sheetVisible() || nudgeVisible() || noticeVisible()) needFull_ = true; else tilesDirty_ = true;
+  }
+
   void homeTagline(int cx, int y) {
     using namespace draw;
     const assets::Mask& m = home::T_TAG;
@@ -91,11 +112,7 @@
     }
     // V1.1.1: bốn ô — Đọc ECU (chính), Chẩn đoán lỗi, Dữ liệu thời gian thực, Cài đặt (bỏ ô Thiết bị & kết nối: vào Cài đặt → Kết nối).
     // Ngang: một hàng bốn ô; dọc: lưới 2x2.
-    if (portrait_) {
-      for (int i = 0; i < 4; i++) homeTile({(int16_t)(12 + (i % 2) * 150), (int16_t)(208 + (i / 2) * 124), 146, 116}, i);
-    } else {
-      for (int i = 0; i < 4; i++) homeTile({(int16_t)(14 + i * 116), 166, 108, 134}, i);
-    }
+    for (int i = 0; i < 4; i++) homeTile(homeTileRect(i), i);
     drawHeaderDash();   // vẽ sau cùng: đầu xe không lấn lên thanh tiêu đề
     addHit(chipHit(), A_LINK);
     if (nudgeVisible()) { if (portrait_) drawNudgeP(); else drawNudge(); }

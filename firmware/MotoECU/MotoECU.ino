@@ -44,6 +44,7 @@
 
 #include "src/config/board_pins.h"
 #include "src/ui/ui.h"
+#include "src/ui/diff_push.h"
 #include "src/services/ecu_service.h"
 #include "src/transport/sim_ecu_transport.h"
 #include "src/transport/kline_transport.h"
@@ -60,7 +61,7 @@
 #include "src/storage/ui_bridge.h"
 
 using moto::console;   // in ra USB-C, đồng thời giữ lại cho DevLink đọc qua WiFi
-static constexpr const char* kFwVersion = "fw-1.1.1";   // khớp số phiên bản màn chào (ui::App::FW_VER); update/sign_fw.py đọc dòng này
+static constexpr const char* kFwVersion = "fw-1.1.2";   // khớp số phiên bản màn chào (ui::App::FW_VER); update/sign_fw.py đọc dòng này
 static constexpr bool fwVerMatches(const char* fw, const char* ui) { return *fw == 0 ? *ui == 0 : (*ui != 0 && *fw == *ui && fwVerMatches(fw + 1, ui + 1)); }
 static_assert(fwVerMatches(kFwVersion + 3, ui::App::FW_VER), "kFwVersion (fw-X.Y.Z) phai khop ui::App::FW_VER (X.Y.Z)");
 static const char* const kDecoderVer = "dec-1";   // đổi khi thay đổi cách giải mã: phiên đã lưu ghi kèm để giải mã lại đúng bản
@@ -618,10 +619,26 @@ static bool calibrateInset(uint16_t out[8]) {
   lcd.setRotation(rot);
   return ok;
 }
+// "Bóng" = bản sao đúng nội dung đang hiện trên panel (PSRAM). Mỗi lần đẩy chỉ gửi những ô điểm ảnh khác bóng (diff_push.h),
+// nên đổi một công tắc hay kéo thanh độ sáng chỉ tốn vài ms thay vì ~60 ms đẩy cả màn. Hết PSRAM thì tự về cách đẩy cả vùng như cũ.
+static uint16_t* g_shadow = nullptr;
+static bool g_shadowOk = false;   // false: nội dung panel không còn khớp bóng (vừa đổi chiều, hiệu chuẩn, khởi động) → đẩy trọn rồi chép lại
+static int g_shadowW = 0, g_shadowH = 0;
+static void shadowInvalidate() { g_shadowOk = false; }
+static bool shadowEnsure(int w, int h) {
+  if (g_shadow && g_shadowW == w && g_shadowH == h) return true;
+  if (g_shadow) { free(g_shadow); g_shadow = nullptr; }
+  g_shadow = (uint16_t*)ps_malloc((size_t)w * h * 2);
+  g_shadowW = w;
+  g_shadowH = h;
+  g_shadowOk = false;
+  return g_shadow != nullptr;
+}
 // Đặt lại rotation theo giao diện; bộ đệm hình đổi kích thước 480x320 <-> 320x480
 static void applyOrientation() {
   lcd.setRotation(app->lcdRotation());
   lcd.fillScreen(TFT_BLACK);
+  shadowInvalidate();
   if (useCanvas) {
     if (canvas.width() != app->curW() || canvas.height() != app->curH()) {
       canvas.deleteSprite();
@@ -635,6 +652,7 @@ static void applyOrientation() {
 }
 static void runCalibration() {
   uint16_t cal[8];
+  shadowInvalidate();   // màn hiệu chuẩn vẽ thẳng ra panel
   if (calibrateInset(cal)) {
     memcpy(calData, cal, sizeof(calData));
     saveCalibration();
@@ -650,11 +668,31 @@ static void runCalibration() {
 // ------------------------------------------------------------------------------------------------
 static void pushDirty() {
   if (!useCanvas) return;  // vẽ thẳng ra panel rồi, không cần đẩy
+  const int W = canvas.width(), H = canvas.height();
+  const uint16_t* cur = (const uint16_t*)canvas.getBuffer();
+  const bool haveShadow = cur && shadowEnsure(W, H);
   lcd.startWrite();
   for (int i = 0; i < app->dirtyCount(); i++) {
     ui::Rect r = app->dirty(i);
-    lcd.setClipRect(r.x, r.y, r.w, r.h);
-    canvas.pushSprite(&lcd, 0, 0);
+    if (r.x < 0) { r.w += r.x; r.x = 0; }
+    if (r.y < 0) { r.h += r.y; r.y = 0; }
+    if (r.x + r.w > W) r.w = W - r.x;
+    if (r.y + r.h > H) r.h = H - r.y;
+    if (r.w <= 0 || r.h <= 0) continue;
+    ui::DPRect parts[24];
+    int n = 1;
+    parts[0] = {r.x, r.y, r.w, r.h};
+    if (haveShadow && g_shadowOk && (long)r.w * r.h * 4 >= (long)W * H)   // vùng lớn (vẽ lại cả trang): chỉ đẩy phần thật sự đổi
+      n = ui::dpDiff(cur, g_shadow, W, parts[0], parts, 24);
+    for (int k = 0; k < n; k++) {
+      lcd.setClipRect(parts[k].x, parts[k].y, parts[k].w, parts[k].h);
+      canvas.pushSprite(&lcd, 0, 0);
+      if (haveShadow && g_shadowOk) ui::dpCommit(cur, g_shadow, W, parts[k]);
+    }
+    if (haveShadow && !g_shadowOk && r.x == 0 && r.y == 0 && r.w == W && r.h == H) {   // đẩy trọn cả màn → bóng khớp trở lại
+      memcpy(g_shadow, cur, (size_t)W * H * 2);
+      g_shadowOk = true;
+    }
   }
   lcd.clearClipRect();
   lcd.endWrite();

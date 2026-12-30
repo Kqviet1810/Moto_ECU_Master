@@ -398,7 +398,7 @@ class App {
   }
   bool termsOk() const { return cfg.termsVer == TERMS_VER; }
   static constexpr uint8_t TERMS_VER = 1, CONSENT_VER = 1;
-  static constexpr const char* FW_VER = "1.1.1";   // số phiên bản hiện trên màn chào; MotoECU.ino kiểm static_assert khớp kFwVersion
+  static constexpr const char* FW_VER = "1.1.2";   // số phiên bản hiện trên màn chào; MotoECU.ino kiểm static_assert khớp kFwVersion
   bool takeFactoryReset() { bool r = factoryPending_; factoryPending_ = false; return r; }
   // sau khi thiết bị khởi động lại (mô phỏng): về màn hình mở đầu, giữ cấu hình
   void afterReboot() {
@@ -559,9 +559,42 @@ class App {
     if (toastUntil_ && now > toastUntil_) { toastUntil_ = 0; toast_ = TOAST_NONE; if (page_ == P_LINK) needFull_ = true; }
   }
 
+  // ---- cử chỉ: vuốt từ mép dưới lên = thoát về màn hình chính (như điện thoại) ----
+  // Chạm bắt đầu trong dải EDGE_H điểm ảnh sát mép dưới: chưa xử lý như chạm thường. Kéo lên ≥ SWIPE_MIN thì về màn hình chính;
+  // nhả tay mà chưa đủ quãng kéo thì phát lại như một lần chạm bình thường (nút sát mép dưới vẫn bấm được).
+  static constexpr int EDGE_H = 22, SWIPE_MIN = 34;
+  bool edgeEligible() const {
+    return page_ != P_HOME && page_ != P_SPLASH && page_ != P_KEYS && page_ != P_CONSENT && !(page_ == P_TERMS && termsFirst_) && !rebooting_ && !updBusy();
+  }
+  bool edgeGesture(bool down, int x, int y, uint32_t now) {
+    if (down && !prevDown_) {
+      if (edgeEligible() && y >= curH() - EDGE_H) { edge_ = 1; edgeX0_ = x; edgeY0_ = y; edgeY_ = y; prevDown_ = true; return true; }
+      edge_ = 0;
+      return false;
+    }
+    if (!edge_) return false;
+    if (down) {
+      edgeY_ = y;
+      if (edge_ == 1 && edgeY0_ - y >= SWIPE_MIN) { edge_ = 2; homeIdleMs_ = now; doAct(A_HOMEGO, 0, now); }
+      prevDown_ = true;
+      return true;
+    }
+    const uint8_t was = edge_;
+    edge_ = 0;
+    prevDown_ = false;
+    if (was == 1 && edgeY0_ - edgeY_ < 12) {   // chạm ngắn ở mép dưới (gần như không trượt): phát lại như chạm thường
+      edgeReplay_ = true;
+      touch(true, edgeX0_, edgeY0_, now);
+      touch(false, edgeX0_, edgeY0_, now);
+      edgeReplay_ = false;
+    }
+    return true;
+  }
+
   // ---- cảm ứng: gọi mỗi vòng loop ----
   void touch(bool down, int x, int y, uint32_t now) {
     nowMs_ = now;
+    if (!edgeReplay_ && edgeGesture(down, x, y, now)) return;
     if (page_ == P_SPLASH) {   // chạm để bỏ qua màn chào
       if (down && !prevDown_) { sp_ = 0; gotoPage(P_HOME); }
       prevDown_ = down;
@@ -581,7 +614,7 @@ class App {
           int k = (ph_.act == A_M_READ) ? 0 : ph_.act == A_M_DTC ? 1 : ph_.act == A_M_LIVE ? 2
                   : (ph_.act == A_NET_OPEN && ph_.arg == NT_INFO) ? 4
                   : (ph_.act == A_SETTINGS && ph_.r.y > 100) ? 3 : -1;
-          if (k >= 0) { pressSlot_ = k; needFull_ = true; }
+          if (k >= 0) { pressSlot_ = k; homeTilesChanged(); }
         }
       } else if (page_ != P_DETAIL && !rebooting_ && phv_) {
         act(ph_, x, now);
@@ -589,14 +622,14 @@ class App {
       }
     } else if (down && prevDown_) {  // đang giữ
       if (page_ == P_DASH || page_ == P_HOME) {
-        if (phv_ && !ph_.r.contains(x, y)) { if (page_ == P_HOME && pressSlot_ >= 0) needFull_ = true; phv_ = false; pressSlot_ = -1; }
+        if (phv_ && !ph_.r.contains(x, y)) { if (page_ == P_HOME && pressSlot_ >= 0) homeTilesChanged(); phv_ = false; pressSlot_ = -1; }
       } else if (page_ != P_DETAIL && !rebooting_ && phv_) {
         if (ph_.act == A_BRIGHT) act(ph_, x, now);
         else if (isRepeat(ph_.act) && now >= repeatAt_) { act(ph_, x, now); repeatAt_ = now + 110; }
       }
     } else if (!down && prevDown_) {  // vừa nhả
       if (pressPage_ == page_) {
-        if (page_ == P_HOME && phv_ && !rebooting_) { if (pressSlot_ >= 0) needFull_ = true; pressSlot_ = -1; act(ph_, x, now); }
+        if (page_ == P_HOME && phv_ && !rebooting_) { if (pressSlot_ >= 0) homeTilesChanged(); pressSlot_ = -1; act(ph_, x, now); }
         else if (page_ == P_DASH && phv_ && ph_.r.contains(x, y)) act(ph_, x, now);
         else if (page_ == P_DETAIL) gotoPage(P_DASH);
       }
@@ -619,6 +652,8 @@ class App {
     }
     if (needFull_) {
       needFull_ = false;
+      tilesDirty_ = false;
+      brightPart_ = false;
       switch (page_) {
         case P_DASH: drawDashboardAll(); break;
         case P_SET: drawSettings(); break;
@@ -641,6 +676,8 @@ class App {
       return;
     }
     if (page_ == P_SPLASH) { renderSplash(); return; }
+    if (tilesDirty_) { tilesDirty_ = false; if (page_ == P_HOME) drawHomeTiles(); }
+    if (brightPart_) { brightPart_ = false; if (page_ == P_SET && cat_ == C_SCREEN) redrawBrightCard(); }
     if (page_ == P_DASH) {
       renderDashboardParts();
     } else if (nowMs_ - lastRenderMs_ >= 120) {
@@ -728,6 +765,12 @@ private:
   bool sheetVisible() const { return sheetLatch_; }
   bool nudgeLatch_ = false;
   int pressSlot_ = -1;
+  bool tilesDirty_ = false;     // màn hình chính: chỉ cần vẽ lại bốn ô
+  bool brightPart_ = false;     // Cài đặt → Màn hình: chỉ cần vẽ lại thẻ độ sáng (đang kéo thanh)
+  struct { int x, y, w, h; } scrArea_ = {0, 0, 0, 0};
+  uint8_t edge_ = 0;            // 0: không; 1: chạm bắt đầu ở mép dưới, chưa đủ quãng vuốt; 2: đã vuốt (đã thoát)
+  int edgeX0_ = 0, edgeY0_ = 0, edgeY_ = 0;
+  bool edgeReplay_ = false;
   uint8_t msgWhich_ = 0;
   LinkInfo link_, linkDrawn_;
   LinkTab ltab_ = LT_OVER;
@@ -1412,7 +1455,7 @@ private:
       case A_BRIGHT: {
         int v = 10 + (x - sliderX0_) * 90 / (sliderX1_ - sliderX0_);
         v = v < 10 ? 10 : (v > 100 ? 100 : v);
-        if (v != cfg.brightness) { cfg.brightness = (uint8_t)v; brightDirty_ = true; markCfg(); needFull_ = true; }
+        if (v != cfg.brightness) { cfg.brightness = (uint8_t)v; brightDirty_ = true; markCfg(); brightPart_ = true; }   // chỉ vẽ lại thẻ độ sáng
         break;
       }
       case A_DEMO: cfg.demo = !cfg.demo; demoDirty_ = true; markCfg(); needFull_ = true; break;

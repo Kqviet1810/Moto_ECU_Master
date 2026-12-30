@@ -11,7 +11,9 @@
 #include "../../firmware/MotoECU/src/transport/switch_transport.h"
 #include "../../firmware/MotoECU/src/services/power_button.h"
 #include "../../firmware/MotoECU/src/update/fw_package.h"
+#include "../../firmware/MotoECU/src/ui/diff_push.h"
 #include <string>
+#include <vector>
 #include <type_traits>
 
 using namespace moto;
@@ -663,8 +665,42 @@ static void t_update() {
   }
 }
 
+
+// diff_push.h: đẩy vùng đổi ra panel phải TÁI TẠO ĐÚNG khung mới (bóng sau khi chép các vùng = khung mới), kể cả khi thiếu chỗ chứa hình chữ nhật
+static void t_diffpush() {
+  const int W = 480, H = 320;
+  std::vector<uint16_t> cur((size_t)W * H), shadow((size_t)W * H);
+  uint32_t seed = 12345;
+  auto rnd = [&]() { seed = seed * 1664525u + 1013904223u; return seed >> 8; };
+  for (auto& v : cur) v = (uint16_t)rnd();
+  shadow = cur;
+  ui::DPRect out[64];
+  CHECK(ui::dpDiff(cur.data(), shadow.data(), W, {0, 0, W, H}, out, 64) == 0);   // không đổi → không đẩy gì
+  for (int round = 0; round < 200; round++) {
+    const int k = 1 + (int)(rnd() % 6);
+    for (int i = 0; i < k; i++) {   // vài mảng đổi ngẫu nhiên (kể cả 1 điểm ảnh, sát mép phải/dưới)
+      const int w = 1 + (int)(rnd() % 90), h = 1 + (int)(rnd() % 60);
+      const int x = (int)(rnd() % (W - w + 1)), y = (int)(rnd() % (H - h + 1));
+      for (int yy = y; yy < y + h; yy++) for (int xx = x; xx < x + w; xx++) cur[(size_t)yy * W + xx] = (uint16_t)rnd();
+    }
+    const int maxOut = (round % 3 == 0) ? 2 : 64;   // thiếu chỗ: phải gộp mà vẫn phủ hết
+    const int n = ui::dpDiff(cur.data(), shadow.data(), W, {0, 0, W, H}, out, maxOut);
+    CHECK(n <= maxOut);
+    for (int i = 0; i < n; i++) {
+      CHECK(out[i].x >= 0 && out[i].y >= 0 && out[i].x + out[i].w <= W && out[i].y + out[i].h <= H && out[i].w > 0 && out[i].h > 0);
+      ui::dpCommit(cur.data(), shadow.data(), W, out[i]);
+    }
+    CHECK(shadow == cur);
+  }
+  // chỉ xét một vùng con: ngoài vùng không bị đụng tới
+  std::vector<uint16_t> a((size_t)W * H, 7), b((size_t)W * H, 7);
+  a[(size_t)10 * W + 10] = 1; a[(size_t)200 * W + 300] = 2;
+  const int n = ui::dpDiff(a.data(), b.data(), W, {0, 0, 100, 100}, out, 64);
+  CHECK(n == 1 && out[0].x <= 10 && out[0].x + out[0].w > 10 && out[0].y <= 10 && out[0].y + out[0].h > 10);
+}
+
 int main() {
-  t_codec(); t_safety(); t_decode_real(); t_scorer(); t_calibration_guard(); t_analyzer(); t_framelog(); t_accumulator(); t_manager(); t_linkinfo(); t_service(); t_switch(); t_profiles(); t_status(); t_power_button(); t_update();
+  t_codec(); t_safety(); t_decode_real(); t_scorer(); t_calibration_guard(); t_analyzer(); t_framelog(); t_accumulator(); t_manager(); t_linkinfo(); t_service(); t_switch(); t_profiles(); t_status(); t_power_button(); t_update(); t_diffpush();
   printf("unit_tests: %d đạt, %d trượt\n", g_pass, g_fail);
   return g_fail ? 1 : 0;
 }

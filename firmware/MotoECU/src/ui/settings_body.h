@@ -229,25 +229,36 @@
   }
 
   // ---- Màn hình ----
+  // thẻ độ sáng: vẽ riêng để kéo thanh chỉ vẽ lại và đẩy đúng thẻ này (hit = false: không thêm vùng bấm lần nữa)
+  void brightCard(Area a, bool hit) {
+    using namespace draw;
+    const int y = a.y;
+    card({(int16_t)a.x, (int16_t)y, (int16_t)a.w, 64});
+    onCard(assets::L_SET_BRIGHT, a.x + 12, y + 8, col::TEXT);
+    char s[8];
+    snprintf(s, sizeof s, "%d", cfg.brightness);
+    numR(g_, assets::NUM_S, s, a.x + a.w - 26, y + 7, col::TEXT, col::CARD);
+    onCard(assets::L_UNIT_PCT, a.x + a.w - 23, y + 9, col::MUTED);
+    const int x0 = a.x + 24, x1 = a.x + a.w - 24, ty = y + 44;
+    g_->fillRoundRect(x0, ty - 4, x1 - x0, 8, 4, col::TRACK);
+    const int kx = x0 + (cfg.brightness - 10) * (x1 - x0) / 90;
+    g_->fillRoundRect(x0, ty - 4, kx - x0, 8, 4, col::ACCENT);
+    g_->fillCircle(kx, ty, 12, col::TEXT);
+    sliderX0_ = x0; sliderX1_ = x1;
+    if (hit) addHit({(int16_t)a.x, (int16_t)(y + 26), (int16_t)a.w, 38}, A_BRIGHT);
+  }
+  void redrawBrightCard() {
+    const Area a = {scrArea_.x, scrArea_.y, scrArea_.w, scrArea_.h};
+    g_->fillRect(a.x - 2, a.y - 2, a.w + 4, 68, (uint32_t)col::BG);
+    brightCard(a, false);
+    addDirty({(int16_t)(a.x - 2), (int16_t)(a.y - 2), (int16_t)(a.w + 4), 68});
+  }
   void setScreen(Area a) {
     using namespace draw;
     static const uint16_t ROTL[2] = {assets::L_ROT_0, assets::L_ROT_180};
     int y = a.y;
-    card({(int16_t)a.x, (int16_t)y, (int16_t)a.w, 64});
-    onCard(assets::L_SET_BRIGHT, a.x + 12, y + 8, col::TEXT);
-    {
-      char s[8];
-      snprintf(s, sizeof s, "%d", cfg.brightness);
-      numR(g_, assets::NUM_S, s, a.x + a.w - 26, y + 7, col::TEXT, col::CARD);
-      onCard(assets::L_UNIT_PCT, a.x + a.w - 23, y + 9, col::MUTED);
-      const int x0 = a.x + 24, x1 = a.x + a.w - 24, ty = y + 44;
-      g_->fillRoundRect(x0, ty - 4, x1 - x0, 8, 4, col::TRACK);
-      const int kx = x0 + (cfg.brightness - 10) * (x1 - x0) / 90;
-      g_->fillRoundRect(x0, ty - 4, kx - x0, 8, 4, col::ACCENT);
-      g_->fillCircle(kx, ty, 12, col::TEXT);
-      sliderX0_ = x0; sliderX1_ = x1;
-      addHit({(int16_t)a.x, (int16_t)(y + 26), (int16_t)a.w, 38}, A_BRIGHT);
-    }
+    scrArea_ = {a.x, a.y, a.w, a.h};
+    brightCard(a, true);
     y += 70;
     const int rh = portrait_ ? 48 : 44;
     static const uint16_t ORL[2] = {assets::L_ORI_LAND, assets::L_ORI_PORT};
