@@ -59,6 +59,10 @@ int main(int argc, char** argv) {
   tapAct(App::A_M_READ); run(300);
   { const int H = S.app->curH(); drag(S.app->curW() / 2, H - 6, H - 20, 3); run(200); printf("vuot ngan: trang=%d (P_READ=%d)\n", (int)S.app->page(), (int)App::P_READ); }
   { const int H = S.app->curH(); drag(S.app->curW() / 2, H - 6, H - 90, 6); run(300); printf("vuot tu trang Doc ECU: trang=%d\n", (int)S.app->page()); }
+  // vuốt bắt đầu cách mép ~40 điểm (tấm điện trở sát mép hay mất mẫu đầu) và hơi chéo vẫn phải thoát
+  tapAct(App::A_M_READ); run(300);
+  { const int H = S.app->curH(); drag(S.app->curW() / 2 + 20, H - 42, H - 80, 4); run(300); printf("vuot bat dau cach mep 42: trang=%d (P_HOME=%d)\n", (int)S.app->page(), (int)App::P_HOME); }
+  tapAct(App::A_M_READ); run(300); save(out, "i2_cue_read");
   // nhấn một ô ở màn hình chính: chỉ vẽ lại bốn ô
   { int x, y; if (S.app->hitPos(App::A_M_DTC, 0, x, y)) { sim_touch(1, x, y); run(120); save(out, "j_tile_pressed"); sameAsFull("nhan o Chan doan"); sim_touch(0, x, y); run(60); } }
   run(400);

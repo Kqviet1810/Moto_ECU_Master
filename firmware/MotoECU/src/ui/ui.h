@@ -398,7 +398,7 @@ class App {
   }
   bool termsOk() const { return cfg.termsVer == TERMS_VER; }
   static constexpr uint8_t TERMS_VER = 1, CONSENT_VER = 1;
-  static constexpr const char* FW_VER = "1.1.2";   // số phiên bản hiện trên màn chào; MotoECU.ino kiểm static_assert khớp kFwVersion
+  static constexpr const char* FW_VER = "1.1.3";   // số phiên bản hiện trên màn chào; MotoECU.ino kiểm static_assert khớp kFwVersion
   bool takeFactoryReset() { bool r = factoryPending_; factoryPending_ = false; return r; }
   // sau khi thiết bị khởi động lại (mô phỏng): về màn hình mở đầu, giữ cấu hình
   void afterReboot() {
@@ -562,7 +562,7 @@ class App {
   // ---- cử chỉ: vuốt từ mép dưới lên = thoát về màn hình chính (như điện thoại) ----
   // Chạm bắt đầu trong dải EDGE_H điểm ảnh sát mép dưới: chưa xử lý như chạm thường. Kéo lên ≥ SWIPE_MIN thì về màn hình chính;
   // nhả tay mà chưa đủ quãng kéo thì phát lại như một lần chạm bình thường (nút sát mép dưới vẫn bấm được).
-  static constexpr int EDGE_H = 22, SWIPE_MIN = 34;
+  static constexpr int EDGE_H = 56, SWIPE_MIN = 30;   // tấm điện trở kém ở sát mép: mẫu đầu thường đã cách mép ~30–40 điểm → dải bắt đầu rộng
   bool edgeEligible() const {
     return page_ != P_HOME && page_ != P_SPLASH && page_ != P_KEYS && page_ != P_CONSENT && !(page_ == P_TERMS && termsFirst_) && !rebooting_ && !updBusy();
   }
@@ -575,7 +575,9 @@ class App {
     if (!edge_) return false;
     if (down) {
       edgeY_ = y;
-      if (edge_ == 1 && edgeY0_ - y >= SWIPE_MIN) { edge_ = 2; homeIdleMs_ = now; doAct(A_HOMEGO, 0, now); }
+      if (edge_ == 1 && y > edgeY0_) edgeY0_ = y;   // điểm thấp nhất đã chạm tới làm gốc (mẫu đầu ở mép tấm điện trở hay bị lệch/mất)
+      const int dx = x > edgeX0_ ? x - edgeX0_ : edgeX0_ - x;
+      if (edge_ == 1 && edgeY0_ - y >= SWIPE_MIN && dx <= (edgeY0_ - y) * 2) { edge_ = 2; homeIdleMs_ = now; doAct(A_HOMEGO, 0, now); }
       prevDown_ = true;
       return true;
     }
@@ -643,6 +645,31 @@ class App {
 
   // ---- vẽ những gì đã thay đổi; sau đó đọc dirty() để đẩy ra panel ----
   void render() {
+    renderBody();
+    drawEdgeCue();
+  }
+
+  // Vạch nhỏ sát đáy màn hình (như vạch "home" của điện thoại): chỉ chỗ đặt tay để vuốt lên thoát. Sáng lên khi đang chạm vào dải vuốt.
+  static constexpr int CUE_W = 96, CUE_H = 4, CUE_PAD = 4;
+  Rect cueRect() const { return {(int16_t)((curW() - CUE_W) / 2), (int16_t)(curH() - CUE_PAD - CUE_H), CUE_W, CUE_H}; }
+  void drawEdgeCue() {
+    if (!g_ || rebooting_) return;
+    const bool on = edgeEligible();
+    const uint8_t st = on ? (uint8_t)(1 + (edge_ ? 1 : 0)) : 0;
+    const Rect r = cueRect();
+    bool covered = false;   // đã có vùng bẩn chứa vạch → chắc chắn đã vẽ đè nền, phải vẽ lại vạch
+    for (int i = 0; i < nd_; i++) {
+      const Rect d = dirty_[i];
+      if (d.x <= r.x && d.y <= r.y && d.x + d.w >= r.x + r.w && d.y + d.h >= r.y + r.h) covered = true;
+    }
+    if (!on) { cueState_ = 0; return; }
+    if (!covered && st == cueState_) return;
+    cueState_ = st;
+    g_->fillRoundRect(r.x, r.y, r.w, r.h, CUE_H / 2, edge_ ? col::ACCENT : col::MUTED);
+    if (!covered) addDirty(r);
+  }
+
+  void renderBody() {
     if (!g_) return;
     nd_ = 0;
     if (col::isLight != (cfg.light != 0)) { col::apply(cfg.light != 0); needFull_ = true; }   // đổi giao diện sáng/tối
@@ -768,7 +795,8 @@ private:
   bool tilesDirty_ = false;     // màn hình chính: chỉ cần vẽ lại bốn ô
   bool brightPart_ = false;     // Cài đặt → Màn hình: chỉ cần vẽ lại thẻ độ sáng (đang kéo thanh)
   struct { int x, y, w, h; } scrArea_ = {0, 0, 0, 0};
-  uint8_t edge_ = 0;            // 0: không; 1: chạm bắt đầu ở mép dưới, chưa đủ quãng vuốt; 2: đã vuốt (đã thoát)
+  uint8_t cueState_ = 0;        // trạng thái vạch chỉ vuốt đã vẽ: 0 chưa/không có, 1 thường, 2 đang chạm
+  uint8_t edge_ = 0;           // 0: không; 1: chạm bắt đầu ở mép dưới, chưa đủ quãng vuốt; 2: đã vuốt (đã thoát)
   int edgeX0_ = 0, edgeY0_ = 0, edgeY_ = 0;
   bool edgeReplay_ = false;
   uint8_t msgWhich_ = 0;

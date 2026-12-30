@@ -61,7 +61,7 @@
 #include "src/storage/ui_bridge.h"
 
 using moto::console;   // in ra USB-C, đồng thời giữ lại cho DevLink đọc qua WiFi
-static constexpr const char* kFwVersion = "fw-1.1.2";   // khớp số phiên bản màn chào (ui::App::FW_VER); update/sign_fw.py đọc dòng này
+static constexpr const char* kFwVersion = "fw-1.1.3";   // khớp số phiên bản màn chào (ui::App::FW_VER); update/sign_fw.py đọc dòng này
 static constexpr bool fwVerMatches(const char* fw, const char* ui) { return *fw == 0 ? *ui == 0 : (*ui != 0 && *fw == *ui && fwVerMatches(fw + 1, ui + 1)); }
 static_assert(fwVerMatches(kFwVersion + 3, ui::App::FW_VER), "kFwVersion (fw-X.Y.Z) phai khop ui::App::FW_VER (X.Y.Z)");
 static const char* const kDecoderVer = "dec-1";   // đổi khi thay đổi cách giải mã: phiên đã lưu ghi kèm để giải mã lại đúng bản
