@@ -4,24 +4,6 @@
 // khi vào/ra các trang đó (pagePortrait, syncOrient).
 
   // ---------------------------------------------------------------- màn hình số liệu ----------
-  void drawHeaderDashP() {
-    using namespace draw;
-    g_->fillRect(0, 0, PW, 66, col::BG);
-    Rect gr = gearRect();
-    uint32_t bg = (pressSlot_ == -2) ? col::CARD_PRESS : col::CARD;
-    g_->fillRoundRect(gr.x, gr.y, gr.w, gr.h, 10, bg);
-    g_->drawRoundRect(gr.x, gr.y, gr.w, gr.h, 10, col::BORDER);
-    iconAt(g_, assets::I_GEAR, gr.x + (gr.w - 20) / 2, gr.y + 4, col::MUTED, bg);
-    g_->drawFastHLine(0, 35, PW, col::BORDER);
-    // hàng thứ hai: chip trạng thái bên trái, giờ (nếu bật) bên phải
-    Rect cr = chipRect();
-    bool pr = (pressSlot_ == -3);
-    g_->fillRoundRect(cr.x, cr.y, cr.w, cr.h, 11, pr ? col::CARD_PRESS : col::BG);
-    g_->drawRoundRect(cr.x, cr.y, cr.w, cr.h, 11, col::BORDER);
-    drawStatus(chipState(), cr.x + 9, cr.y + cr.h / 2);
-    drawClockR(PW - 8, 46, col::TEXT);
-  }
-
   // thẻ số liệu kiểu gọn: tên thông số + biểu tượng ở trên, số lớn + đơn vị ở dưới
   void drawCardP(int i) {
     using namespace draw;
@@ -178,12 +160,3 @@
     pillBtn({232, 150, 72, 32}, assets::L_NG_LATER, col::CARD_TOP, col::BORDER, col::TEXT, A_NUDGE_LATER);
   }
 
-  // ---------------------------------------------------------------- màn chào (dọc) ----------
-  void drawSplashP() {
-    using namespace draw;
-    nh_ = 0;
-    g_->fillScreen((uint32_t)0x000000);
-    ocimg(g_, oc::SPLASH, (PW - oc::SPLASH.w) / 2, 140, 0x000000);
-    splashBar(splashProgress(nowMs_ - splashAt_));
-    splashDone_ = false;
-  }

@@ -257,7 +257,9 @@ SIM_API void sim_init(uint32_t nowMs) {
   S.ecu = E_IDLE; S.wanted = false; S.link.clear();   // sim_init gọi lại được: máy mới, chưa kết nối
   S.app = new ui::App();
   S.app->cfg.defaults();
+  if (const char* e = getenv("SIM_PORT")) S.app->cfg.port = (e[0] == '1');   // chụp/xem bản dọc: SIM_PORT=1
   S.app->begin(&S.spr, nowMs);
+  if (S.app->curW() != ui::SCR_W) { S.spr.deleteSprite(); S.spr.createSprite(S.app->curW(), S.app->curH()); }
   S.tStart = nowMs;
   S.netStart = nowMs;
   S.lastFrame = 0;

@@ -76,7 +76,7 @@
     using namespace draw;
     nh_ = 0;
     g_->fillScreen((uint32_t)col::BG);
-    if (portrait_) ocimg(g_, oc::HOME, (PW - oc::HOME.w) / 2, 50, col::BG);
+    if (portrait_) ocimg(g_, oc::HOME, (PW - oc::HOME.w) / 2, 70, col::BG);
     else {
       // đầu xe mờ tan dần ở mép (nền trùng nền màn hình), logo ốc lớn, khẩu hiệu giữa hai vạch mảnh
       ocimg(g_, oc::BIKEG, SCR_W - oc::BIKEG.w, 38, col::BG);
@@ -89,14 +89,14 @@
       g_->drawFastHLine(tcx - gap - len, ty + 7, len, (uint32_t)col::BORDER);
       g_->drawFastHLine(tcx + gap, ty + 7, len, (uint32_t)col::BORDER);
     }
+    // V1.1.1: bốn ô — Đọc ECU (chính), Chẩn đoán lỗi, Dữ liệu thời gian thực, Cài đặt (bỏ ô Thiết bị & kết nối: vào Cài đặt → Kết nối).
+    // Ngang: một hàng bốn ô; dọc: lưới 2x2.
     if (portrait_) {
-      for (int i = 0; i < 3; i++) homeTile({(int16_t)(12 + i * 102), 208, 92, 112}, i);
-      for (int i = 3; i < 5; i++) homeTile({(int16_t)(63 + (i - 3) * 102), 332, 92, 112}, i);
+      for (int i = 0; i < 4; i++) homeTile({(int16_t)(12 + (i % 2) * 150), (int16_t)(208 + (i / 2) * 124), 146, 116}, i);
     } else {
-      for (int i = 0; i < 5; i++) homeTile({(int16_t)(14 + i * 92), 166, 84, 134}, i);
+      for (int i = 0; i < 4; i++) homeTile({(int16_t)(14 + i * 116), 166, 108, 134}, i);
     }
     drawHeaderDash();   // vẽ sau cùng: đầu xe không lấn lên thanh tiêu đề
-    addHit(grow(gearRect(), 8, 6), A_SETTINGS);
     addHit(chipHit(), A_LINK);
     if (nudgeVisible()) { if (portrait_) drawNudgeP(); else drawNudge(); }
     if (noticeVisible() && !portrait_) drawNotice();

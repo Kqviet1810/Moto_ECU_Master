@@ -10,19 +10,47 @@
 //                             'S' u8 page, demo, ecu, backlight, request, fahrenheit, dọc   trạng thái (khi có đổi)
 // Số nguyên nhiều byte: little-endian.
 #include "ui_sim.cpp"
+#ifdef _WIN32
+// Windows (g++ của scoop, không có poll.h / WSL): stdin là ống do serve.mjs mở → PeekNamedPipe; stdout phải ở chế độ nhị phân.
+#include <fcntl.h>
+#include <io.h>
+#include <windows.h>
+static uint32_t nowMs() { return (uint32_t)GetTickCount64(); }
+static void sleepMs(int ms) { Sleep((DWORD)ms); }
+static void binaryStdio() { _setmode(_fileno(stdout), _O_BINARY); _setmode(_fileno(stdin), _O_BINARY); }
+// >0: số byte đọc được; 0: chưa có gì; <0: trang đã đóng
+static long pollRead(uint8_t* buf, size_t cap) {
+  HANDLE h = GetStdHandle(STD_INPUT_HANDLE);
+  DWORD avail = 0;
+  if (!PeekNamedPipe(h, nullptr, 0, nullptr, &avail, nullptr)) return -1;
+  if (!avail) return 0;
+  DWORD got = 0;
+  if (!ReadFile(h, buf, avail < cap ? avail : (DWORD)cap, &got, nullptr) || !got) return -1;
+  return (long)got;
+}
+#else
 #include <poll.h>
 #include <time.h>
 #include <unistd.h>
-
 static uint32_t nowMs() {
   timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return (uint32_t)(ts.tv_sec * 1000UL + ts.tv_nsec / 1000000UL);
 }
+static void sleepMs(int ms) { usleep((useconds_t)ms * 1000); }
+static void binaryStdio() {}
+static long pollRead(uint8_t* buf, size_t cap) {
+  pollfd pf = {0, POLLIN, 0};
+  if (poll(&pf, 1, 0) <= 0 || !(pf.revents & POLLIN)) return 0;
+  ssize_t r = read(0, buf, cap);
+  return r <= 0 ? -1 : (long)r;
+}
+#endif
 
 static void put16(uint8_t*& p, int v) { *p++ = v & 255; *p++ = (v >> 8) & 255; }
 
 int main() {
+  binaryStdio();
   uint32_t t0 = nowMs();
   sim_init(0);
   uint8_t in[256];
@@ -31,10 +59,10 @@ int main() {
   static uint8_t out[8 * (ui::SCR_W * ui::SCR_H * 3 + 8) + 8];   // tối đa 8 vùng, mỗi vùng tới cả màn hình
   for (;;) {
     // --- lệnh từ trang ---
-    pollfd pf = {0, POLLIN, 0};
-    while (poll(&pf, 1, 0) > 0 && (pf.revents & POLLIN)) {
-      ssize_t r = read(0, in + nin, sizeof in - nin);
-      if (r <= 0) return 0;   // trang đóng
+    for (;;) {
+      long r = pollRead(in + nin, sizeof in - nin);
+      if (r < 0) return 0;   // trang đóng
+      if (r == 0) break;
       nin += (size_t)r;
       size_t i = 0;
       for (;;) {
@@ -89,6 +117,6 @@ int main() {
       fwrite(out, 1, (size_t)(p - out), stdout);
       fflush(stdout);
     }
-    usleep(4000);
+    sleepMs(4);
   }
 }

@@ -2,7 +2,7 @@
 // serve.mjs - máy chủ demo màn hình cảm ứng: chạy bản mô phỏng (sim_stream, mã giao diện THẬT của firmware) và đưa hình ảnh
 // sang trang web trong tools/ui_preview/web/ qua WebSocket. Chỉ nghe trên 127.0.0.1.
 //
-//   1) dựng bản mô phỏng (trong WSL/Linux):  bash tools/ui_preview/build_sim.sh native
+//   1) dựng bản mô phỏng:  Windows: bash tools/ui_preview/build_sim_windows.sh   |   WSL/Linux: bash tools/ui_preview/build_sim.sh native
 //   2) node tools/ui_preview/serve.mjs [cổng]          rồi mở http://127.0.0.1:8090/  (VS Code: "Simple Browser: Show")
 //
 // Windows: chạy sim_stream trong WSL (tên bản phân phối: biến WSL_DISTRO, mặc định Ubuntu-24.04).
@@ -23,6 +23,9 @@ const SW = 480, SH = 320;
 
 function startSim() {
   if (process.platform === 'win32') {
+    // Ưu tiên bản dựng thẳng cho Windows (bash tools/ui_preview/build_sim_windows.sh) — không cần WSL.
+    const exe = process.env.SIM_BIN || path.join(os.homedir(), '.cache/ui_sim/win/sim_stream.exe');
+    if (fs.existsSync(exe)) return spawn(exe, [], { stdio: ['pipe', 'pipe', 'inherit'] });
     const distro = process.env.WSL_DISTRO || 'Ubuntu-24.04';
     return spawn('wsl.exe', ['-d', distro, '--exec', 'bash', '-lc', 'exec ~/.cache/ui_sim/native/sim_stream'], { stdio: ['pipe', 'pipe', 'inherit'] });
   }

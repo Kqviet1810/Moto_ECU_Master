@@ -398,6 +398,7 @@ class App {
   }
   bool termsOk() const { return cfg.termsVer == TERMS_VER; }
   static constexpr uint8_t TERMS_VER = 1, CONSENT_VER = 1;
+  static constexpr const char* FW_VER = "1.1.1";   // số phiên bản hiện trên màn chào; MotoECU.ino kiểm static_assert khớp kFwVersion
   bool takeFactoryReset() { bool r = factoryPending_; factoryPending_ = false; return r; }
   // sau khi thiết bị khởi động lại (mô phỏng): về màn hình mở đầu, giữ cấu hình
   void afterReboot() {
@@ -427,7 +428,7 @@ class App {
     cfg.techMode = 0;
     if (cfg.consent > 2) cfg.consent = 0;
     if (cfg.rot > 1) cfg.rot = 0;
-    cfg.port = 0;   // V1.1: chỉ màn hình ngang
+    if (cfg.port > 1) cfg.port = 0;   // V1.1.1: có lại màn hình dọc (Cài đặt → Màn hình → Hướng)
     if (cfg.showClock > 1) cfg.showClock = 0;
     cfg.light = 0;                 // V1.1: chỉ giao diện tối
     cfg.termsVer = TERMS_VER;      // V1.1: bỏ điều khoản và hỏi đồng ý
@@ -907,8 +908,9 @@ private:
     draw::numR(g_, assets::NUM_S, t, rx, y, fg, col::BG);
   }
   // chip trạng thái ở thanh trên: nằm sát logo để chữ MOTRIX nằm giữa màn hình
-  Rect chipRect() const { return portrait_ ? Rect{8, 40, 116, 26} : Rect{68, 5, 116, 26}; }
-  Rect chipHit() const { return portrait_ ? Rect{6, 37, 122, 32} : Rect{66, 2, 122, 32}; }
+  // V1.1.1: không còn logo ở góc trái trên → chip trạng thái (DEMO...) nằm sát mép trái, cùng hàng với bánh răng, cả ngang lẫn dọc (tiêu đề cao 36 px).
+  Rect chipRect() const { return Rect{8, 5, 116, 26}; }
+  Rect chipHit() const { return Rect{6, 2, 122, 32}; }
 
   // ==================================================================================================
   //  DASHBOARD
@@ -924,15 +926,14 @@ private:
                                   {322, 250, 152, 64}};
     return R[i];
   }
-  Rect gaugeRect() const { return portrait_ ? Rect{56, 66, 208, 164} : Rect{128, 40, 224, 204}; }
+  Rect gaugeRect() const { return portrait_ ? Rect{56, 50, 208, 164} : Rect{128, 40, 224, 204}; }
   Rect gearRect() const { return portrait_ ? Rect{274, 3, 38, 29} : Rect{436, 3, 38, 29}; }
-  Rect headerRect() const { return portrait_ ? Rect{0, 0, (int16_t)PW, 66} : Rect{0, 0, (int16_t)SCR_W, 36}; }
+  Rect headerRect() const { return Rect{0, 0, (int16_t)curW(), 36}; }
 
   void buildDashHits() {
     nh_ = 0;
     addHit(grow(gearRect(), 8, 6), A_SETTINGS);
     addHit(chipHit(), A_LINK);
-    addHit({0, 0, 62, 36}, A_HOMEGO, -1);   // chạm logo: về màn hình chính
     for (int i = 0; i < NSLOT; i++) addHit(slotRect(i), A_DETAIL, i);
     addHit(gaugeRect(), A_DETAIL, NSLOT);  // NSLOT = đồng hồ vòng tua
   }
@@ -1034,23 +1035,23 @@ private:
 
   void drawHeaderDash() {
     using namespace draw;
-    if (portrait_) { drawHeaderDashP(); return; }
-    g_->fillRect(0, 0, SCR_W, 36, col::BG);
-    draw::ocimg(g_, oc::BAR, 6, 2, col::BG);                        // logo ốc (thay chữ M)
+    const bool home = (page_ == P_HOME);   // màn hình chính không có bánh răng (vào Cài đặt bằng ô Cài đặt)
+    g_->fillRect(0, 0, curW(), 36, col::BG);
     {
-      bool pr = (pressSlot_ == -3);
       Rect cr = chipRect();
-      g_->fillRoundRect(cr.x, cr.y, cr.w, cr.h, 11, pr ? col::CARD_PRESS : col::BG);
+      g_->fillRoundRect(cr.x, cr.y, cr.w, cr.h, 11, pressSlot_ == -3 ? col::CARD_PRESS : col::BG);
       g_->drawRoundRect(cr.x, cr.y, cr.w, cr.h, 11, col::BORDER);
     }
-    drawStatus(chipState(), 77, 18);
-    drawClockR(424, 10, col::TEXT);
-    Rect gr = gearRect();
-    uint32_t bg = (pressSlot_ == -2) ? col::CARD_PRESS : col::CARD;
-    g_->fillRoundRect(gr.x, gr.y, gr.w, gr.h, 10, bg);
-    g_->drawRoundRect(gr.x, gr.y, gr.w, gr.h, 10, col::BORDER);
-    iconAt(g_, assets::I_GEAR, gr.x + (gr.w - 20) / 2, gr.y + 4, col::MUTED, bg);
-    g_->drawFastHLine(0, 35, SCR_W, col::BORDER);
+    drawStatus(chipState(), 17, 18);
+    drawClockR(home ? curW() - 10 : gearRect().x - 12, 10, col::TEXT);
+    if (!home) {
+      Rect gr = gearRect();
+      uint32_t bg = (pressSlot_ == -2) ? col::CARD_PRESS : col::CARD;
+      g_->fillRoundRect(gr.x, gr.y, gr.w, gr.h, 10, bg);
+      g_->drawRoundRect(gr.x, gr.y, gr.w, gr.h, 10, col::BORDER);
+      iconAt(g_, assets::I_GEAR, gr.x + (gr.w - 20) / 2, gr.y + 4, col::MUTED, bg);
+    }
+    g_->drawFastHLine(0, 35, curW(), col::BORDER);
   }
 
   void segBar(int x, int y, int w, int n, float f01, uint32_t on) {
@@ -1140,7 +1141,7 @@ private:
   void drawGauge() {
     using namespace draw;
     const Rect gr = gaugeRect();
-    if (portrait_) { G_CX = 160; G_CY = 164; G_RO = 98; G_RI = 85; }
+    if (portrait_) { G_CX = 160; G_CY = 148; G_RO = 98; G_RI = 85; }
     else { G_CX = 240; G_CY = 134; G_RO = 94; G_RI = 82; }
     const int cx = G_CX, cy = G_CY;
     bool ok = data_.valid[M_RPM];
@@ -1149,7 +1150,7 @@ private:
     if (nseg != ringSegs_ || ringCx_ != cx) { buildRing(nseg); ringCx_ = cx; }
 
     g_->fillRect(gr.x, gr.y, gr.w, gr.h, col::BG);
-    if (!portrait_) ocimg(g_, oc::GHOSTS, cx - oc::GHOSTS.w / 2, 188, col::BG, 0.42f);   // logo ỐC mờ dưới số vòng tua
+    if (!portrait_) ocimg(g_, oc::GHOSTS, cx - oc::GHOSTS.w / 2, 188, col::BG);   // logo ỐC rõ nét dưới số vòng tua
 
     // vòng vạch
     float f = rpm / (float)cfg.rpmMax;
@@ -1405,7 +1406,7 @@ private:
         break;
       case A_CAT:
         if (updBusy()) break;
-        if (h.arg == C_NET || h.arg == C_INFO) { netTab_ = (h.arg == C_NET) ? NT_LINKS : NT_INFO; initDraft(); navTo(P_NET); break; }
+        if (h.arg == C_NET) { netTab_ = NT_LINKS; initDraft(); navTo(P_NET); break; }
         cat_ = (int8_t)h.arg; needFull_ = true;
         break;
       case A_BRIGHT: {

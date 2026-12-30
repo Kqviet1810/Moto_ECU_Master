@@ -196,32 +196,78 @@
     labelIn(g_, lbl, r, fg, fill);
     if (enabled) addHit(r, a, arg);
   }
-  // ---- màn chào MOTRIX (theo bản thiết kế brand/motrix_splash_ref.png): nền đen cố định cả hai giao diện sáng/tối ----
-  // Logo, tên, khẩu hiệu, dòng "Khởi tạo hệ thống...", biểu tượng, FW và MOTRIX TECH đều đã in sẵn trong brand::SPLASH (vẽ MỘT lần).
-  // Chỉ thanh tiến trình chạy: mỗi khung chỉ đẩy ra panel vùng 356x20 điểm ảnh (khoảng 7000), nên mượt dù SPI chỉ 40 MHz.
-  int BAR_X = 66, BAR_Y = 234, BAR_W = 348, BAR_H = 12;   // màn chào dọc: thanh nằm giữa, thấp hơn
-  void splashGeom() { if (portrait_) { BAR_X = 50; BAR_Y = 330; BAR_W = 220; } else { BAR_X = 66; BAR_Y = 234; BAR_W = 348; } }
+  // ---- màn chào (V1.1.1) ----
+  // Nền đen cố định. Trình tự (tổng ~2,3 s): logo ỐC hiện dần → khẩu hiệu giữa hai vạch mảnh và số phiên bản hiện dần → thanh tiến trình mảnh chạy đầy.
+  // Mỗi khung chỉ vẽ lại phần vừa đổi và chỉ đẩy đúng vùng đó ra panel (logo ~300x163, thanh ~220x10), nên mượt dù SPI chỉ 40 MHz.
+  // Số phiên bản vẽ lúc chạy từ FW_VER (MotoECU.ino kiểm static_assert khớp kFwVersion), không in sẵn vào ảnh.
+  int BAR_X = 140, BAR_Y = 262, BAR_W = 200, BAR_H = 4;
+  int SPL_LX = 90, SPL_LY = 44, SPL_TY = 222, SPL_VY = 292;
+  int8_t splLs_ = -1, splTs_ = -1;   // bậc hiện dần đã vẽ của logo / của khẩu hiệu+phiên bản
+  void splashGeom() {
+    if (portrait_) { SPL_LX = (PW - oc::SPLASH.w) / 2; SPL_LY = 110; SPL_TY = 292; BAR_W = 200; BAR_X = (PW - BAR_W) / 2; BAR_Y = 346; SPL_VY = 440; }
+    else           { SPL_LX = (SCR_W - oc::SPLASH.w) / 2; SPL_LY = 40; SPL_TY = 218; BAR_W = 220; BAR_X = (SCR_W - BAR_W) / 2; BAR_Y = 262; SPL_VY = 292; }
+  }
   static float easeInOut(float x) { x = x < 0 ? 0 : (x > 1 ? 1 : x); return x * x * (3.0f - 2.0f * x); }
-  static float splashProgress(uint32_t t) { return easeInOut(t / 2300.0f); }
+  static float splashProgress(uint32_t t) { return t <= 500 ? 0.0f : easeInOut((t - 500) / 1800.0f); }
   void splashBar(float p) {
-    g_->fillRect(BAR_X - 3, BAR_Y - 3, BAR_W + 6, BAR_H + 6, (uint32_t)0x000000);
-    g_->fillSmoothRoundRect(BAR_X, BAR_Y, BAR_W, BAR_H, 6, (uint32_t)0x3B485A);          // viền mảnh
-    g_->fillSmoothRoundRect(BAR_X + 1, BAR_Y + 1, BAR_W - 2, BAR_H - 2, 5, (uint32_t)0x171E27);    // rãnh
+    g_->fillRect(BAR_X - 2, BAR_Y - 2, BAR_W + 4, BAR_H + 4, (uint32_t)0x000000);
+    g_->fillSmoothRoundRect(BAR_X, BAR_Y, BAR_W, BAR_H, 2, (uint32_t)0x1B232D);                   // rãnh
     int fw = (int)lroundf(p * BAR_W);
     if (fw > 0) {
       g_->setClipRect(BAR_X, BAR_Y, fw, BAR_H);
-      g_->fillSmoothRoundRect(BAR_X, BAR_Y, BAR_W, BAR_H, 6, (uint32_t)0x00C9FD);                  // phần đã chạy, cắt thẳng ở đầu
+      g_->fillSmoothRoundRect(BAR_X, BAR_Y, BAR_W, BAR_H, 2, (uint32_t)0x3FA9F5);                 // phần đã chạy
       g_->clearClipRect();
     }
   }
-  void drawSplash() {
+  // khẩu hiệu + số phiên bản, hiện dần theo bậc 1..3 (3 = đủ màu)
+  void splashCaption(int step) {
     using namespace draw;
+    const float v = step >= 3 ? 1.0f : step / 3.0f;
+    const uint32_t tag = mix888(col::MUTED, 0x000000, v), ver = mix888(col::DIM, 0x000000, v);
+    const int cx = curW() / 2;
+    const assets::Mask& tg = home::T_TAG;
+    g_->fillRect(0, SPL_TY - 2, curW(), tg.h + 6, (uint32_t)0x000000);
+    mask(g_, tg, cx - tg.w / 2, SPL_TY, tag, 0x000000);
+    const int gap = tg.w / 2 + 10, len = portrait_ ? 20 : 34;
+    const uint32_t ln = mix888(col::BORDER, 0x000000, v);
+    g_->drawFastHLine(cx - gap - len, SPL_TY + 7, len, ln);
+    g_->drawFastHLine(cx + gap, SPL_TY + 7, len, ln);
+    char t[16];
+    snprintf(t, sizeof t, "V%s", FW_VER);
+    g_->fillRect(0, SPL_VY - 2, curW(), assets::ASC_S.h + 4, (uint32_t)0x000000);
+    asciiC(g_, assets::ASC_S, t, cx, SPL_VY, ver, 0x000000);
+  }
+  // vẽ khung màn chào ở thời điểm t (ms kể từ lúc bắt đầu); full = vẽ lại cả màn (đã xoá nền), ngược lại chỉ vẽ phần đổi và đánh dấu vùng cần đẩy
+  void splashPaint(uint32_t t, bool full) {
+    using namespace draw;
+    int ls = t < 120 ? 0 : (int)((t - 120) / 70);
+    if (ls > 8) ls = 8;
+    int ts = t < 760 ? 0 : (int)((t - 760) / 90) + 1;
+    if (ts > 3) ts = 3;
+    if (full) { splLs_ = -1; splTs_ = -1; }
+    if (ls > 0 && ls != splLs_) {
+      splLs_ = (int8_t)ls;
+      ocimg(g_, oc::SPLASH, SPL_LX, SPL_LY, 0x000000, ls >= 8 ? 1.0f : ls / 8.0f);
+      if (!full) addDirty({(int16_t)SPL_LX, (int16_t)SPL_LY, (int16_t)oc::SPLASH.w, (int16_t)oc::SPLASH.h});
+    }
+    if (ts > 0 && ts != splTs_) {
+      splTs_ = (int8_t)ts;
+      splashCaption(ts);
+      if (!full) {
+        addDirty({0, (int16_t)(SPL_TY - 2), (int16_t)curW(), 22});
+        addDirty({0, (int16_t)(SPL_VY - 2), (int16_t)curW(), (int16_t)(assets::ASC_S.h + 4)});
+      }
+    }
+    splashBar(splashProgress(t));
+    if (!full) addDirty({(int16_t)(BAR_X - 2), (int16_t)(BAR_Y - 2), (int16_t)(BAR_W + 4), (int16_t)(BAR_H + 4)});
+  }
+  void drawSplash() {
     splashGeom();
-    if (portrait_) { drawSplashP(); return; }
     nh_ = 0;
     g_->fillScreen((uint32_t)0x000000);
-    ocimg(g_, oc::SPLASH, (SCR_W - oc::SPLASH.w) / 2, 22, 0x000000);   // logo ỐC + FW V1.1.0
-    splashBar(splashProgress(nowMs_ - splashAt_));
+    uint32_t t = nowMs_ - splashAt_;
+    if (t > 2300) t = 2300;
+    splashPaint(t, true);
     splashDone_ = false;
   }
   void renderSplash() {
@@ -231,8 +277,7 @@
     splashFrameAt_ = nowMs_;
     uint32_t t = nowMs_ - splashAt_;
     if (t >= 2300) { t = 2300; splashDone_ = true; }   // khung cuối: thanh đầy
-    splashBar(splashProgress(t));
-    addDirty({(int16_t)(BAR_X - 3), (int16_t)(BAR_Y - 3), (int16_t)(BAR_W + 6), (int16_t)(BAR_H + 6)});
+    splashPaint(t, false);
   }
   // hộp nhắc điều khoản: nổi lên trên màn hình mở đầu (nền mờ đi), bấm Đọc điều khoản mới mở các điều
   void drawTermsSheet() {

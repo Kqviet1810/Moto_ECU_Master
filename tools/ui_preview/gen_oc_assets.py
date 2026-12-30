@@ -20,7 +20,6 @@ SRC = os.path.join(HERE, "brand", "oc_logo.png")
 OUT = os.path.join(HERE, "..", "..", "firmware", "MotoECU", "src", "ui", "oc_assets.h")
 BAND_MAX = 10000
 TRANSP = 255
-FW_TEXT = "FW V1.1.0"        # trùng kFwVersion trong MotoECU.ino
 
 
 def hull(points):
@@ -166,6 +165,33 @@ def add_caption(rgbp, a, text, extra=30):
     return rgbp2, a2
 
 
+def drop_specks(a, thr=0.18, min_size=40):
+    """Xoá các cụm điểm ảnh rời nhỏ hơn min_size (không nối với thân logo)."""
+    h, w = a.shape
+    solid = a >= thr
+    seen = np.zeros_like(solid)
+    out = a.copy()
+    for y0 in range(h):
+        for x0 in range(w):
+            if not solid[y0, x0] or seen[y0, x0]:
+                continue
+            stack, comp = [(y0, x0)], []
+            seen[y0, x0] = True
+            while stack:
+                y, x = stack.pop()
+                comp.append((y, x))
+                for dy in (-1, 0, 1):
+                    for dx in (-1, 0, 1):
+                        yy, xx = y + dy, x + dx
+                        if 0 <= yy < h and 0 <= xx < w and solid[yy, xx] and not seen[yy, xx]:
+                            seen[yy, xx] = True
+                            stack.append((yy, xx))
+            if len(comp) < min_size:
+                for y, x in comp:
+                    out[y, x] = 0
+    return out
+
+
 def to_pal(rgbp, a, dither=False):
     h, w = a.shape
     img = Image.fromarray((rgbp * 255 + 0.5).astype(np.uint8), "RGB")
@@ -228,8 +254,9 @@ def main():
             rgbp, a = make_hero(rgb, alpha, width)
         else:
             rgbp, a = make(rgb, alpha, width)
-        if name == "SPLASH":     # dòng phiên bản dưới logo
-            rgbp, a = add_caption(rgbp, a, FW_TEXT)
+        # SPLASH: V1.1.1 không còn in sẵn dòng phiên bản vào ảnh; firmware vẽ chữ phiên bản lúc chạy (đúng với kFwVersion).
+        if name == "SPLASH":     # bỏ vài điểm ảnh lẻ (hạt bụi của ảnh gốc ở hai góc trên) để màn chào sạch
+            a = drop_specks(a)
         idx, colors = to_pal(rgbp, a, dither=(name == "HOMEBG"))
         out.append(c_array("%s_PAL" % name, colors, 12, "uint16_t"))
         rows = []

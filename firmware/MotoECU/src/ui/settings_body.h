@@ -74,25 +74,36 @@
 
   // ================================================================ Cài đặt ================
   void drawSettings() {
-    // V1.1: chỉ còn Màn hình, Ô hiển thị, Vòng tua, Kết nối
+    // V1.1.1: Màn hình, Ô hiển thị, Vòng tua, Kết nối, Cập nhật, Thông tin
     static const uint8_t CATS[3] = {C_SCREEN, C_SLOTS, C_GAUGE};
     static const uint16_t TT[3] = {assets::L_CAT_SCREEN, assets::L_CAT_SLOTS, assets::L_CAT_GAUGE};
     static const uint8_t IC[3] = {assets::I_EYE, assets::I_BARS, assets::I_SPEED};
-    NavItem it[5];
+    NavItem it[6];
     for (int i = 0; i < 3; i++) it[i] = {IC[i], &draw::label(TT[i]), nullptr, A_CAT, CATS[i]};
     it[3] = {assets::I_GEAR, &draw::label(assets::L_CAT_NET), nullptr, A_CAT, C_NET};
     it[4] = {assets::I_UPDATE, &draw::label(assets::L_CAT_UPD), nullptr, A_CAT, C_UPD};
+    it[5] = {assets::I_INFO, &draw::label(assets::L_CAT_INFO), nullptr, A_CAT, C_INFO};
     int si = 0;
     for (int i = 0; i < 3; i++) if (cat_ == CATS[i]) si = i;
     if (cat_ == C_UPD) si = 4;
-    const assets::Mask& ttl = draw::label(si == 4 ? assets::L_CAT_UPD : TT[si]);
-    const Area a = drawShell(it, 5, si, ttl, draw::label(si == 4 ? assets::L_CAT_UPD : assets::L_SET_TITLE));
+    if (cat_ == C_INFO) si = 5;
+    const assets::Mask& ttl = draw::label(si == 4 ? assets::L_CAT_UPD : (si == 5 ? assets::L_CAT_INFO : TT[si]));
+    const Area a = drawShell(it, 6, si, ttl, draw::label(si == 4 ? assets::L_CAT_UPD : (si == 5 ? assets::L_CAT_INFO : assets::L_SET_TITLE)));
     if (si == 4) { setUpdate(a); return; }
+    if (si == 5) { setInfo(a); return; }
     switch (CATS[si]) {
       case C_SLOTS: setSlots(a); break;
       case C_GAUGE: setGauge(a); break;
       default: setScreen(a); break;
     }
+  }
+
+  // ---- Thông tin: Điều khoản sử dụng + Chế độ thử (xem giao diện bằng số liệu mô phỏng) ----
+  void setInfo(Area a) {
+    using namespace draw;
+    const int bh = portrait_ ? 56 : 52;
+    tryButton({(int16_t)a.x, (int16_t)a.y, (int16_t)a.w, (int16_t)bh});
+    linkButton({(int16_t)a.x, (int16_t)(a.y + bh + 10), (int16_t)a.w, (int16_t)bh}, assets::L_TM_BTN, A_TERMS_OPEN, 0, col::BORDER, true);
   }
 
   // ---- Cập nhật phần mềm ----
@@ -239,14 +250,16 @@
     }
     y += 70;
     const int rh = portrait_ ? 48 : 44;
-    group(a.x, y, a.w, 1, rh);
-    const struct { uint16_t name; const uint16_t* opt; int sel; Act act; } R[1] = {
+    static const uint16_t ORL[2] = {assets::L_ORI_LAND, assets::L_ORI_PORT};
+    group(a.x, y, a.w, 2, rh);
+    const struct { uint16_t name; const uint16_t* opt; int sel; Act act; } R[2] = {
+        {assets::L_SET_ORIENT, ORL, cfg.port ? 1 : 0, A_PORT},
         {assets::L_SET_ROT, ROTL, cfg.rot ? 1 : 0, A_ROT}};
-    for (int i = 0; i < 1; i++) {
+    for (int i = 0; i < 2; i++) {
       rowName(R[i].name, a.x, y + i * rh, rh);
       segmentedN({(int16_t)(a.x + a.w - 144), (int16_t)(y + i * rh + (rh - 30) / 2), 136, 30}, R[i].opt, 2, R[i].sel, R[i].act);
     }
-    y += 1 * rh + 6;
+    y += 2 * rh + 6;
     bigButton({(int16_t)a.x, (int16_t)y, (int16_t)a.w, 36}, assets::L_SET_CALIB, col::ACCENT, A_CALIB);
     y += 40;
     if (!portrait_) {
