@@ -56,6 +56,22 @@ inline int dpDiff(const uint16_t* cur, const uint16_t* shadow, int stride, DPRec
   return n;
 }
 
+// Ước lượng nhanh % ô khác nhau trong region (chỉ so hàng đầu của mỗi ô → rẻ gấp ~8 lần dpDiff). Dùng để quyết định có nên so/chép bóng không:
+// khi gần như cả vùng đổi (chuyển trang) thì so + chép bóng (~40 ms trên PSRAM) tốn hơn phần SPI tiết kiệm được.
+inline int dpChangedPercent(const uint16_t* cur, const uint16_t* shadow, int stride, DPRect region) {
+  int total = 0, changed = 0;
+  const int x1 = region.x + region.w, y1 = region.y + region.h;
+  for (int by = region.y; by < y1; by += DP_TILE_H) {
+    for (int tx = region.x; tx < x1; tx += DP_TILE_W) {
+      const int tw = (tx + DP_TILE_W <= x1) ? DP_TILE_W : (x1 - tx);
+      const size_t off = (size_t)by * stride + tx;
+      total++;
+      if (memcmp(cur + off, shadow + off, (size_t)tw * 2) != 0) changed++;
+    }
+  }
+  return total ? changed * 100 / total : 0;
+}
+
 // Chép vùng r từ cur sang shadow (sau khi đã đẩy vùng đó ra panel).
 inline void dpCommit(const uint16_t* cur, uint16_t* shadow, int stride, DPRect r) {
   for (int y = r.y; y < r.y + r.h; y++) memcpy(shadow + (size_t)y * stride + r.x, cur + (size_t)y * stride + r.x, (size_t)r.w * 2);

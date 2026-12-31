@@ -234,7 +234,7 @@ def main():
     args = ap.parse_args()
     rgb = Image.open(SRC).convert("RGB")
     alpha = alpha_mask(rgb)
-    jobs = [("SPLASH", 300), ("HOME", 190), ("GHOST", 150), ("GHOSTS", 100), ("BAR", 56), ("LOGOL", 176), ("BIKEG", 150)]
+    jobs = [("SPLASH", 300), ("HOME", 190), ("READ", 212), ("GHOST", 150), ("GHOSTS", 100), ("BAR", 56), ("LOGOL", 176), ("BIKEG", 150)]
     out = ["// SINH TỰ ĐỘNG bởi tools/ui_preview/gen_oc_assets.py từ brand/oc_logo.png – ĐỪNG sửa tay.",
            "// Logo ỐC (V1.1): ảnh bảng màu 255 màu + chỉ số 255 = trong suốt; mỗi dải nén DEFLATE (z = số byte nén, 0 = thô).",
            "#pragma once", "#include <stdint.h>", "#ifndef PROGMEM", "#define PROGMEM", "#endif", "", "namespace oc {", "",

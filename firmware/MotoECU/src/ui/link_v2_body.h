@@ -95,7 +95,12 @@
       snprintf(u, sizeof u, "%s%s", (it[i].ok && it[i].est) ? "~" : "", it[i].val);
       num(g_, assets::NUM_S, u, r.x + 8, r.y + r.h - assets::NUM_S.h - 6, it[i].ok ? col::TEXT : col::DIM, col::CARD);
     }
-    labelAt(g_, assets::L_DT_EST, x0 + 2, y0 + 4 * (rh + 4) + 2, col::DIM, col::BG);
+    if (cols == 4) {   // ngang: ô cuối đứng một mình ở hàng thứ tư → ghi chú đặt cạnh nó, khỏi sát mép dưới (nơi có vạch vuốt)
+      labelAt(g_, assets::L_DT_EST, x0 + cw + 4 + 12, y0 + 3 * (rh + 4) + (rh - 16) / 2, col::DIM, col::BG);
+    } else {
+      const int rows = (13 + cols - 1) / cols;   // bản dọc (2 cột) có 7 hàng, không phải 4
+      labelAt(g_, assets::L_DT_EST, x0 + 2, y0 + rows * (rh + 4) + 2, col::DIM, col::BG);
+    }
   }
   void drawLinkTables() { drawLinkDetailList(8, 78, 4, 113, 50); }
   void drawLinkTablesP() { drawLinkDetailList(8, 82, 2, 150, 40); }

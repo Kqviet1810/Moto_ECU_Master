@@ -676,6 +676,15 @@ static void t_diffpush() {
   shadow = cur;
   ui::DPRect out[64];
   CHECK(ui::dpDiff(cur.data(), shadow.data(), W, {0, 0, W, H}, out, 64) == 0);   // không đổi → không đẩy gì
+  CHECK(ui::dpChangedPercent(cur.data(), shadow.data(), W, {0, 0, W, H}) == 0);   // giống hệt → 0%
+  { std::vector<uint16_t> other((size_t)W * H);
+    for (size_t i = 0; i < other.size(); i++) other[i] = (uint16_t)(cur[i] ^ 0x1);
+    CHECK(ui::dpChangedPercent(cur.data(), other.data(), W, {0, 0, W, H}) == 100);   // đổi hết → 100%
+    other = cur;
+    for (int y = 0; y < H; y++) for (int x = 0; x < W / 2; x++) other[(size_t)y * W + x] ^= 1;   // nửa trái đổi → ~50%
+    const int pc = ui::dpChangedPercent(cur.data(), other.data(), W, {0, 0, W, H});
+    CHECK(pc >= 45 && pc <= 55);
+  }
   for (int round = 0; round < 200; round++) {
     const int k = 1 + (int)(rnd() % 6);
     for (int i = 0; i < k; i++) {   // vài mảng đổi ngẫu nhiên (kể cả 1 điểm ảnh, sát mép phải/dưới)

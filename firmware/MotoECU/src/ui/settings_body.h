@@ -10,6 +10,16 @@
     if (ico < 0) draw::mask(g_, home::IC_DEV_S, x, y, fg, bg);
     else draw::iconAt(g_, ico, x, y, fg, bg);
   }
+  // tab bo góc: tab thường nổi nhẹ khỏi nền cột; tab đang chọn ngả sang màu nhấn, có viền nhấn
+  uint32_t tabFill(bool on) const { return on ? draw::mix888(col::ACCENT, col::CARD_TOP, 0.22f) : (uint32_t)col::CARD_TOP; }
+  void drawTabPill(int x, int y, int w, int h, bool on) {
+    if (on) {
+      g_->fillSmoothRoundRect(x, y, w, h, 11, (uint32_t)col::ACCENT);
+      g_->fillSmoothRoundRect(x + 1, y + 1, w - 2, h - 2, 10, tabFill(true));
+    } else {
+      g_->fillSmoothRoundRect(x, y, w, h, 11, tabFill(false));
+    }
+  }
   // Khung trang; trả về vùng dành cho nội dung.
   Area drawShell(const NavItem* it, int n, int sel, const assets::Mask& title, const assets::Mask& header) {
     using namespace draw;
@@ -24,17 +34,14 @@
       for (int i = 0; i < n; i++) {
         const int y = 40 + i * 40;
         const bool on = (i == sel);
-        const uint32_t bg = on ? col::BG : col::CARD, fg = on ? col::TEXT : col::MUTED;
-        if (on) {
-          g_->fillRect(0, y, SIDE_W, 40, col::BG);
-          g_->fillRect(0, y, 4, 40, col::ACCENT);
-        }
-        navIcon(it[i].ico, 10, y + 10, on ? col::ACCENT : col::MUTED, bg);
+        const uint32_t bg = tabFill(on), fg = on ? col::TEXT : col::MUTED;
+        drawTabPill(4, y + 3, SIDE_W - 8, 34, on);
+        navIcon(it[i].ico, 9, y + 10, on ? col::ACCENT : col::MUTED, bg);
         if (it[i].t2) {
-          mask(g_, *it[i].t, 36, y + 5, fg, bg);
-          mask(g_, *it[i].t2, 36, y + 20, fg, bg);
+          mask(g_, *it[i].t, 31, y + 5, fg, bg);
+          mask(g_, *it[i].t2, 31, y + 20, fg, bg);
         } else {
-          mask(g_, *it[i].t, 36, y + (40 - it[i].t->h) / 2, fg, bg);
+          mask(g_, *it[i].t, 31, y + (40 - it[i].t->h) / 2, fg, bg);
         }
         addHit({0, (int16_t)y, SIDE_W, 40}, it[i].act, it[i].arg);
       }
@@ -53,11 +60,8 @@
     for (int i = 0; i < n; i++) {
       const int x = (PW - cw * n) / 2 + i * cw;
       const bool on = (i == sel);
-      if (on) {
-        g_->fillRect(x, 43, cw, 44, col::BG);
-        g_->fillRect(x + 6, 84, cw - 12, 3, col::ACCENT);
-      }
-      navIcon(it[i].ico, x + (cw - 20) / 2, 54, on ? col::ACCENT : col::MUTED, on ? col::BG : col::CARD);
+      drawTabPill(x + 2, 47, cw - 4, 36, on);
+      navIcon(it[i].ico, x + (cw - 20) / 2, 55, on ? col::ACCENT : col::MUTED, tabFill(on));
       addHit({(int16_t)x, 43, (int16_t)cw, 44}, it[i].act, it[i].arg);
     }
     mask(g_, title, 10, 94, col::MUTED, col::BG);
@@ -230,28 +234,40 @@
 
   // ---- Màn hình ----
   // thẻ độ sáng: vẽ riêng để kéo thanh chỉ vẽ lại và đẩy đúng thẻ này (hit = false: không thêm vùng bấm lần nữa)
-  void brightCard(Area a, bool hit) {
+  // phần động của thẻ: con số và dải thanh trượt (phần còn lại của thẻ giữ nguyên); dùng chung cho vẽ cả thẻ và vẽ lại khi kéo
+  void brightNumber(const Area& a) {
     using namespace draw;
-    const int y = a.y;
-    card({(int16_t)a.x, (int16_t)y, (int16_t)a.w, 64});
-    onCard(assets::L_SET_BRIGHT, a.x + 12, y + 8, col::TEXT);
     char s[8];
     snprintf(s, sizeof s, "%d", cfg.brightness);
-    numR(g_, assets::NUM_S, s, a.x + a.w - 26, y + 7, col::TEXT, col::CARD);
-    onCard(assets::L_UNIT_PCT, a.x + a.w - 23, y + 9, col::MUTED);
-    const int x0 = a.x + 24, x1 = a.x + a.w - 24, ty = y + 44;
+    g_->fillRect(a.x + a.w - 26 - 56, a.y + 5, 56, 20, (uint32_t)col::CARD);   // chừa chữ "%" bên phải
+    numR(g_, assets::NUM_S, s, a.x + a.w - 26, a.y + 7, col::TEXT, col::CARD);
+  }
+  void brightSlider(const Area& a) {
+    const int x0 = a.x + 24, x1 = a.x + a.w - 24, ty = a.y + 44;
+    g_->fillRect(a.x + 10, a.y + 30, a.w - 20, 28, (uint32_t)col::CARD);   // chừa góc bo của thẻ (bán kính 10)
     g_->fillRoundRect(x0, ty - 4, x1 - x0, 8, 4, col::TRACK);
     const int kx = x0 + (cfg.brightness - 10) * (x1 - x0) / 90;
     g_->fillRoundRect(x0, ty - 4, kx - x0, 8, 4, col::ACCENT);
     g_->fillCircle(kx, ty, 12, col::TEXT);
     sliderX0_ = x0; sliderX1_ = x1;
+  }
+  void brightCard(Area a, bool hit) {
+    using namespace draw;
+    const int y = a.y;
+    card({(int16_t)a.x, (int16_t)y, (int16_t)a.w, 64});
+    onCard(assets::L_SET_BRIGHT, a.x + 12, y + 8, col::TEXT);
+    brightNumber(a);
+    onCard(assets::L_UNIT_PCT, a.x + a.w - 23, y + 9, col::MUTED);
+    brightSlider(a);
     if (hit) addHit({(int16_t)a.x, (int16_t)(y + 26), (int16_t)a.w, 38}, A_BRIGHT);
   }
+  // kéo thanh: chỉ vẽ lại con số và dải thanh trượt (~27 KB thay vì cả thẻ + viền ~60 KB)
   void redrawBrightCard() {
     const Area a = {scrArea_.x, scrArea_.y, scrArea_.w, scrArea_.h};
-    g_->fillRect(a.x - 2, a.y - 2, a.w + 4, 68, (uint32_t)col::BG);
-    brightCard(a, false);
-    addDirty({(int16_t)(a.x - 2), (int16_t)(a.y - 2), (int16_t)(a.w + 4), 68});
+    brightNumber(a);
+    brightSlider(a);
+    addDirty({(int16_t)(a.x + a.w - 26 - 56), (int16_t)(a.y + 5), 56, 20});
+    addDirty({(int16_t)(a.x + 10), (int16_t)(a.y + 30), (int16_t)(a.w - 20), 28});
   }
   void setScreen(Area a) {
     using namespace draw;

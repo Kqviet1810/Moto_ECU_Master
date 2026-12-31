@@ -398,7 +398,7 @@ class App {
   }
   bool termsOk() const { return cfg.termsVer == TERMS_VER; }
   static constexpr uint8_t TERMS_VER = 1, CONSENT_VER = 1;
-  static constexpr const char* FW_VER = "1.1.3";   // số phiên bản hiện trên màn chào; MotoECU.ino kiểm static_assert khớp kFwVersion
+  static constexpr const char* FW_VER = "1.1.4";   // số phiên bản hiện trên màn chào; MotoECU.ino kiểm static_assert khớp kFwVersion
   bool takeFactoryReset() { bool r = factoryPending_; factoryPending_ = false; return r; }
   // sau khi thiết bị khởi động lại (mô phỏng): về màn hình mở đầu, giữ cấu hình
   void afterReboot() {
@@ -650,7 +650,7 @@ class App {
   }
 
   // Vạch nhỏ sát đáy màn hình (như vạch "home" của điện thoại): chỉ chỗ đặt tay để vuốt lên thoát. Sáng lên khi đang chạm vào dải vuốt.
-  static constexpr int CUE_W = 96, CUE_H = 4, CUE_PAD = 4;
+  static constexpr int CUE_W = 80, CUE_H = 3, CUE_PAD = 1;
   Rect cueRect() const { return {(int16_t)((curW() - CUE_W) / 2), (int16_t)(curH() - CUE_PAD - CUE_H), CUE_W, CUE_H}; }
   void drawEdgeCue() {
     if (!g_ || rebooting_) return;
@@ -665,7 +665,7 @@ class App {
     if (!on) { cueState_ = 0; return; }
     if (!covered && st == cueState_) return;
     cueState_ = st;
-    g_->fillRoundRect(r.x, r.y, r.w, r.h, CUE_H / 2, edge_ ? col::ACCENT : col::MUTED);
+    g_->fillRoundRect(r.x, r.y, r.w, r.h, CUE_H / 2, edge_ ? col::ACCENT : col::DIM);
     if (!covered) addDirty(r);
   }
 

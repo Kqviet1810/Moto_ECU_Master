@@ -104,7 +104,7 @@ bool Session::frame(uint8_t type, const uint8_t* p, size_t n) {
   }
   switch (type) {
     case M_INFO_REQ: {
-      char j[640];
+      char j[896];
       j[0] = 0;
       t_.info(j, sizeof j);
       send(M_INFO, j, strlen(j));

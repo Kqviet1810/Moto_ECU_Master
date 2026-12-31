@@ -131,25 +131,26 @@
     if (!portrait_) drawClockR(470, 10, col::MUTED);
     g_->drawFastHLine(0, 35, curW(), (uint32_t)col::BORDER);
 
-    const Rect c = portrait_ ? Rect{8, 184, 304, 178} : Rect{8, 48, 300, 180};
+    const Rect c = portrait_ ? Rect{8, 184, 304, 178} : Rect{8, 48, 250, 180};   // ngang: thẻ hẹp lại để nhường chỗ cho logo to
     card(c);
     labelAt(g_, assets::L_HM_STEPS, c.x + 14, c.y + 12, col::MUTED, col::CARD);
     static const uint16_t S[3] = {assets::L_HM_S1, assets::L_HM_S2, assets::L_HM_S3};
     const int step = portrait_ ? 36 : 38, y0 = c.y + 48;
-    g_->fillRect(c.x + 25, y0, 3, 2 * step, (uint32_t)col::TRACK);
+    const int dx = portrait_ ? 26 : 21, tx = portrait_ ? 46 : 38;   // cột số bước và cột chữ (ngang: sát trái hơn cho vừa thẻ hẹp)
+    g_->fillRect(c.x + dx - 1, y0, 3, 2 * step, (uint32_t)col::TRACK);
     for (int i = 0; i < 3; i++) {
       int cy = y0 + i * step;
-      g_->fillSmoothCircle(c.x + 26, cy, 11, (uint32_t)col::ACCENT);
+      g_->fillSmoothCircle(c.x + dx, cy, portrait_ ? 11 : 10, (uint32_t)col::ACCENT);
       char d[2] = {(char)('1' + i), 0};
-      asciiC(g_, assets::ASC_M, d, c.x + 26, cy - assets::ASC_M.h / 2, col::ON_ACCENT, col::ACCENT);
+      asciiC(g_, assets::ASC_M, d, c.x + dx, cy - assets::ASC_M.h / 2, col::ON_ACCENT, col::ACCENT);
       const assets::Mask& m = label(S[i]);
-      mask(g_, m, c.x + 46, cy - m.h / 2, col::TEXT, col::CARD);
+      mask(g_, m, c.x + tx, cy - m.h / 2, col::TEXT, col::CARD);
     }
     labelAt(g_, assets::L_HM_SAFE, c.x + 14, c.y + c.h - 26, col::DIM, col::CARD);
 
-    const int lx = portrait_ ? PW / 2 : 394, ly = portrait_ ? 40 : 58;
-    const uint32_t lc[4] = {col::TEXT, col::ACCENT, col::SIL, col::MUTED};
-    ocimg(g_, oc::GHOST, lx - oc::GHOST.w / 2, ly + 10, col::BG, 0.5f);   // logo ỐC mờ
+    // logo ỐC rõ nét, cỡ lớn: ngang nằm bên phải thẻ (căn giữa dọc giữa tiêu đề và nút), dọc nằm giữa phía trên thẻ
+    if (portrait_) ocimg(g_, oc::READ, (PW - oc::READ.w) / 2, 44 + (140 - oc::READ.h) / 2, col::BG);
+    else ocimg(g_, oc::READ, curW() - oc::READ.w - 2, 40 + (196 - oc::READ.h) / 2, col::BG);
 
     const Rect b = portrait_ ? Rect{8, 372, 304, 72} : Rect{8, 242, 464, 68};
     g_->fillSmoothRoundRect(b.x, b.y, b.w, b.h, 14, (uint32_t)col::ACCENT);

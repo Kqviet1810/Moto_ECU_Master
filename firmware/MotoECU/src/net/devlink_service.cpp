@@ -12,6 +12,7 @@
 #include <esp_random.h>
 #include <esp_system.h>
 #include "../dev/devlink_session.h"
+#include "../dev/perf.h"
 #endif
 
 namespace moto {
@@ -93,12 +94,17 @@ struct EspTarget : dev::Target {
     const esp_partition_t* run = esp_ota_get_running_partition();
     char ip[20];
     wifiIpText(ip, sizeof ip);
+    const ::dev::Perf pf = ::dev::perfTake();
+    const uint32_t fr = pf.frames ? pf.frames : 1;
     snprintf(out, cap,
              "{\"marker\":\"%s\",\"name\":\"%s\",\"fw\":\"%s\",\"built\":\"%s %s\",\"partition\":\"%s\",\"slot_bytes\":%u,\"reset_reason\":%d,"
-             "\"uptime_s\":%u,\"heap\":%u,\"heap_min\":%u,\"psram\":%u,\"ip\":\"%s\",\"rssi\":%d}",
+             "\"uptime_s\":%u,\"heap\":%u,\"heap_min\":%u,\"psram\":%u,\"ip\":\"%s\",\"rssi\":%d,"
+             "\"perf\":{\"frames\":%u,\"render_us\":%u,\"render_max\":%u,\"push_us\":%u,\"push_max\":%u,\"kb_per_frame\":%u,\"big\":%u,\"loop_gap_max_ms\":%u,\"touch_gap_max_ms\":%u}}",
              kCapable, devConfig().name, g_hooks.fw, __DATE__, __TIME__, run ? run->label : "?", (unsigned)(run ? run->size : 0),
              (int)esp_reset_reason(), (unsigned)(millis() / 1000), (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap(),
-             (unsigned)ESP.getFreePsram(), ip, wifiRssi());
+             (unsigned)ESP.getFreePsram(), ip, wifiRssi(),
+             (unsigned)pf.frames, (unsigned)(pf.renderUs / fr), (unsigned)pf.renderMax, (unsigned)(pf.pushUs / fr), (unsigned)pf.pushMax,
+             (unsigned)(pf.bytes / 1024 / fr), (unsigned)pf.full, (unsigned)pf.loopGapMax, (unsigned)pf.touchGapMax);
   }
   void input(const uint8_t* d, size_t n) override { console().inject(d, n); }
   uint32_t logOldest() override { return console().logOldest(); }

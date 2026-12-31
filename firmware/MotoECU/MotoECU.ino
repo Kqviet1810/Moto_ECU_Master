@@ -45,6 +45,7 @@
 #include "src/config/board_pins.h"
 #include "src/ui/ui.h"
 #include "src/ui/diff_push.h"
+#include "src/dev/perf.h"
 #include "src/services/ecu_service.h"
 #include "src/transport/sim_ecu_transport.h"
 #include "src/transport/kline_transport.h"
@@ -61,7 +62,7 @@
 #include "src/storage/ui_bridge.h"
 
 using moto::console;   // in ra USB-C, đồng thời giữ lại cho DevLink đọc qua WiFi
-static constexpr const char* kFwVersion = "fw-1.1.3";   // khớp số phiên bản màn chào (ui::App::FW_VER); update/sign_fw.py đọc dòng này
+static constexpr const char* kFwVersion = "fw-1.1.4";   // khớp số phiên bản màn chào (ui::App::FW_VER); update/sign_fw.py đọc dòng này
 static constexpr bool fwVerMatches(const char* fw, const char* ui) { return *fw == 0 ? *ui == 0 : (*ui != 0 && *fw == *ui && fwVerMatches(fw + 1, ui + 1)); }
 static_assert(fwVerMatches(kFwVersion + 3, ui::App::FW_VER), "kFwVersion (fw-X.Y.Z) phai khop ui::App::FW_VER (X.Y.Z)");
 static const char* const kDecoderVer = "dec-1";   // đổi khi thay đổi cách giải mã: phiên đã lưu ghi kèm để giải mã lại đúng bản
@@ -624,7 +625,8 @@ static bool calibrateInset(uint16_t out[8]) {
 static uint16_t* g_shadow = nullptr;
 static bool g_shadowOk = false;   // false: nội dung panel không còn khớp bóng (vừa đổi chiều, hiệu chuẩn, khởi động) → đẩy trọn rồi chép lại
 static int g_shadowW = 0, g_shadowH = 0;
-static void shadowInvalidate() { g_shadowOk = false; }
+static int g_syncRow = 0;          // bóng đang được chép lại lúc rảnh: đã xong tới hàng này
+static void shadowInvalidate() { g_shadowOk = false; g_syncRow = 0; }
 static bool shadowEnsure(int w, int h) {
   if (g_shadow && g_shadowW == w && g_shadowH == h) return true;
   if (g_shadow) { free(g_shadow); g_shadow = nullptr; }
@@ -666,11 +668,29 @@ static void runCalibration() {
 // ------------------------------------------------------------------------------------------------
 // Đẩy khung hình ra màn hình
 // ------------------------------------------------------------------------------------------------
+// Bóng hết khớp sau khi đẩy thẳng cả trang (chuyển trang): chép lại lúc rảnh, mỗi khung rảnh một khúc nhỏ (~4 ms) để không chặn cảm ứng.
+// Có khung vẽ mới chen vào lúc đang chép thì làm lại từ đầu (panel đã đổi).
+static void shadowIdleSync() {
+  if (g_shadowOk || !useCanvas) return;
+  const int W = canvas.width(), H = canvas.height();
+  const uint16_t* cur = (const uint16_t*)canvas.getBuffer();
+  if (!cur || !shadowEnsure(W, H)) return;
+  constexpr int kRows = 40;
+  const int n = (H - g_syncRow < kRows) ? (H - g_syncRow) : kRows;
+  memcpy(g_shadow + (size_t)g_syncRow * W, cur + (size_t)g_syncRow * W, (size_t)n * W * 2);
+  g_syncRow += n;
+  if (g_syncRow >= H) { g_shadowOk = true; g_syncRow = 0; }
+}
+
 static void pushDirty() {
   if (!useCanvas) return;  // vẽ thẳng ra panel rồi, không cần đẩy
+  if (app->dirtyCount() == 0) { shadowIdleSync(); return; }   // không có gì đổi: khỏi khóa bus SPI, tranh thủ chép lại bóng
   const int W = canvas.width(), H = canvas.height();
   const uint16_t* cur = (const uint16_t*)canvas.getBuffer();
   const bool haveShadow = cur && shadowEnsure(W, H);
+  const uint32_t pt0 = micros();
+  uint32_t pushedPx = 0;
+  bool bigPush = false;
   lcd.startWrite();
   for (int i = 0; i < app->dirtyCount(); i++) {
     ui::Rect r = app->dirty(i);
@@ -682,20 +702,31 @@ static void pushDirty() {
     ui::DPRect parts[24];
     int n = 1;
     parts[0] = {r.x, r.y, r.w, r.h};
-    if (haveShadow && g_shadowOk && (long)r.w * r.h * 4 >= (long)W * H)   // vùng lớn (vẽ lại cả trang): chỉ đẩy phần thật sự đổi
-      n = ui::dpDiff(cur, g_shadow, W, parts[0], parts, 24);
+    if (haveShadow && !g_shadowOk) g_syncRow = 0;   // panel sắp đổi trong lúc bóng chưa chép xong → chép lại từ đầu
+    if (haveShadow && g_shadowOk && (long)r.w * r.h * 4 >= (long)W * H) {   // vùng lớn (vẽ lại cả trang)
+      if (ui::dpChangedPercent(cur, g_shadow, W, parts[0]) >= 60) {
+        g_shadowOk = false;   // gần như đổi hết (chuyển trang): đẩy thẳng, khỏi so và chép bóng; bóng chép lại lúc rảnh
+        g_syncRow = 0;
+      } else {
+        n = ui::dpDiff(cur, g_shadow, W, parts[0], parts, 24);   // chỉ đẩy phần thật sự đổi
+      }
+    }
     for (int k = 0; k < n; k++) {
       lcd.setClipRect(parts[k].x, parts[k].y, parts[k].w, parts[k].h);
       canvas.pushSprite(&lcd, 0, 0);
+      pushedPx += (uint32_t)parts[k].w * parts[k].h;
       if (haveShadow && g_shadowOk) ui::dpCommit(cur, g_shadow, W, parts[k]);
-    }
-    if (haveShadow && !g_shadowOk && r.x == 0 && r.y == 0 && r.w == W && r.h == H) {   // đẩy trọn cả màn → bóng khớp trở lại
-      memcpy(g_shadow, cur, (size_t)W * H * 2);
-      g_shadowOk = true;
     }
   }
   lcd.clearClipRect();
   lcd.endWrite();
+  bigPush = pushedPx * 4 >= (uint32_t)W * H;
+  const uint32_t pdt = micros() - pt0;
+  dev::Perf& pf = dev::perf();
+  pf.pushUs += pdt;
+  if (pdt > pf.pushMax) pf.pushMax = pdt;
+  pf.bytes += pushedPx * 2;
+  if (bigPush) pf.full++;
 }
 
 // Đèn nền tắt ngay khi mã chương trình bắt đầu chạy (trước cả khởi tạo PSRAM và Arduino): chân G15 lúc mới cấp điện để hở.
@@ -778,6 +809,16 @@ void loop() {
   static bool down = false;
   static int lx = 0, ly = 0;
   uint32_t now = millis();
+  {
+    static uint32_t lastLoop = 0;
+    if (lastLoop) {
+      const uint32_t gap = now - lastLoop;
+      dev::Perf& pf = dev::perf();
+      if (gap > pf.loopGapMax) pf.loopGapMax = gap;
+      if (down && gap > pf.touchGapMax) pf.touchGapMax = gap;
+    }
+    lastLoop = now;
+  }
 
   // --- cảm ứng ---
   int32_t tx = 0, ty = 0;
@@ -903,7 +944,15 @@ void loop() {
   updateUiTick(now);              // cập nhật phần mềm: đưa trạng thái cho giao diện, nhận yêu cầu, chạy bước SD
 
   // --- vẽ ---
+  const uint32_t rt0 = micros();
   app->render();
+  const uint32_t rdt = micros() - rt0;
+  if (app->dirtyCount() > 0) {
+    dev::Perf& pf = dev::perf();
+    pf.frames++;
+    pf.renderUs += rdt;
+    if (rdt > pf.renderMax) pf.renderMax = rdt;
+  }
   pushDirty();
   if (!g_blOn && app->dirtyCount() > 0) backlightFadeIn();
 }
